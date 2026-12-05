@@ -29,6 +29,15 @@
 //! | `eidos:sim3_graph` | [`Sim3Graph`] | structured; keyframe similarities, edges and anchors |
 //! | `eidos:sim3_solution` | [`Sim3Solution`] | structured; the corrected similarities and the solve's report |
 //!
+//! Frame stamps, one rule: every detection or pose output that comes from a
+//! frame carries the frame's [`FrameStamp`] (`timestamp_ns`, the pairing key;
+//! `sequence`, the camera's frame sequence), first in its type expression,
+//! wire form and host value: [`Mask`] and [`Runs`] (in their
+//! [`PyramidPlacement`]), [`Quads`], [`Detections`], [`RejectedMarkers`],
+//! [`RefinedCorners`], [`TagPoses`], [`TagPoseSolutions`], [`MultiTagPose`],
+//! [`ImagePoints`], [`PnpPose`], [`FeatureTracks`], and the calibration
+//! node's view; `eidos:map_pose` keeps `t_ns` and adds `sequence`.
+//!
 //! A structured type with a wire form (the types a plugin's boundary carries)
 //! has a `TypeExpr` that describes that form's bytes exactly, field for field
 //! (`u32`s as `u32`, fixed arrays as tuples, enums as their `u32` index): it
@@ -75,9 +84,70 @@ macro_rules! impl_opaque_typed {
     )*};
 }
 
+/// The frame a value was found on: its source `styx:frame`'s capture time
+/// and sequence, the numbers the frame's own entry carries
+/// ([`crate::frames::StyxFrame::entry`]).
+///
+/// Every detection or pose found on a frame carries it. `timestamp_ns` is the
+/// pairing key: a host pairs the value with that frame (its preview among
+/// them, whose envelope carries the same entry field) by an exact match.
+/// `sequence` is the camera's frame sequence, for counting dropped frames; it
+/// is not a pairing key (a preview's own sequence counts previews). Zero for
+/// a value not found on a frame (a graph constant). The wire form and every
+/// type expression write it as `timestamp_ns` then `sequence`, both `u64`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, WireForm,
+)]
+pub struct FrameStamp {
+    /// When the frame was captured, `CLOCK_MONOTONIC` nanoseconds (the
+    /// entry's `timestamp_ns`): the pairing key.
+    pub timestamp_ns: u64,
+    /// The camera's frame sequence (the entry's `id`, a camera's V4L2
+    /// sequence): a gap in it counts dropped frames.
+    pub sequence: u64,
+}
+
+impl FrameStamp {
+    /// The stamp of `frame`, from its entry.
+    pub fn of(frame: &crate::frames::StyxFrame) -> Self {
+        let entry = frame.entry();
+        Self {
+            timestamp_ns: entry.timestamp_ns,
+            sequence: entry.id,
+        }
+    }
+
+    /// The stamp of a frame read in place: the same entry's numbers
+    /// ([`crate::frames::read_frame`] keeps the source frame's entry).
+    pub fn of_ref(frame: &eidos_core::FrameRef<'_>) -> Self {
+        Self {
+            timestamp_ns: frame.timestamp_ns(),
+            sequence: frame.id(),
+        }
+    }
+
+    /// The stamp's two host fields, `timestamp_ns` then `sequence`.
+    pub fn fields(&self) -> [(String, HostValue); 2] {
+        [
+            field("timestamp_ns", HostValue::Int(self.timestamp_ns as i64)),
+            field("sequence", HostValue::Int(self.sequence as i64)),
+        ]
+    }
+
+    /// `fields` followed by `rest`, as one struct.
+    pub(crate) fn host_struct(
+        &self,
+        rest: impl IntoIterator<Item = (String, HostValue)>,
+    ) -> HostValue {
+        HostValue::Struct(self.fields().into_iter().chain(rest).collect())
+    }
+}
+
 /// Where a mask or run image sits in its frame's pyramid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PyramidPlacement {
+    /// The frame the plane was computed from.
+    pub stamp: FrameStamp,
     /// Pyramid level the plane was computed on: 0 is the full frame, 1 the
     /// half-size level, 2 the quarter-size one.
     pub level: u8,
@@ -90,8 +160,11 @@ pub struct PyramidPlacement {
 }
 
 impl PyramidPlacement {
-    fn fields(&self) -> [(String, HostValue); 5] {
+    fn fields(&self) -> [(String, HostValue); 7] {
+        let [timestamp_ns, sequence] = self.stamp.fields();
         [
+            timestamp_ns,
+            sequence,
             field("level", HostValue::Int(i64::from(self.level))),
             field("width", HostValue::Int(i64::from(self.width))),
             field("height", HostValue::Int(i64::from(self.height))),
@@ -120,6 +193,8 @@ pub struct Runs {
 /// found on a pyramid level are already rescaled to level 0.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quads {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub quads: ArucoQuads,
     /// Sub-pixel corners of the quads, `subpixel.items[i]` for
     /// `quads.items[i]` (`eidos_aruco::rescale_quads_subpixel`), or empty
@@ -147,6 +222,8 @@ impl Quads {
 /// (see `eidos_aruco::marker_order`). [`RefinedCorners`] keep that order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Detections {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub detections: ArucoDetections,
     /// Sub-pixel corners of the detections, `subpixel.items[i]` for
     /// `detections.items[i]`, or empty when only the integer corners are
@@ -180,6 +257,8 @@ impl Detections {
 /// the gate that dropped each.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RejectedMarkers {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub items: Vec<eidos_aruco::RejectedMarker>,
 }
 
@@ -187,6 +266,8 @@ pub struct RejectedMarkers {
 /// they refine: `corners.items[i]` belongs to detection `i`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RefinedCorners {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub corners: eidos_aruco::RefinedCorners,
 }
 
@@ -207,6 +288,8 @@ pub struct RefinedCorners {
 /// `left_perturbation_covariance`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoses {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub poses: eidos_aruco::TagPoses,
     pub covariances: Vec<Option<eidos_aruco::PoseCovarianceMatrix>>,
     /// Tag family / dictionary name (e.g. `"apriltag_36h11"`), propagated from
@@ -293,6 +376,11 @@ macro_rules! field_def {
 }
 pub(crate) use field_def;
 
+/// A [`FrameStamp`]'s first field in a stamped type's expression.
+pub(crate) const STAMP_TIMESTAMP: daedalus_types::Field = field_def!("timestamp_ns", U64_TYPE);
+/// A [`FrameStamp`]'s second field in a stamped type's expression.
+pub(crate) const STAMP_SEQUENCE: daedalus_types::Field = field_def!("sequence", U64_TYPE);
+
 const FLOAT_POINT_TYPE: TypeExpr =
     TypeExpr::Struct(&[field_def!("x", FLOAT_TYPE), field_def!("y", FLOAT_TYPE)]);
 
@@ -366,7 +454,7 @@ impl Typed for Quads {
 
 impl Quads {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field("frame_width", HostValue::Int(i64::from(self.frame_width))),
             field("frame_height", HostValue::Int(i64::from(self.frame_height))),
             field(
@@ -385,7 +473,7 @@ impl Typed for Detections {
 
 impl Detections {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field("frame_width", HostValue::Int(i64::from(self.frame_width))),
             field("frame_height", HostValue::Int(i64::from(self.frame_height))),
             field("family", HostValue::Text(self.family.clone())),
@@ -415,7 +503,7 @@ impl Typed for RejectedMarkers {
 
 impl RejectedMarkers {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::List(
+        let items = HostValue::List(
             self.items
                 .iter()
                 .map(|rejected| {
@@ -426,7 +514,8 @@ impl RejectedMarkers {
                     ])
                 })
                 .collect(),
-        )
+        );
+        self.stamp.host_struct([field("items", items)])
     }
 }
 
@@ -437,7 +526,7 @@ impl Typed for RefinedCorners {
 
 impl RefinedCorners {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::List(
+        let items = HostValue::List(
             self.corners
                 .items
                 .iter()
@@ -461,7 +550,8 @@ impl RefinedCorners {
                     ])
                 })
                 .collect(),
-        )
+        );
+        self.stamp.host_struct([field("items", items)])
     }
 }
 
@@ -495,7 +585,7 @@ impl TagPoses {
                     .collect(),
             )
         };
-        HostValue::List(
+        let poses = HostValue::List(
             self.poses
                 .items
                 .iter()
@@ -570,7 +660,8 @@ impl TagPoses {
                     ])
                 })
                 .collect(),
-        )
+        );
+        self.stamp.host_struct([field("poses", poses)])
     }
 }
 
@@ -608,6 +699,8 @@ pub fn runs_inspection(runs: &Runs) -> HostValue {
 /// ambiguity.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoseSolutions {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub solutions: eidos_aruco::TagPoseSolutions,
     /// Each solution's covariance of its better pose
     /// (`covariance_best_with`), parallel to `solutions.items`. Convention as
@@ -1355,6 +1448,8 @@ impl KnownTagPoses {
 /// valid.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MultiTagPose {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub pose: eidos_calibration::MultiTagPose,
     pub covariance: Option<eidos_aruco::PoseCovarianceMatrix>,
 }
@@ -1372,12 +1467,12 @@ const QUAT_TYPE: TypeExpr = TypeExpr::Struct(&[
 ]);
 
 /// `{translation: {x, y, z}, rotation: {w, x, y, z}}`.
-const POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
+pub(crate) const POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
     field_def!("translation", VEC3_TYPE),
     field_def!("rotation", QUAT_TYPE),
 ]);
 
-fn pose3_value(pose: &Pose3) -> HostValue {
+pub(crate) fn pose3_value(pose: &Pose3) -> HostValue {
     let t = pose.translation;
     let q = pose.rotation;
     HostValue::Struct(vec![
@@ -1595,7 +1690,7 @@ impl TagPoseSolutions {
                 })
                 .collect(),
         );
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field("status", status_value(self.solutions.status)),
             field("tags", tags),
         ])
@@ -1665,7 +1760,7 @@ impl MultiTagPose {
         let rig = pose
             .reference_from_rig
             .unwrap_or(pose.reference_from_camera);
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field("status", status_value(pose.status)),
             field("valid", HostValue::Bool(pose.valid)),
             field(
@@ -1747,6 +1842,9 @@ pub struct ImageSize {
 /// in: detection always sets it, a graph constant may leave it out.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, WireForm)]
 pub struct ImagePoints {
+    /// The frame the points were found on; zero for a graph constant.
+    #[serde(flatten)]
+    pub stamp: FrameStamp,
     pub points: Vec<ImagePoint>,
     pub image: Option<ImageSize>,
 }
@@ -1769,9 +1867,13 @@ impl<'de> serde::Deserialize<'de> for ImagePoints {
         Ok(match ImagePointsWire::deserialize(deserializer)? {
             ImagePointsWire::List(points) => Self {
                 points,
-                image: None,
+                ..Self::default()
             },
-            ImagePointsWire::Full { points, image } => Self { points, image },
+            ImagePointsWire::Full { points, image } => Self {
+                points,
+                image,
+                ..Self::default()
+            },
         })
     }
 }
@@ -1804,6 +1906,8 @@ pub struct ObjectPoints {
 /// (see `SquarePoseSolution::ambiguity`).
 #[derive(Clone, Debug, Default, PartialEq, WireForm)]
 pub struct PnpPose {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub valid: bool,
     pub pose: Pose3,
     pub rms_px: f64,
@@ -1905,6 +2009,8 @@ pub struct FeatureTrackSummary {
 /// in order (tracks that followed first, then the new ones) and the summary.
 #[derive(Clone, Debug, Default, PartialEq, WireForm)]
 pub struct FeatureTracks {
+    /// The frame it was found on.
+    pub stamp: FrameStamp,
     pub tracks: Vec<FeatureTrack>,
     pub summary: FeatureTrackSummary,
     /// The size of the frame the tracks are in.
@@ -2100,6 +2206,8 @@ fn image_size_value(size: ImageSize) -> HostValue {
 impl Typed for ImagePoints {
     const KEY: TypeKey = TypeKey::new(IMAGE_POINTS_TYPE_KEY);
     const EXPR: TypeExpr = TypeExpr::Struct(&[
+        STAMP_TIMESTAMP,
+        STAMP_SEQUENCE,
         field_def!("points", TypeExpr::List(&FLOAT_POINT_TYPE)),
         field_def!("image", TypeExpr::Optional(&IMAGE_SIZE_TYPE)),
     ]);
@@ -2107,7 +2215,7 @@ impl Typed for ImagePoints {
 
 impl ImagePoints {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field(
                 "points",
                 HostValue::List(
@@ -2155,6 +2263,8 @@ impl ObjectPoints {
 impl Typed for PnpPose {
     const KEY: TypeKey = TypeKey::new(PNP_POSE_TYPE_KEY);
     const EXPR: TypeExpr = TypeExpr::Struct(&[
+        STAMP_TIMESTAMP,
+        STAMP_SEQUENCE,
         field_def!("valid", BOOL_TYPE),
         field_def!("pose", POSE_TYPE),
         field_def!("rms_px", FLOAT_TYPE),
@@ -2165,7 +2275,7 @@ impl Typed for PnpPose {
 
 impl PnpPose {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field("valid", HostValue::Bool(self.valid)),
             field("pose", pose3_value(&self.pose)),
             field("rms_px", HostValue::Float(self.rms_px)),
@@ -2243,6 +2353,8 @@ const FEATURE_TRACK_SUMMARY_TYPE: TypeExpr = TypeExpr::Struct(&[
 impl Typed for FeatureTracks {
     const KEY: TypeKey = TypeKey::new(FEATURE_TRACKS_TYPE_KEY);
     const EXPR: TypeExpr = TypeExpr::Struct(&[
+        STAMP_TIMESTAMP,
+        STAMP_SEQUENCE,
         field_def!("tracks", TypeExpr::List(&FEATURE_TRACK_ITEM_TYPE)),
         field_def!("summary", FEATURE_TRACK_SUMMARY_TYPE),
         field_def!("image", IMAGE_SIZE_TYPE),
@@ -2251,7 +2363,7 @@ impl Typed for FeatureTracks {
 
 impl FeatureTracks {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field(
                 "tracks",
                 HostValue::List(
@@ -2642,7 +2754,7 @@ impl FromLiteral for ImagePoints {
         match value {
             Literal::List(_) => Ok(Self {
                 points: literal_list(value)?,
-                image: None,
+                ..Self::default()
             }),
             Literal::Struct(fields) => {
                 let points = match fields.iter().find(|(k, _)| *k == "points") {
@@ -2652,6 +2764,7 @@ impl FromLiteral for ImagePoints {
                 Ok(Self {
                     points,
                     image: literal_opt_field(fields, "image")?,
+                    ..Self::default()
                 })
             }
             _ => Err(TypeError::new(

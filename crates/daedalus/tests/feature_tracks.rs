@@ -103,6 +103,7 @@ fn mask(width: u32, height: u32, foreground: impl Fn(usize, usize) -> bool) -> M
             height,
             frame_width: width,
             frame_height: height,
+            ..PyramidPlacement::default()
         },
     }
 }

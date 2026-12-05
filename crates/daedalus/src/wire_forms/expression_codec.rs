@@ -53,10 +53,10 @@ use crate::mapping::{
 };
 use crate::types::{
     CameraCalibration, CameraExtrinsics, CameraPrior, CameraUncertainty, Detections, FeatureTrack,
-    FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints, ImageSize,
-    KnownTagPoses, KnownTagValue, MultiTagPose, ObjectPoint, ObjectPoints, PnpPose, Pose3, Quads,
-    RefinedCorners, RejectedMarkers, Sigma3, Sim3Anchor, Sim3Edge, Sim3Graph, Sim3Pose,
-    Sim3Solution, TagPoseSolutions, TagPoses, UncertaintyKind, UnitQuaternion, Vector3,
+    FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, FrameStamp, ImagePoint, ImagePoints,
+    ImageSize, KnownTagPoses, KnownTagValue, MultiTagPose, ObjectPoint, ObjectPoints, PnpPose,
+    Pose3, Quads, RefinedCorners, RejectedMarkers, Sigma3, Sim3Anchor, Sim3Edge, Sim3Graph,
+    Sim3Pose, Sim3Solution, TagPoseSolutions, TagPoses, UncertaintyKind, UnitQuaternion, Vector3,
 };
 
 /// One sample through the three steps; the first one that fails, in words.
@@ -243,6 +243,12 @@ fn coverage() -> CalibrationCoverage {
     }
 }
 
+/// A frame stamp with both numbers past 32 bits.
+const STAMP: FrameStamp = FrameStamp {
+    timestamp_ns: 1_764_892_800_123_456_789,
+    sequence: (1 << 40) + 7,
+};
+
 /// Every type with a form, with samples that set every field, every
 /// optional both ways and every list empty and not.
 fn checked() -> Checked {
@@ -250,6 +256,7 @@ fn checked() -> Checked {
     checked.add(&[
         Quads::default(),
         Quads {
+            stamp: STAMP,
             quads: ArucoQuads {
                 items: vec![quad(1, 2), quad(-3, 400)],
             },
@@ -263,6 +270,7 @@ fn checked() -> Checked {
     checked.add(&[
         Detections::default(),
         Detections {
+            stamp: STAMP,
             detections: ArucoDetections {
                 items: vec![detection(17, 2), detection(4_000_000, 3)],
             },
@@ -279,6 +287,7 @@ fn checked() -> Checked {
     checked.add(&[
         RejectedMarkers::default(),
         RejectedMarkers {
+            stamp: STAMP,
             items: vec![
                 RejectedMarker {
                     index: 2,
@@ -296,6 +305,7 @@ fn checked() -> Checked {
     checked.add(&[
         RefinedCorners::default(),
         RefinedCorners {
+            stamp: STAMP,
             corners: InnerRefinedCorners {
                 items: vec![refined(0.5, 0.25, true), refined(7.0, 9.0, false)],
             },
@@ -304,6 +314,7 @@ fn checked() -> Checked {
     checked.add(&[
         TagPoses::default(),
         TagPoses {
+            stamp: STAMP,
             poses: InnerTagPoses {
                 items: vec![
                     TagPose {
@@ -332,6 +343,7 @@ fn checked() -> Checked {
     checked.add(&[
         TagPoseSolutions::default(),
         TagPoseSolutions {
+            stamp: STAMP,
             solutions: InnerTagPoseSolutions {
                 status: CalibrationStatus::ImageSizeMismatch,
                 items: vec![
@@ -359,6 +371,7 @@ fn checked() -> Checked {
     checked.add(&[
         MultiTagPose::default(),
         MultiTagPose {
+            stamp: STAMP,
             pose: InnerMultiTagPose {
                 status: CalibrationStatus::Calibrated,
                 valid: true,
@@ -478,6 +491,7 @@ fn checked() -> Checked {
     checked.add(&[
         CalibrationFrameView::default(),
         CalibrationFrameView {
+            stamp: STAMP,
             detected: true,
             targets: 1,
             corner_count: 54,
@@ -523,11 +537,13 @@ fn checked() -> Checked {
                     view_id: 0,
                     tag: 1,
                     rms_px: 0.298,
+                    camera_from_target: pose3(0.75),
                 },
                 ViewRms {
                     view_id: 9,
                     tag: u32::MAX,
                     rms_px: 0.5,
+                    camera_from_target: pose3(-2.5),
                 },
             ],
             coverage: coverage(),
@@ -572,8 +588,10 @@ fn add_geometry(checked: &mut Checked) {
         ImagePoints {
             points: vec![],
             image: None,
+            stamp: FrameStamp::default(),
         },
         ImagePoints {
+            stamp: STAMP,
             points: vec![
                 ImagePoint { x: 1.5, y: -2.25 },
                 ImagePoint { x: 640.0, y: 400.5 },
@@ -603,6 +621,7 @@ fn add_geometry(checked: &mut Checked) {
     ]);
     checked.add(&[
         PnpPose {
+            stamp: FrameStamp::default(),
             valid: false,
             pose: pose3(0.0),
             rms_px: 0.0,
@@ -610,6 +629,7 @@ fn add_geometry(checked: &mut Checked) {
             inliers: vec![],
         },
         PnpPose {
+            stamp: STAMP,
             valid: true,
             pose: pose3(0.75),
             rms_px: 0.31,
@@ -619,6 +639,7 @@ fn add_geometry(checked: &mut Checked) {
     ]);
     checked.add(&[
         FeatureTracks {
+            stamp: FrameStamp::default(),
             tracks: vec![],
             summary: FeatureTrackSummary {
                 count: 0,
@@ -632,6 +653,7 @@ fn add_geometry(checked: &mut Checked) {
             },
         },
         FeatureTracks {
+            stamp: STAMP,
             tracks: vec![
                 FeatureTrack {
                     id: 1 << 40,
@@ -827,6 +849,7 @@ fn add_mapping(checked: &mut Checked) {
         MapPose {
             frame: 1 << 40,
             t_ns: -5,
+            sequence: (1 << 40) + 3,
             state: "tracking",
             reason: "pnp".to_owned(),
             estimate: Some(mapping::PoseEstimate {

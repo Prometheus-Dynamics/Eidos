@@ -126,8 +126,9 @@ pub use tag_map::{
     optical_from_flu, optical_pose_from_flu, placement_sigma_covariance, se3_quaternion,
 };
 pub use target_session::{
-    COVERAGE_GRID, Coverage, MIN_SOLVE_VIEWS, Outcome, Rejection, SessionConfig, Solution,
-    TargetSession, TargetView, TiltSpread, ViewError, ViewGeometry, view_geometry,
+    COVERAGE_GRID, Coverage, KeptView, MIN_SOLVE_VIEWS, Outcome, Rejection, SessionConfig,
+    Solution, TargetSession, TargetView, TiltSpread, ViewCorners, ViewError, ViewGeometry,
+    view_geometry,
 };
 pub use triangulation::{triangulate_point, triangulate_points};
 pub use types::{

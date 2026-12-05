@@ -109,10 +109,13 @@ pub fn ensure_mask(dst: &mut MaskFrame, width: u32, height: u32) -> EidosResult<
     Ok(())
 }
 
-/// Copies `src`'s timestamp to `dst`.
+/// Copies `src`'s capture time and sequence (its entry's `timestamp_ns` and
+/// `id`) to `dst`, so a frame made from `src` names the frame it was made
+/// from.
 pub fn stamp(dst: &mut FrameLease, src: FrameRef<'_>) {
     let mut entry = *dst.entry();
     entry.timestamp_ns = src.timestamp_ns();
+    entry.id = src.id();
     let _ = dst.set_entry(entry);
 }
 

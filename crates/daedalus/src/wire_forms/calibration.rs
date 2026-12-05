@@ -23,15 +23,16 @@
 
 use daedalus_types::{TypeExpr, WireForm};
 
-use super::{Reader, Writer};
+use super::pose::{POSE3_BYTES, read_pose3, write_pose3};
+use super::{Reader, STAMP_BYTES, Writer};
 use crate::aruco::Dictionary;
 use crate::calibration::{
     CalibrationCoverage, CalibrationFrameView, CalibrationReport, CalibrationTarget,
     CalibrationViewIds, TargetKind, ViewRms,
 };
 use crate::types::{
-    BOOL_TYPE, FLOAT_LIST_TYPE, FLOAT_TYPE, KnownTagPoses, STRING_LIST_TYPE, STRING_TYPE, U32_TYPE,
-    field_def,
+    BOOL_TYPE, FLOAT_LIST_TYPE, FLOAT_TYPE, KnownTagPoses, POSE_TYPE, STAMP_SEQUENCE,
+    STAMP_TIMESTAMP, STRING_LIST_TYPE, STRING_TYPE, U32_TYPE, field_def,
 };
 
 // The outputs' type expressions, byte for byte (see the parent module): the
@@ -48,10 +49,14 @@ const VIEW_RMS: TypeExpr = TypeExpr::Struct(&[
     field_def!("view_id", U32_TYPE),
     field_def!("tag", U32_TYPE),
     field_def!("rms_px", FLOAT_TYPE),
+    field_def!("camera_from_target", POSE_TYPE),
 ]);
 
-/// `eidos:calibration_view`.
+/// `eidos:calibration_view`: the frame's stamp first, as every frame-derived
+/// output.
 pub(crate) const CALIBRATION_FRAME_VIEW_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
     field_def!("detected", BOOL_TYPE),
     field_def!("targets", U32_TYPE),
     field_def!("corner_count", U32_TYPE),
@@ -213,11 +218,22 @@ impl WireForm for CalibrationTarget {
 
 impl WireForm for CalibrationFrameView {
     fn wire_len(&self) -> usize {
-        1 + 4 + 4 + 1 + 1 + 4 + self.view_id.wire_len() + 4 + 8 + self.reason.wire_len()
+        STAMP_BYTES
+            + 1
+            + 4
+            + 4
+            + 1
+            + 1
+            + 4
+            + self.view_id.wire_len()
+            + 4
+            + 8
+            + self.reason.wire_len()
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_bool(self.detected);
         w.write_u32(self.targets);
         w.write_u32(self.corner_count);
@@ -234,6 +250,7 @@ impl WireForm for CalibrationFrameView {
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
         let view = Self {
+            stamp: r.read_stamp()?,
             detected: r.read_bool()?,
             targets: r.read_u32()?,
             corner_count: r.read_u32()?,
@@ -275,7 +292,7 @@ impl WireForm for CalibrationCoverage {
 
 impl WireForm for ViewRms {
     fn wire_len(&self) -> usize {
-        4 + 4 + 8
+        4 + 4 + 8 + POSE3_BYTES
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
@@ -283,6 +300,7 @@ impl WireForm for ViewRms {
         w.write_u32(self.view_id);
         w.write_u32(self.tag);
         w.write_f64(self.rms_px);
+        write_pose3(&mut w, &self.camera_from_target);
         w.finish()
     }
 
@@ -292,6 +310,7 @@ impl WireForm for ViewRms {
             view_id: r.read_u32()?,
             tag: r.read_u32()?,
             rms_px: r.read_f64()?,
+            camera_from_target: read_pose3(&mut r)?,
         };
         Some((rms, r.consumed()))
     }
@@ -512,6 +531,10 @@ mod tests {
     fn outputs_round_trip() {
         assert_round_trip(&CalibrationFrameView::default());
         assert_round_trip(&CalibrationFrameView {
+            stamp: crate::types::FrameStamp {
+                timestamp_ns: 1_764_892_800_123_456_789,
+                sequence: 4_321,
+            },
             detected: true,
             targets: 1,
             corner_count: 54,
@@ -559,6 +582,14 @@ mod tests {
                 view_id: 0,
                 tag: 1,
                 rms_px: 0.298,
+                camera_from_target: Pose3 {
+                    translation: crate::types::Vector3 {
+                        x: 0.05,
+                        y: -0.02,
+                        z: 0.6,
+                    },
+                    ..Pose3::default()
+                },
             }],
             coverage,
             tilt_max_deg: 64.05,

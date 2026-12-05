@@ -76,7 +76,7 @@ use super::quads::{rescale_quads_to_frame, subpixel_quads_to_frame};
 use super::tracked_config::TrackedGroupConfig;
 use super::{MaskPrepConfig, QuadConfig};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
-use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
+use crate::types::{Detections, FrameStamp, Quads, RefinedCorners, RejectedMarkers};
 
 pub const TRACK_STATE_TYPE_KEY: &str = "eidos:track_state";
 pub const TRACK_WINDOWS_TYPE_KEY: &str = "eidos:track_windows";
@@ -567,6 +567,7 @@ pub fn track_windows(
     config: TrackWindowsConfig,
     state: &mut TrackWindowsState,
 ) -> Result<Option<Arc<Quads>>, Fault> {
+    let stamp = FrameStamp::of(frame.frame());
     let mask = config.mask();
     let quads = config.quads();
     let shared_frame = read_frame(frame.frame()).map_err(node_error)?;
@@ -631,6 +632,7 @@ pub fn track_windows(
         .fill(
             || Ok(Quads::default()),
             |out| {
+                out.stamp = stamp;
                 let frame_dims = (windows.frame_width, windows.frame_height);
                 search.apply_windows_into(level, searched, frame_dims, &mut out.quads)?;
                 subpixel_quads_to_frame(&out.quads, &placement, true, &mut out.subpixel);
@@ -827,7 +829,7 @@ pub fn track_probation(
         out.validated.rejected.clear();
         out.corners.items.clear();
         out.refined.items.clear();
-        return outputs.fill(out, frame_size(&frame));
+        return outputs.fill(out, FrameStamp::of_ref(&frame), frame_size(&frame));
     }
     let (level, _) = source
         .select_pyramid(
@@ -848,9 +850,10 @@ pub fn track_probation(
         out.validated.rejected.clear();
         out.corners.items.clear();
         out.refined.items.clear();
-        return outputs.fill(out, frame_size(&frame));
+        return outputs.fill(out, FrameStamp::of_ref(&frame), frame_size(&frame));
     }
-    let (kept, rejected, refined) = outputs.fill(out, frame_size(&frame))?;
+    let (kept, rejected, refined) =
+        outputs.fill(out, FrameStamp::of_ref(&frame), frame_size(&frame))?;
     Ok((kept, rejected, refined))
 }
 
@@ -924,6 +927,7 @@ pub fn track_coarse(
     ),
     Fault,
 > {
+    let stamp = FrameStamp::of(frame.frame());
     let shared_frame = read_frame(frame.frame()).map_err(node_error)?;
     let level1_read = frame.read_level1().map_err(node_error)?;
     let level1_source = frame.level1_source();
@@ -1001,6 +1005,7 @@ pub fn track_coarse(
     let kept = detections_pool.fill::<Fault>(
         || Ok(Detections::default()),
         |dst| {
+            dst.stamp = stamp;
             dst.frame_width = frame_width;
             dst.frame_height = frame_height;
             dst.detections.items.clear();
@@ -1015,6 +1020,7 @@ pub fn track_coarse(
     let rejected = rejected.fill::<Fault>(
         || Ok(RejectedMarkers::default()),
         |dst| {
+            dst.stamp = stamp;
             dst.items.clear();
             dst.items.extend_from_slice(&out.validated.rejected);
             Ok(())
@@ -1023,6 +1029,7 @@ pub fn track_coarse(
     let refined = refined.fill::<Fault>(
         || Ok(RefinedCorners::default()),
         |dst| {
+            dst.stamp = stamp;
             dst.corners.items.clear();
             dst.corners.items.extend_from_slice(&out.refined.items);
             Ok(())
@@ -1067,11 +1074,13 @@ impl PassOutputs {
     fn fill(
         &mut self,
         out: &TrackedTagOutput,
+        stamp: FrameStamp,
         (frame_width, frame_height): (u32, u32),
     ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
         let kept = self.detections.fill::<Fault>(
             || Ok(Detections::default()),
             |dst| {
+                dst.stamp = stamp;
                 dst.frame_width = frame_width;
                 dst.frame_height = frame_height;
                 dst.detections.items.clear();
@@ -1086,6 +1095,7 @@ impl PassOutputs {
         let rejected = self.rejected.fill::<Fault>(
             || Ok(RejectedMarkers::default()),
             |dst| {
+                dst.stamp = stamp;
                 dst.items.clear();
                 dst.items.extend_from_slice(&out.validated.rejected);
                 Ok(())
@@ -1094,6 +1104,7 @@ impl PassOutputs {
         let refined = self.refined.fill::<Fault>(
             || Ok(RefinedCorners::default()),
             |dst| {
+                dst.stamp = stamp;
                 dst.corners.items.clear();
                 dst.corners.items.extend_from_slice(&out.refined.items);
                 Ok(())
@@ -1217,7 +1228,7 @@ pub fn track_fine_windows(
         &out.validated.kept.items[kept - added..],
         &out.refined.items[kept - added..],
     ));
-    let result = outputs.fill(out, frame_size(&frame))?;
+    let result = outputs.fill(out, FrameStamp::of_ref(&frame), frame_size(&frame))?;
     Ok(result)
 }
 
@@ -1295,7 +1306,8 @@ pub fn track_fine_band(
         .lock_detector()?
         .fine_band_into(frame, None, out)
         .map_err(node_error)?;
-    let (kept, rejected, refined) = outputs.fill(out, frame_size(&frame))?;
+    let (kept, rejected, refined) =
+        outputs.fill(out, FrameStamp::of_ref(&frame), frame_size(&frame))?;
     Ok((Some(kept), Some(rejected), Some(refined)))
 }
 
@@ -1362,6 +1374,7 @@ pub fn track_update(
     full_rejected: Option<&RejectedMarkers>,
     state: &mut TrackUpdateState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
+    let stamp = detections.stamp;
     let mut tracker = track.lock()?;
     if let (Some(frame), Some(full_rejected)) = (full_frame, full_rejected) {
         // The full search's turned-away quads, until the next full search.
@@ -1537,6 +1550,7 @@ pub fn track_update(
             let merged = detections_pool.fill::<Fault>(
                 || Ok(Detections::default()),
                 |out| {
+                    out.stamp = stamp;
                     out.frame_width = frame_width;
                     out.frame_height = frame_height;
                     out.marker_cells = marker_cells;
@@ -1559,6 +1573,7 @@ pub fn track_update(
             let merged_rejected = rejected_pool.fill::<Fault>(
                 || Ok(RejectedMarkers::default()),
                 |out| {
+                    out.stamp = stamp;
                     out.items.clear();
                     out.items.extend_from_slice(rejected_scratch);
                     Ok(())
@@ -1567,6 +1582,7 @@ pub fn track_update(
             let merged_refined = refined_pool.fill::<Fault>(
                 || Ok(RefinedCorners::default()),
                 |out| {
+                    out.stamp = stamp;
                     out.corners.items.clear();
                     out.corners.items.extend_from_slice(refined);
                     Ok(())

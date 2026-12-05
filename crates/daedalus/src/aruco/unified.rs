@@ -45,8 +45,8 @@ use super::{
 use crate::frames::{StyxFrame, read_frame, styx_frame};
 use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
-    CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, MultiTagPose, PyramidPlacement,
-    RefinedCorners, TagPoseSolutions, TagPoses,
+    CameraCalibration, CameraExtrinsics, Detections, FrameStamp, KnownTagPoses, MultiTagPose,
+    PyramidPlacement, RefinedCorners, TagPoseSolutions, TagPoses,
 };
 
 fn draw_config_with_thickness(thickness: u32) -> DrawConfig {
@@ -559,6 +559,7 @@ impl UntrackedEngine {
                 height: lh,
                 frame_width: fw,
                 frame_height: fh,
+                ..PyramidPlacement::default()
             };
             subpixel_quads_to_frame(&self.quad_out, &placement, true, &mut self.subpixel_quads);
         } else {
@@ -572,6 +573,7 @@ impl UntrackedEngine {
                 height: fh,
                 frame_width: fw,
                 frame_height: fh,
+                ..PyramidPlacement::default()
             };
             subpixel_quads_to_frame(&self.quad_out, &placement, true, &mut self.subpixel_quads);
         }
@@ -726,6 +728,7 @@ pub fn apriltag_pose(
     ),
     Fault,
 > {
+    let stamp = FrameStamp::of(frame);
     let read = read_frame(frame).map_err(node_error)?;
     let frame_ref = read.frame_ref();
     let (fw, fh) = frame_size(&frame_ref);
@@ -792,6 +795,7 @@ pub fn apriltag_pose(
             let det = state.detections_pool.fill::<Fault>(
                 || Ok(Detections::default()),
                 |dst| {
+                    dst.stamp = stamp;
                     dst.frame_width = fw;
                     dst.frame_height = fh;
                     dst.marker_cells = mc;
@@ -815,6 +819,7 @@ pub fn apriltag_pose(
             let refined = state.refined_pool.fill::<Fault>(
                 || Ok(RefinedCorners::default()),
                 |dst| {
+                    dst.stamp = stamp;
                     dst.corners.items.clear();
                     dst.corners.items.extend_from_slice(&out.refined.items);
                     Ok(())
@@ -830,6 +835,7 @@ pub fn apriltag_pose(
             let det = state.detections_pool.fill::<Fault>(
                 || Ok(Detections::default()),
                 |dst| {
+                    dst.stamp = stamp;
                     dst.frame_width = fw;
                     dst.frame_height = fh;
                     dst.marker_cells = mc;
@@ -855,6 +861,7 @@ pub fn apriltag_pose(
             let refined = state.refined_pool.fill::<Fault>(
                 || Ok(RefinedCorners::default()),
                 |dst| {
+                    dst.stamp = stamp;
                     dst.corners.items.clear();
                     dst.corners
                         .items
@@ -882,6 +889,7 @@ pub fn apriltag_pose(
         let sol = state.solutions_pool.fill::<Fault>(
             || Ok(TagPoseSolutions::default()),
             |out| {
+                out.stamp = stamp;
                 out.solutions.status = cam_status;
                 out.solutions.items.clear();
                 out.covariances.clear();
@@ -892,6 +900,7 @@ pub fn apriltag_pose(
         let pos = state.poses_pool.fill::<Fault>(
             || Ok(TagPoses::default()),
             |out| {
+                out.stamp = stamp;
                 out.poses.items.clear();
                 out.covariances.clear();
                 out.family.clear();
@@ -919,6 +928,7 @@ pub fn apriltag_pose(
         let sol = state.solutions_pool.fill::<Fault>(
             || Ok(TagPoseSolutions::default()),
             |out| {
+                out.stamp = stamp;
                 out.solutions.status = CalibrationStatus::Calibrated;
                 out.solutions.items.clear();
                 out.covariances.clear();
@@ -951,6 +961,7 @@ pub fn apriltag_pose(
         let pos = state.poses_pool.fill::<Fault>(
             || Ok(TagPoses::default()),
             |out| {
+                out.stamp = stamp;
                 out.poses.items.clear();
                 out.covariances.clear();
                 out.family.clear();
@@ -1002,6 +1013,7 @@ pub fn apriltag_pose(
             .fill(
                 || Ok(TagPoseSolutions::default()),
                 |out| {
+                    out.stamp = stamp;
                     estimator.apply_solutions_into(
                         TagCornersArgs {
                             detections: &detections.detections,
@@ -1039,6 +1051,7 @@ pub fn apriltag_pose(
         let pos = state.poses_pool.fill::<Fault>(
             || Ok(TagPoses::default()),
             |out| {
+                out.stamp = stamp;
                 out.poses.items.clear();
                 out.poses
                     .items
@@ -1095,6 +1108,7 @@ pub fn apriltag_pose(
             .fill(
                 || Ok(MultiTagPose::default()),
                 |out| {
+                    out.stamp = stamp;
                     built.estimator.apply_into(
                         MultiTagPoseArgs {
                             tags: TagCornersArgs {
@@ -1115,6 +1129,7 @@ pub fn apriltag_pose(
         state.camera_pose_pool.fill::<Fault>(
             || Ok(MultiTagPose::default()),
             |out| {
+                out.stamp = stamp;
                 out.pose.valid = false;
                 out.pose.status = cam_status;
                 out.pose.tags.clear();
@@ -1202,10 +1217,16 @@ pub fn format_apriltag_json(detections: &Detections, poses: Option<&TagPoses>) -
     };
     let use_subpixel = detections.subpixel.items.len() == det_count;
 
+    // The source frame's stamp first: a host pairs the detections with that
+    // frame (its preview among them) by `timestamp_ns`; `sequence` counts the
+    // camera's dropped frames.
     let _ = write!(
         out,
-        "{{\"frame_width\":{},\"frame_height\":{},\"family\":",
-        detections.frame_width, detections.frame_height
+        "{{\"timestamp_ns\":{},\"sequence\":{},\"frame_width\":{},\"frame_height\":{},\"family\":",
+        detections.stamp.timestamp_ns,
+        detections.stamp.sequence,
+        detections.frame_width,
+        detections.frame_height
     );
     push_json_str(&mut out, family);
     out.push_str(",\"detections\":[");
@@ -1282,6 +1303,10 @@ mod tests {
     #[test]
     fn apriltag_json_serializes_subpixel_detections_and_wxyz_poses() {
         let mut detections = Detections {
+            stamp: FrameStamp {
+                timestamp_ns: 987_654_321_012,
+                sequence: 4_242,
+            },
             frame_width: 640,
             frame_height: 400,
             marker_cells: 6,
@@ -1327,6 +1352,8 @@ mod tests {
         let json = apriltag_json(&detections, Some(&poses));
         let parsed: serde_json::Value =
             serde_json::from_str(&json).expect("output must be valid JSON");
+        assert_eq!(parsed["timestamp_ns"], 987_654_321_012_u64);
+        assert_eq!(parsed["sequence"], 4_242);
         assert_eq!(parsed["frame_width"], 640);
         assert_eq!(parsed["frame_height"], 400);
         assert_eq!(parsed["family"], "apriltag_36h11");

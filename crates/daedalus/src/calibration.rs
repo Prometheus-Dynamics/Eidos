@@ -15,6 +15,9 @@
 //! never lost and a held value acts once. `capture` (config `capture_mode`
 //! = `manual`) keeps the frame's views that would be kept; with `auto` every
 //! keepable view is kept as it comes. `drop_views` removes views by id.
+//! `view_id` asks for one kept view's corners: the same tick gives them as
+//! `view_json` (detected, and reprojected through the last solve of the kept
+//! views when it fitted that view; see [`view_corners_json`]).
 //!
 //! A solve runs off the frame path, on a snapshot of the kept views
 //! ([`worker`]): frames keep being detected while it runs, and the
@@ -31,8 +34,15 @@
 //! `target` (`eidos:calibration_target`; without one the node keeps no views
 //! and says so in `view.reason`); `prior` (`eidos:camera_prior`, used with a
 //! fixed `lens_model` only); `solve`, `capture`, `reset` (`int` counters);
-//! `drop_views` (`eidos:calibration_view_ids`). The kept views stay until the
-//! target or the frame size changes, or `reset`.
+//! `drop_views` (`eidos:calibration_view_ids`); `view_id` (`int`, a kept
+//! view's id; named apart from the `view` output, as a port name has one type).
+//! The kept views stay until the target or the frame size changes, or
+//! `reset`.
+//!
+//! Frame stamps: the `view` output carries the frame's `timestamp_ns` (the
+//! pairing key) and `sequence` (the camera's frame sequence), and so does
+//! `frame_json`; each kept view in `frame_json`'s `kept` list carries the
+//! `timestamp_ns` of the frame it was kept from.
 //!
 //! The node is stateful and not `shareable`: it owns the views.
 
@@ -48,7 +58,7 @@ use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal, TypeExpr, T
 use eidos_calibration::Point2;
 use eidos_calibration::{
     LensModel, Outcome, Point3, Se3Transform, SessionConfig, Solution, TargetSession, TargetView,
-    distortion_order, field_of_view, square_object_corners, transform_point,
+    ViewCorners, distortion_order, field_of_view, square_object_corners, transform_point,
 };
 use eidos_detectors::calibration_target::{
     CharucoBoard, ChessboardBoard, LayoutTag, TargetDetector, TargetSpec,
@@ -61,9 +71,9 @@ use crate::mapping::LensSetting;
 use crate::pyramid::PyramidBuilderState;
 use crate::support::{frame_size, node_error};
 use crate::types::{
-    CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty, FLOAT_TYPE,
-    INT_LIST_TYPE, INT_TYPE, KnownTagPoses, STRING_TYPE, UncertaintyKind, field, field_def,
-    literal_opt_field, prior_value,
+    CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty, FLOAT_TYPE, FrameStamp,
+    INT_LIST_TYPE, INT_TYPE, KnownTagPoses, Pose3, STRING_TYPE, UncertaintyKind, field, field_def,
+    literal_opt_field, pose3_value, prior_value,
 };
 use worker::{Finished, SolveWorker};
 
@@ -167,9 +177,11 @@ pub struct CalibrationViewIds {
 /// (`view_id` is the first kept one), `acceptable` when any would be kept now
 /// (with `capture_mode` = `auto` it equals `accepted`), `reason` the first refusal
 /// (`not_detected` when nothing was found, `no_target` without a `target`),
-/// absent when a view was kept or would be.
+/// absent when a view was kept or would be. `stamp` is the frame's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct CalibrationFrameView {
+    #[serde(flatten)]
+    pub stamp: FrameStamp,
     pub detected: bool,
     pub targets: u32,
     pub corner_count: u32,
@@ -191,12 +203,16 @@ pub struct CalibrationCoverage {
     pub counts: Vec<Vec<u32>>,
 }
 
-/// The reprojection error of one kept view (`per_view` of the report).
+/// One kept view in the fit (`per_view` of the report): its reprojection
+/// error, and the target's pose in the camera's optical frame (`x` right,
+/// `y` down, `z` forward) the fit gave it: a target point `p` is at
+/// `rotation * p + translation` in the camera, metres.
 #[derive(serde::Serialize, Clone, Copy, Debug, Default, PartialEq)]
 pub struct ViewRms {
     pub view_id: u32,
     pub tag: u32,
     pub rms_px: f64,
+    pub camera_from_target: Pose3,
 }
 
 /// A solve (`eidos:calibration_report`). `pass` is whether every check
@@ -364,6 +380,9 @@ pub struct CalibrationCameraState {
     capture_seen: u64,
     reset_seen: u64,
     worker: SolveWorker,
+    /// The last solve of the kept views that fitted, for `view_id`: dropped when
+    /// the views start over (its `generation` is then an old one).
+    solution: Option<(u64, Solution)>,
     /// The searched level: an uncached one as its host copy, made once per
     /// frame and shared with the other stages.
     source: LevelSource,
@@ -606,10 +625,21 @@ pub fn report_of(solution: &Solution, width: u32, height: u32) -> CalibrationRep
     let per_view: Vec<ViewRms> = solution
         .per_view
         .iter()
-        .map(|v| ViewRms {
-            view_id: v.view_id,
-            tag: v.tag,
-            rms_px: keep("per_view.rms_px", v.rms_px),
+        .map(|v| {
+            let pose = Pose3::from_se3(&v.camera_from_target);
+            let (t, q) = (pose.translation, pose.rotation);
+            let finite_pose = [t.x, t.y, t.z, q.w, q.x, q.y, q.z]
+                .iter()
+                .all(|c| c.is_finite());
+            if !finite_pose {
+                keep("per_view.camera_from_target", f64::NAN);
+            }
+            ViewRms {
+                view_id: v.view_id,
+                tag: v.tag,
+                rms_px: keep("per_view.rms_px", v.rms_px),
+                camera_from_target: if finite_pose { pose } else { Pose3::default() },
+            }
         })
         .collect();
     let mean_px = if per_view.is_empty() {
@@ -718,13 +748,18 @@ fn outline_of(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
 /// Judges the views one frame gave, in `session`: with `keep`, each is kept or
 /// refused; without, each is only judged. The frame's report says what
 /// happened to them (see [`CalibrationFrameView`]), and the boards give their
-/// corners for the host and the preview. No views is `not_detected`.
+/// corners for the host and the preview. No views is `not_detected`. A kept
+/// view remembers the frame's capture time, `stamp.timestamp_ns`.
 pub fn judge_views(
     session: &mut TargetSession,
     found: &[TargetView],
     keep: bool,
+    stamp: FrameStamp,
 ) -> (CalibrationFrameView, Vec<FoundBoard>) {
-    let mut view = CalibrationFrameView::default();
+    let mut view = CalibrationFrameView {
+        stamp,
+        ..CalibrationFrameView::default()
+    };
     let mut boards = Vec::with_capacity(found.len());
     let mut first_refusal: Option<&'static str> = None;
     for target_view in found {
@@ -733,7 +768,7 @@ pub fn judge_views(
         view.corner_count += target_view.points.len() as u32;
         view.sharpness = view.sharpness.max(target_view.sharpness);
         let acceptable = if keep {
-            match session.observe(target_view) {
+            match session.observe_at(target_view, stamp.timestamp_ns) {
                 Outcome::Accepted {
                     view_id,
                     cells_added,
@@ -786,10 +821,20 @@ pub fn judge_views(
     (view, boards)
 }
 
-/// What one tick tells the host, as `frame_json`.
+/// A kept view, in `frame_json`'s `kept` list.
+#[derive(Serialize)]
+struct KeptJson {
+    view_id: u32,
+    tag: u32,
+    corner_count: u32,
+    tilt_deg: f64,
+    timestamp_ns: u64,
+}
+
+/// What one tick tells the host, as `frame_json`: the frame's stamp (from
+/// `view`), its size, the frame's view, the kept views and the boards found.
 #[derive(Serialize)]
 struct FrameJson<'a> {
-    timestamp_ns: u64,
     width: u32,
     height: u32,
     capture_mode: &'static str,
@@ -800,6 +845,57 @@ struct FrameJson<'a> {
     tilt_spread_deg: f64,
     solving: bool,
     boards: &'a [FoundBoard],
+    kept: Vec<KeptJson>,
+}
+
+/// One kept view's corners, as `view_json`: [`ViewCorners`] (the detected
+/// corners, and where the fit puts them), or, for an id no kept view has,
+/// the id and `error`.
+#[derive(Serialize)]
+struct ViewJson<'a> {
+    view_id: u32,
+    tag: Option<u32>,
+    timestamp_ns: Option<u64>,
+    detected: &'a [[f64; 2]],
+    reprojected: &'a [Option<[f64; 2]>],
+    rms_px: Option<f64>,
+    error: Option<&'static str>,
+}
+
+/// Kept view `view_id`'s corners as JSON text (`view_json` of
+/// `calibration.camera`): `{view_id, tag, timestamp_ns, detected,
+/// reprojected, rms_px, error}`, image pixels. `detected` are the corners
+/// the view was kept with; `reprojected`, parallel to them, puts each through
+/// `solution` (its calibration and the view's pose in it), null for a corner
+/// behind the camera, and is empty (`rms_px` null) when `solution` is `None`
+/// or did not fit the view (kept after it). An id no kept view has gives
+/// `error` `not_kept` and empty lists.
+pub fn view_corners_json(
+    session: &TargetSession,
+    view_id: u32,
+    solution: Option<&Solution>,
+) -> Result<String, Fault> {
+    let corners: Option<ViewCorners> = session.view_corners(view_id, solution);
+    json(&match &corners {
+        Some(c) => ViewJson {
+            view_id,
+            tag: Some(c.tag),
+            timestamp_ns: Some(c.timestamp_ns),
+            detected: &c.detected,
+            reprojected: &c.reprojected,
+            rms_px: c.rms_px,
+            error: None,
+        },
+        None => ViewJson {
+            view_id,
+            tag: None,
+            timestamp_ns: None,
+            detected: &[],
+            reprojected: &[],
+            rms_px: None,
+            error: Some("not_kept"),
+        },
+    })
 }
 
 /// What a finished solve tells the host, as `result_json`: the report and,
@@ -826,7 +922,9 @@ fn json<T: Serialize>(value: &T) -> Result<String, Fault> {
 /// path; when it ends, the next tick gives the `calibration` (at the frame
 /// size, `kind` `solved`) with the `report`, pass or fail, and `result_json`.
 /// With too few kept views, or no lens fits them, the report has the `error`
-/// and no calibration.
+/// and no calibration. A `view_id` (a kept view's id, consumed: each feed is one
+/// request) gives that view's corners as `view_json` on the same tick, after
+/// the solve's result: reprojected through the last solve that fitted.
 #[node(
     id = "eidos:calibration.camera",
     summary = "Camera calibration from a planar target (chessboard, ChArUco or tags, with a layout optional): views judged per frame, manual or automatic capture, coverage, a solve off the frame path with its checks",
@@ -838,6 +936,7 @@ fn json<T: Serialize>(value: &T) -> Result<String, Fault> {
         "capture",
         "drop_views",
         "reset",
+        "view_id",
         config = CalibrationConfig
     ),
     outputs(
@@ -850,7 +949,8 @@ fn json<T: Serialize>(value: &T) -> Result<String, Fault> {
         "report",
         "preview",
         "frame_json",
-        "result_json"
+        "result_json",
+        "view_json"
     ),
     state(CalibrationCameraState)
 )]
@@ -864,6 +964,7 @@ pub fn calibration_camera(
     capture: Option<u64>,
     drop_views: Option<CalibrationViewIds>,
     reset: Option<u64>,
+    view_id: Option<u64>,
     config: CalibrationConfig,
     state: &mut CalibrationCameraState,
 ) -> Result<
@@ -878,15 +979,17 @@ pub fn calibration_camera(
         Option<StyxFrame>,
         String,
         Option<String>,
+        Option<String>,
     ),
     Fault,
 > {
+    let stamp = FrameStamp::of(frame);
+    let requested_view = view_id;
     let pyramid = state.pyramid.build(frame).map_err(node_error)?;
     let frame = read_frame(pyramid.frame()).map_err(node_error)?;
     let level1 = pyramid.read_level1().map_err(node_error)?;
     let frame_ref = frame.frame_ref();
     let (width, height) = frame_size(&frame_ref);
-    let timestamp_ns = frame_ref.timestamp_ns();
     let solve_now = changed(solve, &mut state.solve_seen);
     let capture_now = changed(capture, &mut state.capture_seen);
     let reset_now = changed(reset, &mut state.reset_seen);
@@ -917,6 +1020,7 @@ pub fn calibration_camera(
         generation,
         worker,
         preview_pool,
+        solution: last_solution,
         ..
     } = state;
     let session = session.as_mut().expect("built above");
@@ -936,6 +1040,7 @@ pub fn calibration_camera(
     let (view, boards) = match detector.as_mut() {
         None => (
             CalibrationFrameView {
+                stamp,
                 reason: Some("no_target".to_owned()),
                 ..CalibrationFrameView::default()
             },
@@ -953,7 +1058,7 @@ pub fn calibration_camera(
                 )
                 .map_err(node_error)?;
             let found = detector.detect_ref(frame_ref, level).map_err(node_error)?;
-            judge_views(session, &found, keep)
+            judge_views(session, &found, keep, stamp)
         }
     };
 
@@ -986,14 +1091,39 @@ pub fn calibration_camera(
                     h,
                 )),
             ),
-            Ok(solution) => (
-                Some(camera_of(&solution, w, h)),
-                Some(report_of(&solution, w, h)),
-            ),
+            Ok(solution) => {
+                let fitted = (
+                    Some(camera_of(&solution, w, h)),
+                    Some(report_of(&solution, w, h)),
+                );
+                *last_solution = Some((*generation, solution));
+                fitted
+            }
             Err(error) => (None, Some(error_report(error, coverage.clone(), w, h))),
         },
     };
     let solving = worker.busy();
+    if last_solution
+        .as_ref()
+        .is_some_and(|(made_on, _)| made_on != generation)
+    {
+        *last_solution = None;
+    }
+    let view_json = match requested_view {
+        Some(id) => Some(match u32::try_from(id) {
+            Ok(id) => view_corners_json(session, id, last_solution.as_ref().map(|(_, s)| s))?,
+            Err(_) => json(&ViewJson {
+                view_id: u32::MAX,
+                tag: None,
+                timestamp_ns: None,
+                detected: &[],
+                reprojected: &[],
+                rms_px: None,
+                error: Some("not_kept"),
+            })?,
+        }),
+        None => None,
+    };
 
     let preview = if config.preview {
         Some(preview::draw_boards(
@@ -1005,7 +1135,6 @@ pub fn calibration_camera(
         None
     };
     let frame_json = json(&FrameJson {
-        timestamp_ns,
         width,
         height,
         capture_mode: config.capture_mode.name(),
@@ -1015,6 +1144,16 @@ pub fn calibration_camera(
         tilt_spread_deg,
         solving,
         boards: &boards,
+        kept: session
+            .kept_views()
+            .map(|k| KeptJson {
+                view_id: k.view_id,
+                tag: k.tag,
+                corner_count: k.corner_count,
+                tilt_deg: k.tilt_deg,
+                timestamp_ns: k.timestamp_ns,
+            })
+            .collect(),
     })?;
     let result_json = match &report {
         Some(report) => Some(json(&ResultJson {
@@ -1034,6 +1173,7 @@ pub fn calibration_camera(
         preview,
         frame_json,
         result_json,
+        view_json,
     ))
 }
 
@@ -1200,7 +1340,7 @@ impl Typed for CalibrationFrameView {
 
 impl CalibrationFrameView {
     pub fn to_host_value(&self) -> HostValue {
-        HostValue::Struct(vec![
+        self.stamp.host_struct([
             field("detected", HostValue::Bool(self.detected)),
             field("targets", HostValue::Int(i64::from(self.targets))),
             field("corner_count", HostValue::Int(i64::from(self.corner_count))),
@@ -1312,6 +1452,7 @@ impl CalibrationReport {
                                 field("view_id", HostValue::Int(i64::from(v.view_id))),
                                 field("tag", HostValue::Int(i64::from(v.tag))),
                                 field("rms_px", float(v.rms_px)),
+                                field("camera_from_target", pose3_value(&v.camera_from_target)),
                             ])
                         })
                         .collect(),

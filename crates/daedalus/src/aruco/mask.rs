@@ -15,7 +15,7 @@ use eidos_mask::AdaptiveThresholdConfig;
 use crate::frames::{FrameRead, StyxFrame, read_frame};
 use crate::pyramid::{FramePyramid, LEVEL_STRIDE_ALIGNMENT, Level1Source};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
-use crate::types::{Mask, PyramidPlacement, Runs};
+use crate::types::{FrameStamp, Mask, PyramidPlacement, Runs};
 use eidos_core::stage_timing::CopyStats;
 
 /// The fault reason of a mask stage fed a `level` that is not the frame's
@@ -209,6 +209,7 @@ impl LevelSource {
             height,
             frame_width,
             frame_height,
+            ..PyramidPlacement::default()
         };
         if level == 0 {
             return Ok((Picked::Frame, placement(0, (frame_width, frame_height))));
@@ -329,6 +330,11 @@ pub fn mask_prep(
             config.downscale_missing,
         )
         .map_err(node_error)?;
+    // The frame's own stamp, whichever plane the stage reads.
+    let placement = PyramidPlacement {
+        stamp: FrameStamp::of(frame.frame()),
+        ..placement
+    };
     let mask = outputs
         .fill(
             || {
@@ -399,6 +405,11 @@ pub fn mask_prep_runs(
             config.downscale_missing,
         )
         .map_err(node_error)?;
+    // The frame's own stamp, whichever plane the stage reads.
+    let placement = PyramidPlacement {
+        stamp: FrameStamp::of(frame.frame()),
+        ..placement
+    };
     let runs = outputs
         .fill(
             || Ok(Runs::default()),

@@ -23,6 +23,7 @@ use eidos_core::{
 use eidos_daedalus::calibration::{
     CalibrationCameraState, CalibrationConfig, CalibrationFrameView, CalibrationReport,
     CalibrationTarget, CalibrationViewIds, CaptureMode, TargetKind, calibration_camera, report_of,
+    view_corners_json,
 };
 use eidos_daedalus::frames::{StyxFrame, lease_of};
 use eidos_daedalus::mapping::LensSetting;
@@ -70,6 +71,8 @@ struct Commands {
     solve: Option<u64>,
     capture: Option<u64>,
     reset: Option<u64>,
+    /// A kept view's id: its corners come out as `view_json`.
+    view_id: Option<u64>,
 }
 
 /// The node's outputs of one tick.
@@ -82,6 +85,7 @@ struct Tick {
     preview: Option<StyxFrame>,
     frame_json: String,
     result_json: Option<String>,
+    view_json: Option<String>,
 }
 
 fn tick_with(
@@ -105,6 +109,7 @@ fn tick_with(
         preview,
         frame_json,
         result_json,
+        view_json,
     ) = calibration_camera(
         &ctx,
         &frame,
@@ -114,6 +119,7 @@ fn tick_with(
         commands.capture,
         drop_views,
         commands.reset,
+        commands.view_id,
         config,
         state,
     )
@@ -128,6 +134,7 @@ fn tick_with(
         preview,
         frame_json,
         result_json,
+        view_json,
     }
 }
 
@@ -525,6 +532,16 @@ fn no_value_is_nan() {
             view_id: 0,
             tag: 0,
             rms_px: f64::NAN,
+            camera_from_target: eidos_calibration::Se3Transform {
+                translation: eidos_calibration::Translation3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: f64::INFINITY,
+                },
+                rotation: eidos_calibration::RotationMatrix3 {
+                    m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                },
+            },
         }],
         coverage: eidos_calibration::Coverage {
             counts: [[0; eidos_calibration::COVERAGE_GRID]; eidos_calibration::COVERAGE_GRID],
@@ -550,6 +567,7 @@ fn no_value_is_nan() {
     solution.rms_px = 0.3;
     solution.focal_asymmetry = 0.0;
     solution.per_view[0].rms_px = 0.25;
+    solution.per_view[0].camera_from_target.translation.z = 0.5;
     solution.tilt.max_deg = 10.0;
     let report = report_of(&solution, WIDTH, HEIGHT);
     assert!(report.reasons.is_empty(), "{report:?}");
@@ -573,6 +591,265 @@ fn no_value_is_nan() {
     assert_finite(&out.report.expect("report").to_host_value(), "report");
     assert_clean_json(&out.frame_json);
     assert_clean_json(out.result_json.as_deref().expect("result_json"));
+}
+
+/// The frame's stamp is on `view` and `frame_json`; `frame_json` lists the
+/// kept views with the capture time of the frame each came from; a `view`
+/// request gives that view's corners as `view_json`, reprojected through the
+/// last solve when it fitted the view, and the report gives each fitted
+/// view's pose.
+#[test]
+fn kept_views_are_listed_and_one_views_corners_come_on_request() {
+    let mut state = CalibrationCameraState::default();
+    let mut first_id = None;
+    let mut kept_at = Vec::new();
+    for index in 0..6 {
+        let frame = tags_frame(index * 4);
+        let timestamp_ns = frame.entry().timestamp_ns;
+        let out = tick(frame.clone(), Commands::default(), None, &mut state);
+        assert_eq!(out.view.stamp.timestamp_ns, timestamp_ns);
+        assert_eq!(out.view.stamp.sequence, frame.entry().id);
+        let state_json = assert_clean_json(&out.frame_json);
+        assert_eq!(state_json["timestamp_ns"].as_u64(), Some(timestamp_ns));
+        assert_eq!(state_json["sequence"].as_u64(), Some(frame.entry().id));
+        if out.view.accepted {
+            first_id.get_or_insert(out.view.view_id.expect("kept id"));
+            kept_at.push(timestamp_ns);
+        }
+        let kept = state_json["kept"].as_array().expect("kept list");
+        assert_eq!(kept.len(), out.views as usize);
+        for entry in kept {
+            assert!(entry["corner_count"].as_u64().expect("corner_count") >= 4);
+            assert!(entry["tilt_deg"].as_f64().expect("tilt_deg").is_finite());
+            assert!(entry["tag"].is_u64());
+            assert!(kept_at.contains(&entry["timestamp_ns"].as_u64().expect("ts")));
+        }
+    }
+    let first_id = first_id.expect("a kept view");
+
+    // Before any solve: the detected corners only.
+    let asked = tick(
+        blank(50),
+        Commands {
+            view_id: Some(u64::from(first_id)),
+            ..Commands::default()
+        },
+        None,
+        &mut state,
+    );
+    let corners = assert_clean_json(asked.view_json.as_deref().expect("view_json"));
+    assert_eq!(corners["view_id"].as_u64(), Some(u64::from(first_id)));
+    assert_eq!(corners["timestamp_ns"].as_u64(), Some(kept_at[0]));
+    assert!(corners["error"].is_null());
+    assert!(corners["detected"].as_array().expect("detected").len() >= 4);
+    assert!(
+        corners["reprojected"]
+            .as_array()
+            .expect("reprojected")
+            .is_empty()
+    );
+    assert!(corners["rms_px"].is_null());
+    let none = tick(blank(51), Commands::default(), None, &mut state);
+    assert!(none.view_json.is_none(), "one request, one answer");
+    let unknown = tick(
+        blank(52),
+        Commands {
+            view_id: Some(9_999),
+            ..Commands::default()
+        },
+        None,
+        &mut state,
+    );
+    let unknown = assert_clean_json(unknown.view_json.as_deref().expect("view_json"));
+    assert_eq!(unknown["error"], "not_kept");
+
+    // A solve that makes no fit (these views all face the camera) leaves
+    // nothing to reproject through.
+    tick(
+        blank(53),
+        Commands {
+            solve: Some(1),
+            ..Commands::default()
+        },
+        None,
+        &mut state,
+    );
+    let (done, _) = wait_for_result(&mut state, 1);
+    assert!(done.report.expect("report").error.is_some());
+    let asked = tick(
+        blank(200),
+        Commands {
+            solve: Some(1),
+            view_id: Some(u64::from(first_id)),
+            ..Commands::default()
+        },
+        None,
+        &mut state,
+    );
+    let corners = assert_clean_json(asked.view_json.as_deref().expect("view_json"));
+    assert!(
+        corners["reprojected"]
+            .as_array()
+            .expect("reprojected")
+            .is_empty()
+    );
+
+    // A reset starts the ids over: the request names a view kept after it.
+    let reset = tick(
+        tags_frame(1),
+        Commands {
+            solve: Some(1),
+            reset: Some(1),
+            ..Commands::default()
+        },
+        None,
+        &mut state,
+    );
+    let id = reset.view.view_id.expect("kept after the reset");
+    let asked = tick(
+        blank(201),
+        Commands {
+            solve: Some(1),
+            reset: Some(1),
+            view_id: Some(u64::from(id)),
+            ..Commands::default()
+        },
+        None,
+        &mut state,
+    );
+    let corners = assert_clean_json(asked.view_json.as_deref().expect("view_json"));
+    assert_eq!(
+        corners["timestamp_ns"].as_u64(),
+        Some(tags_frame(1).entry().timestamp_ns)
+    );
+}
+
+/// A fitted solve: the report gives each view's pose in the camera, and
+/// `view_corners_json` (what `view_json` carries) puts the view's corners
+/// through it where the view's RMS says they land.
+#[test]
+fn a_fitted_views_corners_reproject_through_its_pose() {
+    use eidos_calibration::{
+        CalibrationPointPair, Point2, Point3, SessionConfig, TargetSession, TargetView,
+        project_camera_point,
+    };
+    let truth = eidos_calibration::CameraCalibration {
+        intrinsics: eidos_calibration::CameraIntrinsics {
+            fx: 510.0,
+            fy: 507.0,
+            cx: 322.0,
+            cy: 199.0,
+            skew: 0.0,
+        },
+        distortion: eidos_calibration::DistortionCoefficients::default(),
+        undistort_iters: 5,
+        lens_model: eidos_calibration::LensModel::Pinhole,
+    };
+    let mut config = SessionConfig::new(WIDTH, HEIGHT);
+    config.lens = Some(eidos_calibration::LensModel::Pinhole);
+    config.min_cell_px = 4.0;
+    let mut session = TargetSession::new(config);
+    // A 9 x 6 chessboard of 25 mm squares, tilted about x and y in turn.
+    let mut kept = 0;
+    for i in 0..48u32 {
+        let (ax, ay) = (
+            0.6 * (f64::from(i) * 0.7).sin(),
+            0.6 * (f64::from(i) * 1.3).cos(),
+        );
+        let (sx, cx) = ax.sin_cos();
+        let (sy, cy) = ay.sin_cos();
+        // R = Ry * Rx.
+        let r = [
+            [cy, sy * sx, sy * cx],
+            [0.0, cx, -sx],
+            [-sy, cy * sx, cy * cx],
+        ];
+        let shift = [
+            -0.1 + 0.05 * (f64::from(i) * 0.9).sin(),
+            -0.06 + 0.04 * (f64::from(i) * 1.7).cos(),
+            0.55 + 0.25 * (f64::from(i) * 0.37).sin().abs(),
+        ];
+        let mut points = Vec::new();
+        for row in 0..6 {
+            for col in 0..9 {
+                let (x, y) = (0.025 * f64::from(col), 0.025 * f64::from(row));
+                let c: [f64; 3] = std::array::from_fn(|k| r[k][0] * x + r[k][1] * y + shift[k]);
+                let Some(pixel) = project_camera_point(
+                    Point3 {
+                        x: c[0],
+                        y: c[1],
+                        z: c[2],
+                    },
+                    truth,
+                ) else {
+                    continue;
+                };
+                if pixel.u > 1.0
+                    && pixel.v > 1.0
+                    && pixel.u < f64::from(WIDTH) - 1.0
+                    && pixel.v < f64::from(HEIGHT) - 1.0
+                {
+                    points.push(CalibrationPointPair {
+                        object: Point2 { x, y },
+                        image: Point2 {
+                            x: pixel.u + 0.05 * (f64::from(i * 54) + x * 977.0).sin(),
+                            y: pixel.v + 0.05 * (f64::from(i * 54) + y * 613.0).cos(),
+                        },
+                    });
+                }
+            }
+        }
+        if points.len() < 40 {
+            continue;
+        }
+        let view = TargetView {
+            tag: 0,
+            points,
+            sharpness: 1.0,
+        };
+        if let eidos_calibration::Outcome::Accepted { .. } =
+            session.observe_at(&view, 1_000 + u64::from(i))
+        {
+            kept += 1;
+        }
+    }
+    assert!(kept >= 12, "kept {kept}");
+    let solution = session.solve().expect("solve");
+    let report = report_of(&solution, WIDTH, HEIGHT);
+    assert_eq!(report.per_view.len(), kept);
+    assert_finite(&report.to_host_value(), "report");
+    for fitted in &report.per_view {
+        let t = fitted.camera_from_target.translation;
+        assert!(t.z > 0.5 && t.z < 0.85, "{fitted:?}");
+        let text = view_corners_json(&session, fitted.view_id, Some(&solution)).expect("json");
+        let corners = assert_clean_json(&text);
+        assert!(corners["error"].is_null());
+        let detected = corners["detected"].as_array().expect("detected");
+        let reprojected = corners["reprojected"].as_array().expect("reprojected");
+        assert_eq!(reprojected.len(), detected.len());
+        // serde_json's default parser may land one ulp off.
+        let rms_px = corners["rms_px"].as_f64().expect("rms_px");
+        assert!((rms_px - fitted.rms_px).abs() <= 1e-12, "{rms_px}");
+        let squared: f64 = detected
+            .iter()
+            .zip(reprojected)
+            .map(|(d, r)| {
+                let (dx, dy) = (d[0].as_f64().unwrap(), d[1].as_f64().unwrap());
+                let (rx, ry) = (r[0].as_f64().expect("in front"), r[1].as_f64().unwrap());
+                (dx - rx).powi(2) + (dy - ry).powi(2)
+            })
+            .sum();
+        let rms = (squared / detected.len() as f64).sqrt();
+        assert!(
+            (rms - fitted.rms_px).abs() < 1e-6 + 1e-3 * fitted.rms_px,
+            "view {}: reprojected rms {rms} vs the report's {}",
+            fitted.view_id,
+            fitted.rms_px
+        );
+    }
+    let unknown =
+        assert_clean_json(&view_corners_json(&session, 9_999, Some(&solution)).expect("json"));
+    assert_eq!(unknown["error"], "not_kept");
 }
 
 /// `drop_views` and `reset` take the kept views out.

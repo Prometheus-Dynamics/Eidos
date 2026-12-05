@@ -125,6 +125,12 @@ pub mod ports {
     /// Input: calibration views to drop (`eidos:calibration_view_ids`,
     /// consume: each feed is read once).
     pub const DROP_VIEWS: &str = "drop_views";
+    /// Input: a kept calibration view's id (`int`, consume: each feed is one
+    /// request); its corners come out as [`VIEW_JSON`].
+    pub const VIEW_ID: &str = "view_id";
+    /// Output: the requested calibration view's detected and reprojected
+    /// corners, JSON text (`str`), on the tick of a [`VIEW_ID`] feed.
+    pub const VIEW_JSON: &str = "view_json";
     /// Output: the calibration's per-frame state, JSON text (`str`).
     pub const FRAME_JSON: &str = "frame_json";
     /// Output: a finished calibration solve's report and calibration, JSON

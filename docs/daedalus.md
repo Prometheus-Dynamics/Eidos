@@ -718,10 +718,14 @@ JSON string on its `json` output, for a host that reads scalar values (for
 example over the `daedalusd` peek):
 
 ```json
-{"frame_width":1280,"frame_height":800,"family":"apriltag_36h11",
+{"timestamp_ns":1764892800123456789,"sequence":4321,
+ "frame_width":1280,"frame_height":800,"family":"apriltag_36h11",
  "detections":[{"id":3,"corners":[[x,y],[x,y],[x,y],[x,y]],"decision_margin":0.0,"hamming":0}],
  "poses":[{"id":3,"translation":[x,y,z],"quat":[w,x,y,z],"reprojection_error":0.0,"ambiguity":0.0}]}
 ```
+
+`timestamp_ns` and `sequence` are the source frame's (see the frame stamps
+under [Hand-off types](#hand-off-types)).
 
 `crates/benches/src/bin/apriltag_pose_bench.rs` times the node, and
 `crates/daedalus/tests/dylib_load.rs` runs all three through the loaded
@@ -1168,7 +1172,8 @@ target kind). `calibration.camera` is not `shareable`: it owns the kept views.
 | `capture` | `int` (optional) | a counter: a new value keeps the frame's keepable views (`capture_mode` `manual`) |
 | `reset` | `int` (optional) | a counter: a new value clears the kept views |
 | `drop_views` | `eidos:calibration_view_ids` (optional) | `{"views": [3, 7]}`: removes those view ids |
-| `view` | `eidos:calibration_view` | every tick: what the frame gave (see below) |
+| `view_id` | `int` (optional) | a kept view's id: that view's corners come out as `view_json` on the same tick (consumed: one answer per feed) |
+| `view` | `eidos:calibration_view` | every tick: what the frame gave, with the frame's `timestamp_ns` and `sequence` (see below) |
 | `coverage` | `eidos:calibration_coverage` | every tick: corners of the kept views on an 8 by 8 grid of the image |
 | `views` | `int` | every tick: the kept views |
 | `tilt_spread_deg` | `float` | every tick: the circular spread of the kept views' tilts, degrees |
@@ -1178,6 +1183,7 @@ target kind). `calibration.camera` is not `shareable`: it owns the kept views.
 | `preview` | `styx:frame` (optional) | with `preview` set, every tick: the detected boards drawn on a copy of this very frame (its timestamp); the frame itself when nothing was detected |
 | `frame_json` | `str` | every tick: the frame's state for a host, JSON (see below) |
 | `result_json` | `str` (optional) | when a solve ends: `{"report": ..., "calibration": ...}`, JSON |
+| `view_json` | `str` (optional) | for each `view_id`: that view's detected corners and where the last fitted solve reprojects them, JSON (see below) |
 
 Settings (`calibration.camera` config): `lens_model` (`auto`, `pinhole` or
 `fisheye`; default `auto`, chosen by held-out error from the kept views; a
@@ -1233,19 +1239,25 @@ write one as `null`.
 ### Frame output (`view`, `frame_json`)
 
 ```json
-{"timestamp_ns": 1733400000000, "width": 1280, "height": 800,
- "capture_mode": "manual", "detected": true, "targets": 1, "corner_count": 24,
+{"width": 1280, "height": 800, "capture_mode": "manual",
+ "timestamp_ns": 1733400000000, "sequence": 4321,
+ "detected": true, "targets": 1, "corner_count": 24,
  "accepted": false, "acceptable": true, "accepted_count": 0, "view_id": null,
  "cells_added": 0, "sharpness": 0.31, "reason": null, "views": 14,
  "coverage": {"grid": 8, "cells": 30, "counts": [[0, 3, 5, 2, 0, 0, 0, 0]]},
  "tilt_spread_deg": 38.2, "solving": false,
  "boards": [{"tag": 0, "acceptable": true,
              "corners": [[412.3, 220.8], [455.1, 221.0]],
-             "outline": [[412.3, 220.8], [455.1, 221.0], [455.9, 263.7]]}]}
+             "outline": [[412.3, 220.8], [455.1, 221.0], [455.9, 263.7]]}],
+ "kept": [{"view_id": 0, "tag": 0, "corner_count": 24, "tilt_deg": 31.4,
+           "timestamp_ns": 1733366000000}]}
 ```
 
-`view` is the part from `detected` to `reason`; `frame_json` adds the frame's
-`timestamp_ns` and size, the running totals and `boards`. `targets` counts the
+`view` is the part from `timestamp_ns` to `reason` (the frame's stamp, as on
+every frame-derived output); `frame_json` adds the frame's size, the running
+totals, `boards` and `kept` (every kept view in fit order: its corner count,
+tilt from the image plane, and the capture time of the frame it was kept
+from). `targets` counts the
 detected views of the frame, the other fields are over them: `accepted` when
 any was kept this tick (`view_id` is the first kept one), `acceptable` when any
 would be kept now (with `capture_mode` `auto` it equals `accepted`). `reason`
@@ -1268,7 +1280,9 @@ whether its view is kept or would be, its corners and the outline around them
   "views": 40, "rms_px": 0.1755, "mean_px": 0.169, "held_out_px": 0.191,
   "focal_sigma": 0.0063, "principal_sigma_px": [3.5, 3.5],
   "focal_asymmetry": 0.0005, "iterations": 35, "converged": true,
-  "per_view": [{"view_id": 0, "tag": 0, "rms_px": 0.298}],
+  "per_view": [{"view_id": 0, "tag": 0, "rms_px": 0.298,
+                "camera_from_target": {"translation": {"x": 0.04, "y": -0.02, "z": 0.61},
+                                       "rotation": {"w": 0.98, "x": 0.17, "y": -0.05, "z": 0.01}}}],
   "coverage": {"grid": 8, "cells": 40, "counts": [[0, 14, 24, 16, 7, 0, 0, 0]]},
   "tilt_max_deg": 64.05, "tilt_spread_deg": 41.73},
  "calibration": {"lens": "fisheye", "fx": 431.2, "fy": 431.0, "cx": 641.5,
@@ -1283,7 +1297,11 @@ through the fitted lens model (`eidos_calibration::field_of_view`), so a
 fisheye's can pass 180 degrees: `horizontal` spans the left and right edges on
 the principal point's row, `vertical` the top and bottom on its column,
 `diagonal` the top-left and bottom-right corners. `rms_px` is over every
-corner, `mean_px` the mean of the views' RMS errors. `reasons` lists every
+corner, `mean_px` the mean of the views' RMS errors. `per_view[].camera_from_target`
+is each kept view's target pose in the camera's optical frame (`x` right, `y`
+down, `z` forward) from the fit: a target point `p` is at `rotation * p +
+translation` in the camera, metres (a non-finite pose fails the report and is
+the identity). `reasons` lists every
 check that failed, and `pass` is true when none did. The checks are the
 self-calibration's (`calibrate.rs`): the focal lengths and principal point
 inside the image's range, the lens coefficients not at the bound (1.0), fx and
@@ -1297,6 +1315,27 @@ sigma from the covariance, not a check. `calibration` is the
 `eidos:camera_calibration` as it is stored and fed to the pose and mapping
 graphs (their `camera` / `calibration` input), for the image size it names.
 
+### One view's corners (`view_id`, `view_json`)
+
+```json
+{"view_id": 3, "tag": 0, "timestamp_ns": 1733366000000,
+ "detected": [[412.3, 220.8], [455.1, 221.0]],
+ "reprojected": [[412.5, 220.6], [454.9, 221.3]],
+ "rms_px": 0.21, "error": null}
+```
+
+`detected` are the corners the view was kept with; `reprojected`, parallel to
+them, puts each through the last solve of the kept views that fitted (its
+calibration and the view's `camera_from_target`), `null` for a corner behind
+the camera, and is empty (`rms_px` null) before such a solve, or for a view
+kept after it. A `reset` or a new target or frame size forgets the solve with
+the views. An id no kept view has gives `error` `not_kept` and empty lists.
+The same text comes from `calibration::view_corners_json(session, view_id,
+solution)`; `eidos_calibration::TargetSession::view_corners` gives it as a
+struct, and `TargetSession::kept_views` the `kept` list. The input is
+`view_id`, not `view`: the node has a `view` output, and a port name has one
+type.
+
 ### The calibration graph (`templates::calibration_graph`)
 
 `calibration_graph(&CalibrationTemplate)` (and `calibration_document` for the
@@ -1306,8 +1345,9 @@ graph document) is the node between a host and its camera:
 camera's `styx:frame`), the held counters `solve`, `capture`, `reset` (read
 in place every tick) and `drop_views`, a `consume` input that each feed wakes
 and the node reads once (held, the ids would go through a copy step that a
-held input never wakes again). Host outputs: `frame_json` every tick, `result_json` when a
-solve ends, `preview` with `preview` on. The graph is the one node: it
+held input never wakes again), and `view_id`, consumed the same way. Host
+outputs: `frame_json` every tick, `result_json` when a solve ends, `view_json`
+for each `view_id`, `preview` with `preview` on. The graph is the one node: it
 builds the frame's half level itself, and no converter node is wired. Every
 edge is `LatestOnly`, so the node always takes the newest frame; frames that
 arrive while it works are dropped, never queued. A session is this graph
@@ -1613,6 +1653,27 @@ Stable type keys, a public contract stored in graph documents. Each type
 wraps the Eidos value a stage reads or writes, so nodes hand them on without
 converting.
 
+**Frame stamps: one rule.** Every detection or pose output that comes from a
+frame carries that frame's stamp, `timestamp_ns` and `sequence`
+(`types::FrameStamp`), as the first two fields of its type expression, its
+wire form and its host value (`u64` each), and in its JSON. `timestamp_ns` is
+the frame's capture time (`CLOCK_MONOTONIC` nanoseconds, the Styx frame
+entry's): the key that pairs an output with its frame and with the other
+outputs of that frame, by an exact match. `sequence` is the camera's frame
+sequence (the entry's id, V4L2's sequence for a camera), for counting dropped
+frames, not for pairing. A node takes the stamp of the frame it reads, or of
+the stamped input it derives from (detections give it to poses, image points
+to a PnP pose, a mask's placement to quads). The stamped types:
+`eidos:mask` and `eidos:runs` (in their placement), `eidos:quads`,
+`eidos:detections`, `eidos:rejected_markers` and `eidos:refined_corners`
+(`{timestamp_ns, sequence, items}`), `eidos:tag_poses`
+(`{timestamp_ns, sequence, poses}`), `eidos:tag_pose_solutions`,
+`eidos:multi_tag_pose`, `eidos:image_points`, `eidos:pnp_pose`,
+`eidos:feature_tracks`, `eidos:calibration_view`; `eidos:map_pose` keeps its
+`t_ns` (the same capture time) and adds `sequence`. Annotated frames
+(overlays, previews, colour conversions) carry the source frame's entry
+`timestamp_ns` and id.
+
 | Key | Rust type | Schema | Holds |
 | --- | --- | --- | --- |
 | `eidos:mask` | `types::Mask` | opaque, inspected | A `MaskFrame` (255 foreground) and its `PyramidPlacement` |
@@ -1628,9 +1689,9 @@ converting.
 | `eidos:camera_prior` | `types::CameraPrior` | structured | The prior of an uncalibrated camera (`prior`, `calibration.camera`'s `prior` input) |
 | `eidos:calibration_target` | `calibration::CalibrationTarget` | structured | The target `calibration.camera` looks for (`kind`, its sizes, `dictionary`, `layout`); graph constants deserialize into it |
 | `eidos:calibration_view_ids` | `calibration::CalibrationViewIds` | structured | `views`: the ids `drop_views` removes |
-| `eidos:calibration_view` | `calibration::CalibrationFrameView` | structured | One frame's views: `detected`, `targets`, `accepted`, `view_id`, `reason` |
+| `eidos:calibration_view` | `calibration::CalibrationFrameView` | structured | One frame's stamp and views: `timestamp_ns`, `sequence`, `detected`, `targets`, `accepted`, `view_id`, `reason` |
 | `eidos:calibration_coverage` | `calibration::CalibrationCoverage` | structured | The kept views' corners on the 8 by 8 grid (`counts[row][column]`), and the cells touched |
-| `eidos:calibration_report` | `calibration::CalibrationReport` | structured | A solve's checks (`pass`, `reasons`), the fit's errors and sigmas, per-view errors, the coverage and tilt, or `error` |
+| `eidos:calibration_report` | `calibration::CalibrationReport` | structured | A solve's checks (`pass`, `reasons`), the fit's errors and sigmas, per-view errors and target poses (`camera_from_target`), the coverage and tilt, or `error` |
 | `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}` with the optional `placement_covariance` (36 values) or `placement_sigma_m` and `placement_sigma_rad`; graph constants deserialize into it |
 | `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status` (enum), whether a pose was found, `camera_from_reference`, `reference_from_camera`, the optional `reference_from_rig`, inlier error and count, ambiguity, each seen tag's own and joint pose, and the optional covariance |
 | `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), the `summary` counts (`count`, `tracked`, `new`, `lost`) and the frame's `image` size |

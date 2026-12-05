@@ -332,6 +332,7 @@ pub fn pnp_square(
     config: SquarePnpConfig,
     state: &mut PnpState,
 ) -> Result<Arc<PnpPose>, Fault> {
+    let stamp = corners.stamp;
     let [a, b, c, d] = corners.points.as_slice() else {
         ctx.detail_fmt(format_args!(
             "a square has four corners, got {}",
@@ -353,6 +354,7 @@ pub fn pnp_square(
     state.pose.fill(
         || Ok::<_, Fault>(PnpPose::default()),
         |out| {
+            out.stamp = stamp;
             set_solved(
                 out,
                 solved.map(|s| (s.best.camera_from_object, s.best.rms_px)),
@@ -382,6 +384,7 @@ pub fn pnp(
     config: PnpConfig,
     state: &mut PnpState,
 ) -> Result<Arc<PnpPose>, Fault> {
+    let stamp = image_points.stamp;
     check_lengths(ctx, object_points.points.len(), image_points.points.len())?;
     let PnpState {
         solver,
@@ -404,6 +407,7 @@ pub fn pnp(
     pose.fill(
         || Ok::<_, Fault>(PnpPose::default()),
         |out| {
+            out.stamp = stamp;
             set_solved(out, solved.map(|s| (s.camera_from_object, s.rms_px)));
             all_inliers(out, if solved.is_some() { count } else { 0 });
             Ok::<(), Fault>(())
@@ -430,6 +434,7 @@ pub fn pnp_ransac(
     config: RansacPnpConfig,
     state: &mut PnpState,
 ) -> Result<Arc<PnpPose>, Fault> {
+    let stamp = image_points.stamp;
     check_lengths(ctx, object_points.points.len(), image_points.points.len())?;
     let PnpState {
         solver,
@@ -469,6 +474,7 @@ pub fn pnp_ransac(
     pose.fill(
         || Ok::<_, Fault>(PnpPose::default()),
         |out| {
+            out.stamp = stamp;
             if found {
                 set_solved(out, Some((ransac.camera_from_object, ransac.rms_px)));
                 out.inliers.clear();
@@ -503,6 +509,7 @@ pub fn pnp_refine(
     config: PoseRefineConfig,
     state: &mut PnpState,
 ) -> Result<Arc<PnpPose>, Fault> {
+    let stamp = image_points.stamp;
     check_lengths(ctx, object_points.points.len(), image_points.points.len())?;
     let PnpState {
         objects,
@@ -529,6 +536,7 @@ pub fn pnp_refine(
     out_pose.fill(
         || Ok::<_, Fault>(PnpPose::default()),
         |out| {
+            out.stamp = stamp;
             match refined {
                 Some(refined) => {
                     set_solved(out, Some((refined.camera_from_object, refined.rms_px)));

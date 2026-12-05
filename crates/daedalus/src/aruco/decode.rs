@@ -16,7 +16,7 @@ use eidos_core::{FourCc, FrameRef};
 use super::params::{Dictionary, Sampler};
 use crate::frames::{StyxFrame, read_frame};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
-use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
+use crate::types::{Detections, FrameStamp, Quads, RefinedCorners, RejectedMarkers};
 
 /// Errors when `frame` is not the frame the coordinates refer to.
 fn check_frame(ctx: &Ctx, frame: FrameRef<'_>, width: u32, height: u32) -> Result<(), Fault> {
@@ -251,6 +251,7 @@ pub fn decode(
     state: &mut DecodeState,
     ctx: &Ctx,
 ) -> Result<Arc<Detections>, Fault> {
+    let stamp = FrameStamp::of(frame);
     let read = read_frame(frame).map_err(node_error)?;
     let frame = read.frame_ref();
     check_frame(ctx, frame, quads.frame_width, quads.frame_height)?;
@@ -260,6 +261,7 @@ pub fn decode(
         .fill(
             || Ok(Detections::default()),
             |out| {
+                out.stamp = stamp;
                 out.frame_width = quads.frame_width;
                 out.frame_height = quads.frame_height;
                 out.marker_cells = decoder.marker_cells();
@@ -419,6 +421,7 @@ pub fn validate(
     state: &mut ValidateState,
     ctx: &Ctx,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), Fault> {
+    let stamp = FrameStamp::of(frame);
     let read = read_frame(frame).map_err(node_error)?;
     let frame = read.frame_ref();
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
@@ -453,6 +456,7 @@ pub fn validate(
     let kept = kept.fill::<Fault>(
         || Ok(Detections::default()),
         |out| {
+            out.stamp = stamp;
             out.frame_width = detections.frame_width;
             out.frame_height = detections.frame_height;
             out.marker_cells = detections.marker_cells;
@@ -482,6 +486,7 @@ pub fn validate(
     let rejected = rejected.fill::<Fault>(
         || Ok(RejectedMarkers::default()),
         |out| {
+            out.stamp = stamp;
             out.items.clear();
             out.items.extend_from_slice(&validated.rejected);
             Ok(())
@@ -588,6 +593,7 @@ pub fn refine(
     state: &mut RefineState,
     ctx: &Ctx,
 ) -> Result<Arc<RefinedCorners>, Fault> {
+    let stamp = FrameStamp::of(frame);
     let read = read_frame(frame).map_err(node_error)?;
     let frame = read.frame_ref();
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
@@ -597,18 +603,21 @@ pub fn refine(
     let out = outputs
         .fill(
             || Ok(RefinedCorners::default()),
-            |out| match detections.subpixel_corners() {
-                Some(corners) => refiner.apply_corners_into(
-                    CornerRefineCornersArgs { frame, corners },
-                    &mut out.corners,
-                ),
-                None => refiner.apply_into(
-                    CornerRefineArgs {
-                        frame,
-                        detections: &detections.detections,
-                    },
-                    &mut out.corners,
-                ),
+            |out| {
+                out.stamp = stamp;
+                match detections.subpixel_corners() {
+                    Some(corners) => refiner.apply_corners_into(
+                        CornerRefineCornersArgs { frame, corners },
+                        &mut out.corners,
+                    ),
+                    None => refiner.apply_into(
+                        CornerRefineArgs {
+                            frame,
+                            detections: &detections.detections,
+                        },
+                        &mut out.corners,
+                    ),
+                }
             },
         )
         .map_err(node_error)?;

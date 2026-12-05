@@ -349,6 +349,7 @@ pub fn pose(
     config: PoseConfig,
     state: &mut PoseState,
 ) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), Fault> {
+    let stamp = detections.stamp;
     let camera = camera.copied();
     let PoseState {
         stage,
@@ -364,6 +365,7 @@ pub fn pose(
             .fill(
                 || Ok(TagPoseSolutions::default()),
                 |out| {
+                    out.stamp = stamp;
                     estimator.apply_solutions_into(
                         TagCornersArgs {
                             detections: &detections.detections,
@@ -403,6 +405,7 @@ pub fn pose(
         .fill(
             || Ok(TagPoses::default()),
             |out| {
+                out.stamp = stamp;
                 out.poses.items.clear();
                 out.poses
                     .items
@@ -579,6 +582,7 @@ pub fn multi_tag_pose(
     config: MultiTagPoseConfig,
     state: &mut MultiTagPoseState,
 ) -> Result<Arc<MultiTagPose>, Fault> {
+    let stamp = detections.stamp;
     let camera = camera.copied();
     let extrinsics = extrinsics.copied();
     let MultiTagPoseState {
@@ -612,6 +616,7 @@ pub fn multi_tag_pose(
         .fill(
             || Ok(MultiTagPose::default()),
             |out| {
+                out.stamp = stamp;
                 built.estimator.apply_into(
                     MultiTagPoseArgs {
                         tags: TagCornersArgs {

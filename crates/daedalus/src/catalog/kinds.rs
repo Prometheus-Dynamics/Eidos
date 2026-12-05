@@ -42,8 +42,8 @@ use eidos_sampling::{BorderMode, DenseRemapMap};
 use crate::frames::{FrameRead, StyxFrame, read_frame, styx_frame};
 use crate::support::frame_size;
 use crate::types::{
-    Bytes, Detections, DrawPrimitives, FRAME_TYPE_KEY, LookupTable, Mask, PyramidPlacement, Quads,
-    RefinedCorners, RejectedMarkers, Runs, TagPoses,
+    Bytes, Detections, DrawPrimitives, FRAME_TYPE_KEY, FrameStamp, LookupTable, Mask,
+    PyramidPlacement, Quads, RefinedCorners, RejectedMarkers, Runs, TagPoses,
 };
 
 /// What a node's inputs tell its outputs: the frame size, where a mask or
@@ -53,6 +53,10 @@ pub(crate) struct Context {
     frame: Option<(u32, u32)>,
     placement: Option<PyramidPlacement>,
     frame_dims: Option<(u32, u32)>,
+    /// The first input frame's own stamp.
+    frame_stamp: Option<FrameStamp>,
+    /// The first stamped input's stamp.
+    stamp: Option<FrameStamp>,
 }
 
 impl Context {
@@ -63,6 +67,20 @@ impl Context {
                 .placement
                 .map(|placement| (placement.frame_width, placement.frame_height)))
             .or(self.frame)
+    }
+
+    /// Notes a stamped input's stamp; a zero stamp (not from a frame) tells
+    /// nothing.
+    fn note_stamp(&mut self, stamp: FrameStamp) {
+        if stamp != FrameStamp::default() {
+            self.stamp.get_or_insert(stamp);
+        }
+    }
+
+    /// The stamp an output found from this node's inputs carries: an input
+    /// frame's own, else the first stamped input's.
+    fn stamp(&self) -> FrameStamp {
+        self.frame_stamp.or(self.stamp).unwrap_or_default()
     }
 }
 
@@ -252,6 +270,7 @@ fn full_frame(width: u32, height: u32) -> PyramidPlacement {
         height,
         frame_width: width,
         frame_height: height,
+        ..PyramidPlacement::default()
     }
 }
 
@@ -287,6 +306,7 @@ impl Carrier for Mask {
 
     fn note(&self, context: &mut Context) {
         context.placement.get_or_insert(self.placement);
+        context.note_stamp(self.placement.stamp);
     }
 
     /// A mask the size of an input mask keeps its placement; any other is a
@@ -297,6 +317,7 @@ impl Carrier for Mask {
             Some(placement) if (placement.width, placement.height) == (width, height) => placement,
             _ => full_frame(width, height),
         };
+        self.placement.stamp = context.stamp();
     }
 }
 
@@ -326,6 +347,7 @@ impl Carrier for Runs {
 
     fn note(&self, context: &mut Context) {
         context.placement.get_or_insert(self.placement);
+        context.note_stamp(self.placement.stamp);
     }
 
     fn finish(&mut self, context: &Context) {
@@ -335,6 +357,7 @@ impl Carrier for Runs {
                 .frame
                 .map(|(width, height)| full_frame(width, height)))
             .unwrap_or_default();
+        self.placement.stamp = context.stamp();
     }
 }
 
@@ -368,6 +391,7 @@ macro_rules! framed_carrier {
 
             /// A zero size is unknown and tells nothing.
             fn note(&self, context: &mut Context) {
+                context.note_stamp(self.stamp);
                 if self.frame_width > 0 && self.frame_height > 0 {
                     context
                         .frame_dims
@@ -377,6 +401,7 @@ macro_rules! framed_carrier {
 
             fn finish(&mut self, context: &Context) {
                 (self.frame_width, self.frame_height) = context.frame_dims().unwrap_or_default();
+                self.stamp = context.stamp();
             }
         }
     )*};
@@ -441,11 +466,63 @@ impl Carrier for TagPoses {
     fn inner_mut(&mut self) -> &mut Self::Inner {
         &mut self.poses
     }
+
+    fn note(&self, context: &mut Context) {
+        context.note_stamp(self.stamp);
+    }
+
+    fn finish(&mut self, context: &Context) {
+        self.stamp = context.stamp();
+    }
+}
+
+/// A wrapper found on a frame: it carries the stamp of the frame the node's
+/// inputs came from ([`FrameStamp`]).
+macro_rules! stamped_carrier {
+    ($($ty:ty, $field:ident: $inner:ty;)*) => {$(
+        impl Carrier for $ty {
+            type Inner = $inner;
+
+            fn empty() -> EidosResult<Self> {
+                Ok(Self::default())
+            }
+
+            fn wrap(inner: $inner) -> Self {
+                Self {
+                    $field: inner,
+                    ..Self::default()
+                }
+            }
+
+            fn into_inner(self) -> Self::Inner {
+                self.$field
+            }
+
+            fn inner(&self) -> &Self::Inner {
+                &self.$field
+            }
+
+            fn inner_mut(&mut self) -> &mut Self::Inner {
+                &mut self.$field
+            }
+
+            fn note(&self, context: &mut Context) {
+                context.note_stamp(self.stamp);
+            }
+
+            fn finish(&mut self, context: &Context) {
+                self.stamp = context.stamp();
+            }
+        }
+    )*};
+}
+
+stamped_carrier! {
+    RejectedMarkers, items: Vec<eidos_aruco::RejectedMarker>;
+    RefinedCorners, corners: eidos_aruco::RefinedCorners;
 }
 
 wrapper_carrier! {
-    RejectedMarkers, items: Vec<eidos_aruco::RejectedMarker>;
-    RefinedCorners, corners: eidos_aruco::RefinedCorners;
     Bytes, bytes: Vec<u8>;
     LookupTable, table: [u8; 256];
     DrawPrimitives, primitives: Vec<eidos_draw::DrawPrimitive>;
@@ -906,6 +983,7 @@ fn feed_host<C: Carrier>(
 /// the node reads it ([`FrameValue::read`]).
 fn frame_value(shared: SharedForeign, context: &mut Context) -> Option<FrameValue> {
     let frame = StyxFrame::checked(shared).ok()?;
+    context.frame_stamp.get_or_insert(FrameStamp::of(&frame));
     let lease = frame
         .lease()
         .filter(|lease| lease.is::<()>())

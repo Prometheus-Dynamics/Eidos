@@ -23,7 +23,8 @@ use eidos_core::prelude::*;
 
 use crate::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig, CameraPrior,
-    LensModel, calibrate_camera, estimate_homography_normalized, fit_view_pose,
+    LensModel, Point3, Se3Transform, calibrate_camera, estimate_homography_normalized,
+    fit_view_pose, project_camera_point, rodrigues_to_matrix,
 };
 
 /// The image is split into this many columns and rows for the coverage map.
@@ -268,12 +269,46 @@ pub struct TiltSpread {
     pub spread_deg: f64,
 }
 
-/// A kept view's reprojection error in the final fit.
+/// A kept view's reprojection error in the final fit, and the target's pose
+/// in the camera frame the fit gave it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewError {
     pub view_id: u32,
     pub tag: u32,
     pub rms_px: f64,
+    /// The target's pose in the camera's optical frame (`x` right, `y` down,
+    /// `z` forward): a target point `p` is at `R p + t` in the camera, in the
+    /// target's unit (metres).
+    pub camera_from_target: Se3Transform,
+}
+
+/// A kept view as the session holds it: its id, tag, corners, tilt and the
+/// capture time of the frame it came from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeptView {
+    pub view_id: u32,
+    /// The tag id for a tag view, 0 for a board.
+    pub tag: u32,
+    pub corner_count: u32,
+    /// Tilt of the target plane from the image plane, degrees.
+    pub tilt_deg: f64,
+    /// The frame's capture time, `CLOCK_MONOTONIC` nanoseconds; 0 when the
+    /// view was kept without one ([`TargetSession::observe`]).
+    pub timestamp_ns: u64,
+}
+
+/// One kept view's corners: where they were detected, and where the fit puts
+/// them (`reprojected`, parallel to `detected`; empty when no fit covers the
+/// view, `None` for a corner behind the camera). Image pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewCorners {
+    pub view_id: u32,
+    pub tag: u32,
+    pub timestamp_ns: u64,
+    pub detected: Vec<[f64; 2]>,
+    pub reprojected: Vec<Option<[f64; 2]>>,
+    /// The view's RMS reprojection error in the fit, when one covers it.
+    pub rms_px: Option<f64>,
 }
 
 /// A solve: the fit, its checks and the reasons it fails any of them.
@@ -316,6 +351,7 @@ struct Kept {
     points: Vec<CalibrationPointPair>,
     geometry: ViewGeometry,
     feature: [f64; 6],
+    timestamp_ns: u64,
 }
 
 /// The views of one target, judged and kept, and their solve.
@@ -422,6 +458,13 @@ impl TargetSession {
 
     /// Judges one view and keeps it or says why not.
     pub fn observe(&mut self, view: &TargetView) -> Outcome {
+        self.observe_at(view, 0)
+    }
+
+    /// [`Self::observe`] for a view of the frame captured at `timestamp_ns`
+    /// (`CLOCK_MONOTONIC` nanoseconds), which the kept view remembers
+    /// ([`Self::kept_views`]).
+    pub fn observe_at(&mut self, view: &TargetView, timestamp_ns: u64) -> Outcome {
         let (w, h) = (f64::from(self.config.width), f64::from(self.config.height));
         let (geometry, feature, victim) = match self.decide(view) {
             Ok(decision) => decision,
@@ -452,6 +495,7 @@ impl TargetSession {
             points: view.points.clone(),
             geometry,
             feature,
+            timestamp_ns,
         });
         Outcome::Accepted {
             view_id: id,
@@ -470,6 +514,64 @@ impl TargetSession {
             .filter(|(j, _)| *j != index)
             .map(|(_, k)| feature_distance(&k.feature, feature))
             .fold(f64::INFINITY, f64::min)
+    }
+
+    /// The kept views, in the order they are fitted.
+    pub fn kept_views(&self) -> impl ExactSizeIterator<Item = KeptView> + '_ {
+        self.kept.iter().map(|k| KeptView {
+            view_id: k.id,
+            tag: k.tag,
+            corner_count: k.points.len() as u32,
+            tilt_deg: k.geometry.tilt_rad.to_degrees(),
+            timestamp_ns: k.timestamp_ns,
+        })
+    }
+
+    /// The corners of kept view `view_id`: detected, and reprojected through
+    /// `solution` when it fitted that view (its calibration and the view's
+    /// pose). `None` when no kept view has the id.
+    pub fn view_corners(&self, view_id: u32, solution: Option<&Solution>) -> Option<ViewCorners> {
+        let kept = self.kept.iter().find(|k| k.id == view_id)?;
+        let fitted = solution.and_then(|solution| {
+            solution
+                .per_view
+                .iter()
+                .find(|v| v.view_id == view_id)
+                .map(|v| (solution.calibration, v))
+        });
+        let reprojected = match fitted {
+            Some((calibration, view)) => kept
+                .points
+                .iter()
+                .map(|pair| {
+                    let pose = &view.camera_from_target;
+                    let r = &pose.rotation.m;
+                    let (x, y) = (pair.object.x, pair.object.y);
+                    let camera = Point3 {
+                        x: r[0][0] * x + r[0][1] * y + pose.translation.x,
+                        y: r[1][0] * x + r[1][1] * y + pose.translation.y,
+                        z: r[2][0] * x + r[2][1] * y + pose.translation.z,
+                    };
+                    (camera.z > 0.0)
+                        .then(|| project_camera_point(camera, calibration))
+                        .flatten()
+                        .map(|pixel| [pixel.u, pixel.v])
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        Some(ViewCorners {
+            view_id,
+            tag: kept.tag,
+            timestamp_ns: kept.timestamp_ns,
+            detected: kept
+                .points
+                .iter()
+                .map(|pair| [pair.image.x, pair.image.y])
+                .collect(),
+            reprojected,
+            rms_px: fitted.map(|(_, view)| view.rms_px),
+        })
     }
 
     /// The corner counts of the kept views on the coverage grid.
@@ -594,10 +696,15 @@ impl TargetSession {
             .kept
             .iter()
             .zip(&fit.view_rms)
-            .map(|(k, &rms_px)| ViewError {
+            .zip(&fit.poses)
+            .map(|((k, &rms_px), pose)| ViewError {
                 view_id: k.id,
                 tag: k.tag,
                 rms_px,
+                camera_from_target: Se3Transform {
+                    rotation: rodrigues_to_matrix(pose.rotation),
+                    translation: pose.translation,
+                },
             })
             .collect();
         Ok(Solution {
@@ -1023,6 +1130,65 @@ mod tests {
         assert_recovers(&solution, LensModel::Pinhole, 0.01);
         assert!(solution.rms_px < 0.5, "rms {}", solution.rms_px);
         assert!(!solution.covariance.is_empty());
+    }
+
+    #[test]
+    fn kept_views_carry_their_capture_times_and_the_fit_reprojects_each_view() {
+        let mut s = session(Some(LensModel::Pinhole));
+        let views = views_of("chessboard", LensModel::Pinhole, 40, 0.1, 1);
+        let mut kept = Vec::new();
+        for (i, view) in views.iter().enumerate() {
+            let timestamp_ns = 1_764_892_800_000_000_000 + i as u64 * 33_333_333;
+            if let Outcome::Accepted { view_id, .. } = s.observe_at(view, timestamp_ns) {
+                kept.push((view_id, timestamp_ns, view.points.len()));
+            }
+        }
+        assert!(kept.len() >= 20, "kept {}", kept.len());
+        let listed: Vec<KeptView> = s.kept_views().collect();
+        assert_eq!(listed.len(), kept.len());
+        for (view, &(view_id, timestamp_ns, corners)) in listed.iter().zip(&kept) {
+            assert_eq!(view.view_id, view_id);
+            assert_eq!(view.timestamp_ns, timestamp_ns);
+            assert_eq!(view.corner_count as usize, corners);
+            assert!(view.tilt_deg.is_finite() && view.tilt_deg >= 0.0);
+        }
+
+        let (first, first_ts, first_corners) = kept[0];
+        let unfitted = s.view_corners(first, None).expect("kept view");
+        assert_eq!(unfitted.timestamp_ns, first_ts);
+        assert_eq!(unfitted.detected.len(), first_corners);
+        assert!(unfitted.reprojected.is_empty() && unfitted.rms_px.is_none());
+        assert!(s.view_corners(u32::MAX, None).is_none());
+
+        let solution = s.solve().expect("solve");
+        assert_eq!(solution.per_view.len(), kept.len());
+        for per_view in &solution.per_view {
+            // The target sits in front of the camera, at a sane distance.
+            let t = per_view.camera_from_target.translation;
+            assert!(t.z > 0.0 && t.z.is_finite(), "{t:?}");
+            let corners = s
+                .view_corners(per_view.view_id, Some(&solution))
+                .expect("kept");
+            assert_eq!(corners.reprojected.len(), corners.detected.len());
+            assert_eq!(corners.rms_px, Some(per_view.rms_px));
+            // The pose and calibration put the corners where the view's RMS says.
+            let squared: f64 = corners
+                .detected
+                .iter()
+                .zip(&corners.reprojected)
+                .map(|(d, r)| {
+                    let r = r.expect("in front of the camera");
+                    (d[0] - r[0]).powi(2) + (d[1] - r[1]).powi(2)
+                })
+                .sum();
+            let rms = (squared / corners.detected.len() as f64).sqrt();
+            assert!(
+                (rms - per_view.rms_px).abs() < 1e-6 + 1e-3 * per_view.rms_px,
+                "view {}: reprojected rms {rms} vs fit {}",
+                per_view.view_id,
+                per_view.rms_px
+            );
+        }
     }
 
     #[test]

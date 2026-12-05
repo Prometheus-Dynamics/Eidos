@@ -432,7 +432,7 @@ fn run() -> BoxResult<()> {
                     .map_err(|e| format!("{e:?}"))?
             }
         };
-        let (view, _) = judge_views(&mut session, &found, true);
+        let (view, _) = judge_views(&mut session, &found, true, Default::default());
         seen += 1;
         if view.accepted {
             kept += 1;

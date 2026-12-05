@@ -50,7 +50,9 @@ use crate::catalog::node::{
 use crate::catalog::{HAND_WRITTEN, MAX_PORTS, descriptors};
 use crate::frames::{StyxFrame, read_frame};
 use crate::support::{OutputPool, frame_size};
-use crate::types::{Detections, FRAME_TYPE_KEY, PyramidPlacement, RefinedCorners, RejectedMarkers};
+use crate::types::{
+    Detections, FRAME_TYPE_KEY, FrameStamp, PyramidPlacement, RefinedCorners, RejectedMarkers,
+};
 
 fn kept<T>(value: T) -> &'static T {
     Box::leak(Box::new(value))
@@ -451,6 +453,7 @@ impl DirectUntrackedEngine {
         rej_pool: &mut OutputPool<RejectedMarkers>,
         ref_pool: &mut OutputPool<RefinedCorners>,
     ) -> Result<GroupDetOutputs, EidosError> {
+        let stamp = FrameStamp::of_ref(&frame);
         let (fw, fh) = frame_size(&frame);
         let shift = cfg.pyramid_level;
         if shift >= 1 && cfg.downscale_missing && fw >= (1 << shift) && fh >= (1 << shift) {
@@ -489,6 +492,7 @@ impl DirectUntrackedEngine {
                 height: lh,
                 frame_width: fw,
                 frame_height: fh,
+                ..PyramidPlacement::default()
             };
             subpixel_quads_to_frame(&self.quad_out, &placement, true, &mut self.subpixel_quads);
         } else {
@@ -500,6 +504,7 @@ impl DirectUntrackedEngine {
                 height: fh,
                 frame_width: fw,
                 frame_height: fh,
+                ..PyramidPlacement::default()
             };
             subpixel_quads_to_frame(&self.quad_out, &placement, true, &mut self.subpixel_quads);
         }
@@ -532,6 +537,7 @@ impl DirectUntrackedEngine {
         let det = det_pool.fill(
             || Ok(Detections::default()),
             |out| {
+                out.stamp = stamp;
                 out.frame_width = fw;
                 out.frame_height = fh;
                 out.marker_cells = marker_cells;
@@ -557,6 +563,7 @@ impl DirectUntrackedEngine {
         let rej = rej_pool.fill(
             || Ok(RejectedMarkers::default()),
             |out| {
+                out.stamp = stamp;
                 out.items.clear();
                 out.items.extend_from_slice(&self.validated.rejected);
                 Ok::<(), EidosError>(())
@@ -565,6 +572,7 @@ impl DirectUntrackedEngine {
         let refined = ref_pool.fill(
             || Ok(RefinedCorners::default()),
             |out| {
+                out.stamp = stamp;
                 out.corners.items.clear();
                 out.corners.items.extend_from_slice(&self.refined.items);
                 Ok::<(), EidosError>(())
@@ -677,6 +685,7 @@ impl OwnedStep for DetectorGroupStep {
             }
         };
         let frame_ref = read.frame_ref();
+        let stamp = FrameStamp::of(&frame);
         self.sync_live_config();
 
         let (detections, rejected, refined) = match &mut self.engine {
@@ -712,6 +721,7 @@ impl OwnedStep for DetectorGroupStep {
                 let det = match self.det_pool.fill(
                     || Ok(Detections::default()),
                     |dst| {
+                        dst.stamp = stamp;
                         dst.frame_width = fw;
                         dst.frame_height = fh;
                         dst.marker_cells = mc;
@@ -742,6 +752,7 @@ impl OwnedStep for DetectorGroupStep {
                 let rej = match self.rej_pool.fill(
                     || Ok(RejectedMarkers::default()),
                     |dst| {
+                        dst.stamp = stamp;
                         dst.items.clear();
                         dst.items.extend_from_slice(&out.validated.rejected);
                         Ok::<(), EidosError>(())
@@ -757,6 +768,7 @@ impl OwnedStep for DetectorGroupStep {
                 let refined = match self.ref_pool.fill(
                     || Ok(RefinedCorners::default()),
                     |dst| {
+                        dst.stamp = stamp;
                         dst.corners.items.clear();
                         dst.corners.items.extend_from_slice(&out.refined.items);
                         Ok::<(), EidosError>(())

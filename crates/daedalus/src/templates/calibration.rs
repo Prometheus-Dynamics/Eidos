@@ -14,9 +14,11 @@
 //! value, read in place every tick); and [`ports::DROP_VIEWS`], a `consume`
 //! input: a feed wakes the node, which reads the ids once. A held input wakes
 //! nothing, and a value the node does not read in place (the ids) would reach
-//! it through a copy step that only ever ran once. Host outputs: [`ports::FRAME_JSON`]
-//! every tick, [`ports::RESULT_JSON`] when a solve ends, and
-//! [`ports::PREVIEW`] with [`CalibrationTemplate::preview`].
+//! it through a copy step that only ever ran once. [`ports::VIEW_ID`] (a kept
+//! view's id) is consumed the same way. Host outputs: [`ports::FRAME_JSON`]
+//! every tick, [`ports::RESULT_JSON`] when a solve ends, [`ports::VIEW_JSON`]
+//! for each [`ports::VIEW_ID`], and [`ports::PREVIEW`] with
+//! [`CalibrationTemplate::preview`].
 
 use daedalus::layers::graph::{GraphBody, GraphDoc, Lit};
 use daedalus_types::Typed;
@@ -72,12 +74,14 @@ pub fn calibration_graph(template: &CalibrationTemplate) -> Result<GraphBody, Te
         <CalibrationViewIds as Typed>::KEY.as_str(),
         false,
     );
+    b.host_input(ports::VIEW_ID, <u64 as Typed>::KEY.as_str(), false);
     b.add_node(ids::CALIBRATION_CAMERA, "calibration");
     b.from_host(ports::FRAME, "calibration", "frame");
     b.from_host(ports::SOLVE, "calibration", "solve");
     b.from_host(ports::CAPTURE, "calibration", "capture");
     b.from_host(ports::RESET, "calibration", "reset");
     b.from_host(ports::DROP_VIEWS, "calibration", "drop_views");
+    b.from_host(ports::VIEW_ID, "calibration", "view_id");
     b.set_const("calibration", "target", target_lit(&template.target));
     b.set_config("calibration", "lens_model", template.lens_model.to_lit());
     b.set_config("calibration", "capture_mode", template.capture.to_lit());
@@ -92,6 +96,12 @@ pub fn calibration_graph(template: &CalibrationTemplate) -> Result<GraphBody, Te
         "calibration",
         "result_json",
         ports::RESULT_JSON,
+        <String as Typed>::KEY.as_str(),
+    );
+    b.to_host(
+        "calibration",
+        "view_json",
+        ports::VIEW_JSON,
         <String as Typed>::KEY.as_str(),
     );
     if template.preview {

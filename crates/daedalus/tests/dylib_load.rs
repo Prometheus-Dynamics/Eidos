@@ -1055,9 +1055,15 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
             assert!(cam_1t.pose.valid, "multi-tag camera_pose must solve");
 
             // Check structured HostValue representation for 3D localization & UI overlay consumers.
+            // `{timestamp_ns, sequence, poses: [...]}`: the frame's stamp first.
             let hv = poses_1t.to_host_value();
-            let daedalus::host::HostValue::List(items) = hv else {
-                panic!("TagPoses::to_host_value must return HostValue::List");
+            let daedalus::host::HostValue::Struct(top) = hv else {
+                panic!("TagPoses::to_host_value must return HostValue::Struct");
+            };
+            let names: Vec<&str> = top.iter().map(|(name, _)| name.as_str()).collect();
+            assert_eq!(names, ["timestamp_ns", "sequence", "poses"]);
+            let daedalus::host::HostValue::List(items) = &top[2].1 else {
+                panic!("TagPoses::to_host_value's poses must be HostValue::List");
             };
             assert_eq!(items.len(), 3);
             let daedalus::host::HostValue::Struct(fields) = &items[0] else {
@@ -1243,10 +1249,12 @@ fn frame_through_styx_plugin(graph: &mut GraphBody) {
 /// plugin node that no node of the plugin feeds or reads is on its boundary,
 /// so each type on them needs a crossing form: the frame (a foreign handle),
 /// the target (a constant), the command counters (`u64`), `drop_views`
-/// (`eidos:calibration_view_ids`), and every output, read or not. With preview
-/// off, as a board that does not stream it runs it, and on. `drop_views` is
-/// fed as a host does through the service's codec for a keyed type, from the
-/// structure the loaded plugin declares; a dropped view leaves the count.
+/// (`eidos:calibration_view_ids`), `view_id` (`u64`), and every output, read or
+/// not. With preview off, as a board that does not stream it runs it, and on.
+/// `drop_views` is fed as a host does through the service's codec for a keyed
+/// type, from the structure the loaded plugin declares; a dropped view leaves
+/// the count. A captured view is listed in `frame_json`'s `kept` with its
+/// frame's capture time, and a `view_id` gives its corners as `view_json`.
 #[test]
 #[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
 fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
@@ -1380,6 +1388,35 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
     let kept = captured["views"].as_u64().expect("views");
     let first = captured["view_id"].as_i64().expect("a kept view's id");
     assert!(kept >= 1, "{captured}");
+    assert_eq!(captured["timestamp_ns"], 7, "{captured}");
+    let listed = captured["kept"].as_array().expect("kept list");
+    assert_eq!(listed.len() as u64, kept, "{captured}");
+    assert!(
+        listed.iter().all(|view| view["timestamp_ns"] == 7),
+        "each kept view carries its frame's capture time: {captured}"
+    );
+
+    // One kept view's corners, on request (a `consume` id), as `view_json`.
+    let styx = styx_frame(grey(50_000_000).share()).expect("styx frame");
+    host.host()
+        .feed_foreign(ports::FRAME, styx.into_handle())
+        .expect("feed the grey frame");
+    host.host()
+        .feed_inline(ports::VIEW_ID, &(first as u64).to_le_bytes())
+        .expect("feed view_id");
+    let report = host.step().expect("step the view request");
+    assert_eq!(report.faults, 0, "{report:?}");
+    let view_json: String = take_wire_required(&mut host, ports::VIEW_JSON);
+    let corners: serde_json::Value = serde_json::from_str(&view_json).expect("view_json");
+    assert_eq!(corners["view_id"].as_i64(), Some(first), "{corners}");
+    assert_eq!(corners["timestamp_ns"], 7, "{corners}");
+    assert!(
+        corners["detected"].as_array().expect("detected").len() >= 4,
+        "{corners}"
+    );
+    assert!(corners["error"].is_null(), "{corners}");
+    let asked = take_frame_json(&mut host);
+    assert_eq!(asked["views"].as_u64(), Some(kept), "{asked}");
 
     let styx = styx_frame(grey(66_000_000).share()).expect("styx frame");
     host.host()
@@ -1394,4 +1431,105 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
         Some(kept - 1),
         "view {first} dropped: {dropped}"
     );
+}
+
+/// Detections and poses found on a frame carry the frame's own stamp (its
+/// entry's capture time and sequence) across the loaded plugin's boundary, the
+/// frame given by a node of another plugin (Styx's fixture, as `styx.source`
+/// gives one on a board): a host pairs them with the frame, its preview among
+/// them, by an exact match of `timestamp_ns`. The numbers are past 32 bits.
+#[test]
+#[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
+fn detections_carry_their_frames_stamp_through_the_loaded_plugin() {
+    use eidos_daedalus::types::FrameStamp;
+
+    const STAMP: FrameStamp = FrameStamp {
+        timestamp_ns: 987_654_321_012_345,
+        sequence: (1 << 33) + 4_242,
+    };
+    let path = build_plugin();
+    let mut loader = Loader::new();
+    let plugin = Arc::new(
+        loader
+            .open(&path)
+            .unwrap_or_else(|error| panic!("load {}: {error}", path.display())),
+    );
+    let fixture_path = styx_fixture_library();
+    let styx_plugin = Arc::new(
+        loader
+            .open(&fixture_path)
+            .unwrap_or_else(|error| panic!("load {}: {error}", fixture_path.display())),
+    );
+    let calibration = CameraCalibration {
+        lens: Lens::Pinhole,
+        fx: 500.0,
+        fy: 500.0,
+        cx: 320.0,
+        cy: 200.0,
+        width: 640,
+        height: 400,
+        ..CameraCalibration::default()
+    };
+    let mut b = common::TestGraph::new();
+    b.host_input("frame", eidos_daedalus::types::FRAME_TYPE_KEY, false);
+    b.add_node("styx_fixture.pass", "source");
+    b.add_node(eidos_daedalus::ids::APRILTAG_POSE, "ap");
+    b.set_const("ap", "family", Lit::Str("apriltag_36h11".to_owned()));
+    b.set_const("ap", "tag_size_m", Lit::Float(0.1651));
+    b.set_const(
+        "ap",
+        "camera",
+        common::host_value_to_lit(calibration.to_host_value()),
+    );
+    b.add_node(eidos_daedalus::ids::APRILTAG_JSON, "json_out");
+    b.from_host("frame", "source", "frame");
+    b.connect("source", "frame", "ap", "frame");
+    b.connect("ap", "detections", "json_out", "detections");
+    b.connect("ap", "poses", "json_out", "poses");
+    b.to_host("ap", "detections", "detections");
+    b.to_host("ap", "refined_corners", "refined_corners");
+    b.to_host("ap", "poses", "poses");
+    b.to_host("ap", "solutions", "solutions");
+    b.to_host("json_out", "json", "json");
+    let planned = plan_on_plugins(&[&plugin, &styx_plugin], b.build(), true)
+        .unwrap_or_else(|error| panic!("plan the AprilTag graph on both plugins: {error}"));
+    let mut host = LoadedHost::load(planned, LoadOptions::default()).expect("load plugin host");
+
+    let mut frame = common::marker_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        &[1, 4, 9],
+        640,
+        400,
+        0,
+        STAMP.timestamp_ns,
+    );
+    let mut entry = *frame.entry();
+    entry.id = STAMP.sequence;
+    frame.set_entry(entry).expect("set the frame's sequence");
+    let styx = styx_frame(frame.share()).expect("styx frame");
+    assert_eq!(
+        FrameStamp::of(&styx),
+        STAMP,
+        "the frame carries the numbers"
+    );
+    host.host()
+        .feed_foreign("frame", styx.into_handle())
+        .expect("feed the frame");
+    let report = host.step().expect("step");
+    assert_eq!(report.faults, 0, "{report:?}");
+
+    let detections: Detections = take_wire_required(&mut host, "detections");
+    assert_eq!(detections.detections.items.len(), 3, "the tags are found");
+    assert_eq!(detections.stamp, STAMP, "detections");
+    let refined: RefinedCorners = take_wire_required(&mut host, "refined_corners");
+    assert_eq!(refined.stamp, STAMP, "refined corners");
+    let poses: TagPoses = take_wire_required(&mut host, "poses");
+    assert_eq!(poses.poses.items.len(), 3, "the poses are solved");
+    assert_eq!(poses.stamp, STAMP, "poses");
+    let solutions: TagPoseSolutions = take_wire_required(&mut host, "solutions");
+    assert_eq!(solutions.stamp, STAMP, "solutions");
+    let json: String = take_wire_required(&mut host, "json");
+    let json: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(json["timestamp_ns"], STAMP.timestamp_ns, "{json}");
+    assert_eq!(json["sequence"], STAMP.sequence, "{json}");
 }

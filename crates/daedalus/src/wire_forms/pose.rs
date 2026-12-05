@@ -12,13 +12,14 @@ use eidos_calibration::{
     PoseCandidate, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
 };
 
-use super::{Reader, Writer, read_vec_capped};
+use super::{Reader, STAMP_BYTES, Writer, read_vec_capped};
 use crate::aruco::Lens;
 use crate::types::{
     BOOL_TYPE, CAMERA_PRIOR_TYPE, CameraCalibration, CameraExtrinsics, CameraPrior,
     CameraUncertainty, F32_LIST_TYPE, F32_TYPE, FLOAT_TYPE, KnownTagPoses, KnownTagValue,
-    MAX_DISTORTION_SIGMAS, MultiTagPose, Pose3, STRING_TYPE, TagPoseSolutions, TagPoses, U8_TYPE,
-    U32_TYPE, UncertaintyKind, UnitQuaternion, Vector3, field_def,
+    MAX_DISTORTION_SIGMAS, MultiTagPose, Pose3, STAMP_SEQUENCE, STAMP_TIMESTAMP, STRING_TYPE,
+    TagPoseSolutions, TagPoses, U8_TYPE, U32_TYPE, UncertaintyKind, UnitQuaternion, Vector3,
+    field_def,
 };
 
 // The type expressions of the forms below, byte for byte (see the parent
@@ -117,6 +118,8 @@ const UNCERTAINTY: TypeExpr = TypeExpr::Struct(&[
 
 /// `eidos:tag_poses`.
 pub(crate) const TAG_POSES_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
     field_def!("poses", TypeExpr::List(&TAG_POSE)),
     field_def!("covariances", TypeExpr::List(&OPTIONAL_COVARIANCE)),
     field_def!("family", STRING_TYPE),
@@ -127,6 +130,8 @@ pub(crate) const TAG_POSES_EXPR: TypeExpr = TypeExpr::Struct(&[
 ]);
 /// `eidos:tag_pose_solutions`.
 pub(crate) const TAG_POSE_SOLUTIONS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
     field_def!("status", STATUS),
     field_def!("items", TypeExpr::List(&TAG_POSE_SOLUTION)),
     field_def!("covariances", TypeExpr::List(&OPTIONAL_COVARIANCE)),
@@ -137,6 +142,8 @@ pub(crate) const TAG_POSE_SOLUTIONS_EXPR: TypeExpr = TypeExpr::Struct(&[
 ]);
 /// `eidos:multi_tag_pose`.
 pub(crate) const MULTI_TAG_POSE_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
     field_def!("status", STATUS),
     field_def!("valid", BOOL_TYPE),
     field_def!("camera_from_reference", SE3),
@@ -175,7 +182,7 @@ pub(crate) const CAMERA_CALIBRATION_EXPR: TypeExpr = TypeExpr::Struct(&[
 const COVARIANCE_VALUES: usize = (4 + MAX_DISTORTION_SIGMAS) * (4 + MAX_DISTORTION_SIGMAS);
 pub(super) const SE3_BYTES: usize = 12 * 8;
 pub(super) const COV_BYTES: usize = 36 * 8;
-const POSE3_BYTES: usize = 7 * 8;
+pub(super) const POSE3_BYTES: usize = 7 * 8;
 const UNCERTAINTY_BYTES: usize = 4
     + 8
     + 4
@@ -230,7 +237,7 @@ pub(super) fn read_se3(r: &mut Reader<'_>) -> Option<Se3Transform> {
     })
 }
 
-fn write_pose3(w: &mut Writer<'_>, p: &Pose3) {
+pub(super) fn write_pose3(w: &mut Writer<'_>, p: &Pose3) {
     w.write_f64(p.translation.x);
     w.write_f64(p.translation.y);
     w.write_f64(p.translation.z);
@@ -240,7 +247,7 @@ fn write_pose3(w: &mut Writer<'_>, p: &Pose3) {
     w.write_f64(p.rotation.z);
 }
 
-fn read_pose3(r: &mut Reader<'_>) -> Option<Pose3> {
+pub(super) fn read_pose3(r: &mut Reader<'_>) -> Option<Pose3> {
     Some(Pose3 {
         translation: Vector3 {
             x: r.read_f64()?,
@@ -338,7 +345,9 @@ fn read_square_sol(r: &mut Reader<'_>) -> Option<SquarePoseSolution> {
 
 impl WireForm for TagPoses {
     fn wire_len(&self) -> usize {
-        4 + self.poses.items.len() * 32
+        STAMP_BYTES
+            + 4
+            + self.poses.items.len() * 32
             + 4
             + self.covariances.iter().map(opt_cov_len).sum::<usize>()
             + 4
@@ -355,6 +364,7 @@ impl WireForm for TagPoses {
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_len(self.poses.items.len());
         for p in &self.poses.items {
             w.write_u32(p.id);
@@ -395,6 +405,7 @@ impl WireForm for TagPoses {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let items = read_vec_capped(&mut r, 32, |r| {
             let id = r.read_u32()?;
             let translation = [r.read_f32()?, r.read_f32()?, r.read_f32()?];
@@ -422,6 +433,7 @@ impl WireForm for TagPoses {
         let decision_margins = read_vec_capped(&mut r, 4, |r| r.read_f32())?;
         Some((
             Self {
+                stamp,
                 poses: InnerTagPoses { items },
                 covariances,
                 family,
@@ -437,7 +449,9 @@ impl WireForm for TagPoses {
 
 impl WireForm for TagPoseSolutions {
     fn wire_len(&self) -> usize {
-        4 + 4
+        STAMP_BYTES
+            + 4
+            + 4
             + self
                 .solutions
                 .items
@@ -456,6 +470,7 @@ impl WireForm for TagPoseSolutions {
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_u32(status_index(self.solutions.status));
         w.write_len(self.solutions.items.len());
         for s in &self.solutions.items {
@@ -479,6 +494,7 @@ impl WireForm for TagPoseSolutions {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let status = status_from_index(r.read_u32()?)?;
         let items = read_vec_capped(&mut r, 4 + 64 + SE3_BYTES + 17, |r| {
             let id = r.read_u32()?;
@@ -498,6 +514,7 @@ impl WireForm for TagPoseSolutions {
         let alternative_covariances = read_vec_capped(&mut r, 1, read_opt_cov)?;
         Some((
             Self {
+                stamp,
                 solutions: InnerTagPoseSolutions { status, items },
                 covariances,
                 alternative_covariances,
@@ -509,7 +526,9 @@ impl WireForm for TagPoseSolutions {
 
 impl WireForm for MultiTagPose {
     fn wire_len(&self) -> usize {
-        4 + 1
+        STAMP_BYTES
+            + 4
+            + 1
             + SE3_BYTES
             + SE3_BYTES
             + 1
@@ -535,6 +554,7 @@ impl WireForm for MultiTagPose {
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_u32(status_index(self.pose.status));
         w.write_bool(self.pose.valid);
         write_se3(&mut w, &self.pose.camera_from_reference);
@@ -565,6 +585,7 @@ impl WireForm for MultiTagPose {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let status = status_from_index(r.read_u32()?)?;
         let valid = r.read_bool()?;
         let camera_from_reference = read_se3(&mut r)?;
@@ -596,6 +617,7 @@ impl WireForm for MultiTagPose {
         let covariance = read_opt_cov(&mut r)?;
         Some((
             Self {
+                stamp,
                 pose: InnerMultiTagPose {
                     status,
                     valid,
@@ -933,6 +955,10 @@ mod tests {
             }],
         });
         assert_round_trip(&TagPoses {
+            stamp: crate::types::FrameStamp {
+                timestamp_ns: 9,
+                sequence: 4,
+            },
             poses: InnerTagPoses {
                 items: vec![TagPose {
                     id: 3,

@@ -370,6 +370,7 @@ impl DirectChain {
             height,
             frame_width,
             frame_height,
+            ..PyramidPlacement::default()
         };
         match route {
             MaskRoute::Mask => {

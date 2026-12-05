@@ -294,6 +294,7 @@ fn calibration_on_every_kind(frames: &[FrameLease], target: CalibrationTarget) {
                             None,
                             None,
                             None,
+                            None,
                             CalibrationConfig::default(),
                             &mut state,
                         )
@@ -619,6 +620,7 @@ fn map_pose(index: usize) -> MapPose {
     MapPose {
         frame: index as u64,
         t_ns: index as i64 * 100_000_000,
+        sequence: index as u64,
         state: "tracking",
         reason: String::new(),
         estimate: Some(estimate),

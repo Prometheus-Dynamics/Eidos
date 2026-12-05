@@ -60,15 +60,18 @@ Host side: `CalibrationTemplate { target, lens_model, capture, preview }` →
 One message per processed frame: the graph's `frame_json`, as it is.
 
 ```json
-{"timestamp_ns": 1733400000000, "width": 1280, "height": 800,
- "capture_mode": "manual", "detected": true, "targets": 1, "corner_count": 24,
+{"width": 1280, "height": 800, "capture_mode": "manual",
+ "timestamp_ns": 1733400000000, "sequence": 4321,
+ "detected": true, "targets": 1, "corner_count": 24,
  "accepted": false, "acceptable": true, "accepted_count": 0, "view_id": null,
  "cells_added": 0, "sharpness": 0.31, "reason": null, "views": 14,
  "coverage": {"grid": 8, "cells": 30, "counts": [[0, 3, 5, 2, 0, 0, 0, 0]]},
  "tilt_spread_deg": 38.2, "solving": false,
  "boards": [{"tag": 0, "acceptable": true,
              "corners": [[412.3, 220.8], [455.1, 221.0]],
-             "outline": [[412.3, 220.8], [455.1, 221.0], [455.9, 263.7]]}]}
+             "outline": [[412.3, 220.8], [455.1, 221.0], [455.9, 263.7]]}],
+ "kept": [{"view_id": 0, "tag": 0, "corner_count": 24, "tilt_deg": 31.4,
+           "timestamp_ns": 1733366000000}]}
 ```
 
 - `boards[].corners` and `outline` are image pixels of the frame
@@ -77,6 +80,12 @@ One message per processed frame: the graph's `frame_json`, as it is.
   already, on that very frame.
 - `acceptable`: the view would be kept now (show "ready to capture");
   `reason` says why not (`too_small`, `duplicate_pose`, ...).
+- `timestamp_ns` is the frame's capture time (`CLOCK_MONOTONIC`), the key
+  that pairs any output with its frame (an exact match); `sequence` is the
+  camera's frame sequence, for counting dropped frames, not for pairing.
+- `kept`: every kept view, in fit order, with its corner count, its tilt from
+  the image plane and the `timestamp_ns` of the frame it was kept from (the
+  list a client shows to pick views to drop or inspect).
 - `coverage.counts`: kept corners per cell of an 8 by 8 grid of the image.
 - `solving`: a solve is running.
 
@@ -104,6 +113,38 @@ Host side: feed the `drop_views` input `{"views": [3, 7]}`. It is a
 its next frame. (A held input wakes nothing, and the ids would reach the node
 only on its first run.)
 
+### `calibration.view`
+
+One kept view's corners, on demand (not in every message):
+
+```json
+{"session": "<id>", "view_id": 3}
+```
+
+Host side: feed the `view_id` input (`int`, a `consume` input like
+`drop_views`). The answer is the graph's `view_json` of that tick:
+
+```json
+{"view_id": 3, "tag": 0, "timestamp_ns": 1733366000000,
+ "detected": [[412.3, 220.8], [455.1, 221.0]],
+ "reprojected": [[412.5, 220.6], [454.9, 221.3]],
+ "rms_px": 0.21, "error": null}
+```
+
+- `detected`: the corners the view was kept with, image pixels of the frame
+  `timestamp_ns` names.
+- `reprojected`, parallel to `detected`: where the last solve of the kept
+  views puts each corner (its calibration and the view's pose,
+  `per_view[].camera_from_target`); `null` for a corner behind the camera.
+  Empty, with `rms_px` null, before a solve that fitted the view (none yet,
+  it failed, or the view was kept after it).
+- An id no kept view has: `error` `not_kept` and empty lists.
+
+In Rust the same is `calibration::view_corners_json(session, view_id,
+solution)` over an `eidos_calibration::TargetSession`
+(`TargetSession::view_corners` gives it as a struct). The input is named
+`view_id`, apart from the node's `view` output: a port name has one type.
+
 ### `calibration.reset`
 
 Drops every kept view. Host side: add 1 to the `reset` counter.
@@ -122,7 +163,9 @@ the answer is the graph's next `result_json`:
   "views": 40, "rms_px": 0.1755, "mean_px": 0.169, "held_out_px": 0.191,
   "focal_sigma": 0.0063, "principal_sigma_px": [3.5, 3.5],
   "focal_asymmetry": 0.0005, "iterations": 35, "converged": true,
-  "per_view": [{"view_id": 0, "tag": 0, "rms_px": 0.298}],
+  "per_view": [{"view_id": 0, "tag": 0, "rms_px": 0.298,
+                "camera_from_target": {"translation": {"x": 0.04, "y": -0.02, "z": 0.61},
+                                       "rotation": {"w": 0.98, "x": 0.17, "y": -0.05, "z": 0.01}}}],
   "coverage": {"grid": 8, "cells": 40, "counts": [[0, 14, 24, 16, 7, 0, 0, 0]]},
   "tilt_max_deg": 64.05, "tilt_spread_deg": 41.73},
  "calibration": {"lens": "fisheye", "fx": 431.2, "fy": 431.0, "cx": 641.5,
@@ -132,6 +175,10 @@ the answer is the graph's next `result_json`:
 
 - Per view and mean error: `per_view[].rms_px`, `mean_px` (and `rms_px` over
   every corner).
+- Per view pose: `per_view[].camera_from_target`, the target's pose in the
+  camera's optical frame (`x` right, `y` down, `z` forward) from the fit: a
+  target point `p` is at `rotation * p + translation` in the camera, metres
+  (the rotation a unit quaternion `w, x, y, z`).
 - Intrinsics: `fx`, `fy`, `cx`, `cy`, `distortion` (the lens model's order).
 - Field of view through the fitted lens: a fisheye's can pass 180 degrees.
 - Uncertainty: `focal_sigma`, `principal_sigma_px`, and the full sigmas and

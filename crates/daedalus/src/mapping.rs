@@ -85,8 +85,8 @@ use crate::pyramid::FramePyramid;
 use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
-    Bytes, CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, RefinedCorners,
-    RejectedMarkers,
+    Bytes, CameraCalibration, CameraExtrinsics, Detections, FrameStamp, KnownTagPoses,
+    RefinedCorners, RejectedMarkers,
 };
 
 pub const MAP_POINTS_TYPE_KEY: &str = "eidos:map_points";
@@ -267,8 +267,15 @@ pub struct MapPoints {
 /// The pose of one frame (`eidos:map_pose`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapPose {
+    /// The mapper's own count of the frames it was given.
     pub frame: u64,
+    /// The source frame's capture time, `CLOCK_MONOTONIC` nanoseconds (its
+    /// [`crate::types::FrameStamp::timestamp_ns`]): what pairs the pose with
+    /// its frame.
     pub t_ns: i64,
+    /// The camera's frame sequence ([`crate::types::FrameStamp::sequence`]),
+    /// for counting dropped frames.
+    pub sequence: u64,
     /// `bootstrapping`, `tracking`, `coasting`, `lost` or `relocalized`.
     pub state: &'static str,
     /// Why: how the pose was found, or why there is none.
@@ -290,6 +297,7 @@ impl Default for MapPose {
         Self {
             frame: 0,
             t_ns: 0,
+            sequence: 0,
             state: "bootstrapping",
             reason: String::new(),
             estimate: None,
@@ -651,6 +659,7 @@ impl MapPose {
         HostValue::Struct(vec![
             entry("frame", HostValue::Int(self.frame as i64)),
             entry("t_ns", HostValue::Int(self.t_ns)),
+            entry("sequence", HostValue::Int(self.sequence as i64)),
             entry("state", HostValue::Text(self.state.to_owned())),
             entry("reason", HostValue::Text(self.reason.clone())),
             entry("valid", HostValue::Bool(self.estimate.is_some())),
@@ -1348,14 +1357,15 @@ fn log_mapping(detail: &str) {
 fn pose_without_mapper(
     poses: &mut OutputPool<MapPose>,
     frame: u64,
-    t_ns: i64,
+    stamp: FrameStamp,
     reason: String,
 ) -> Result<Arc<MapPose>, Fault> {
     poses.fill(
         || Ok::<_, Fault>(MapPose::default()),
         |pose| {
             pose.frame = frame;
-            pose.t_ns = t_ns;
+            pose.t_ns = stamp.timestamp_ns as i64;
+            pose.sequence = stamp.sequence;
             pose.state = "bootstrapping";
             pose.reason = reason;
             pose.estimate = None;
@@ -1506,7 +1516,8 @@ pub fn mapping_live_map(
         let image = BorrowedLuma::from_frame_ref(view).map_err(node_error)?;
         (image.width(), image.height())
     };
-    let t_ns = view.timestamp_ns() as i64;
+    let stamp = FrameStamp::of(frame);
+    let t_ns = stamp.timestamp_ns as i64;
     let external = fill_tags(
         &mut state.tags,
         detections.as_deref(),
@@ -1646,7 +1657,7 @@ pub fn mapping_live_map(
         }
     };
     if let Some(reason) = waiting {
-        let pose = pose_without_mapper(&mut state.poses, frame_index, t_ns, reason)?;
+        let pose = pose_without_mapper(&mut state.poses, frame_index, stamp, reason)?;
         let delta = state.deltas.fill(
             || Ok::<_, Fault>(MapDelta::default()),
             |delta| {
@@ -1743,6 +1754,7 @@ pub fn mapping_live_map(
         |pose| {
             pose.frame = frame_index;
             pose.t_ns = t_ns;
+            pose.sequence = stamp.sequence;
             pose.state = state_name(out.status.state);
             pose.reason.clear();
             pose.reason.push_str(out.status.reason);

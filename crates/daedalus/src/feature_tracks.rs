@@ -44,8 +44,8 @@ use serde::{Deserialize, Serialize};
 use crate::frames::{FrameRead, IntoFrameRef, StyxFrame, read_frame};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{
-    FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints,
-    ImageSize, Mask,
+    FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, FrameStamp, ImagePoint,
+    ImagePoints, ImageSize, Mask,
 };
 
 /// The corner measure of the feature detector.
@@ -573,6 +573,7 @@ pub fn features_detect_points_impl<'a>(
     state: &mut DetectPointsState,
 ) -> Result<Arc<ImagePoints>, Fault> {
     let frame = frame.into_frame_ref();
+    let stamp = FrameStamp::of_ref(&frame);
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
     let DetectPointsState {
@@ -604,6 +605,7 @@ pub fn features_detect_points_impl<'a>(
     outputs.fill(
         || Ok::<_, Fault>(ImagePoints::default()),
         |out| {
+            out.stamp = stamp;
             out.image = Some(ImageSize { width, height });
             out.points.clear();
             out.points.extend(chosen.iter().map(|&(x, y)| ImagePoint {
@@ -793,6 +795,7 @@ pub fn features_track_impl<'a>(
     let input = frame.into();
     let read = input.read().map_err(node_error)?;
     let frame = read.frame_ref();
+    let stamp = FrameStamp::of_ref(&frame);
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
     let started = Instant::now();
@@ -947,6 +950,7 @@ pub fn features_track_impl<'a>(
     let output = outputs.fill(
         || Ok::<_, Fault>(FeatureTracks::default()),
         |out| {
+            out.stamp = stamp;
             out.tracks.clear();
             out.tracks.extend(tracks.iter().map(|track| FeatureTrack {
                 id: track.id,

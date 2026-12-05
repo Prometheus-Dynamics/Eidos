@@ -684,6 +684,7 @@ form_of_part!(
 impl Part for MapPose {
     fn size(&self) -> usize {
         8 + 8
+            + 8
             + name_len(self.state)
             + self.reason.wire_len()
             + self.estimate.size()
@@ -695,6 +696,7 @@ impl Part for MapPose {
     fn put(&self, w: &mut Writer<'_>) {
         w.write(&self.frame);
         w.write(&self.t_ns);
+        w.write(&self.sequence);
         write_name(w, self.state);
         w.write(&self.reason);
         self.estimate.put(w);
@@ -707,6 +709,7 @@ impl Part for MapPose {
         Some(Self {
             frame: r.read()?,
             t_ns: r.read()?,
+            sequence: r.read()?,
             state: read_name(r)?,
             reason: r.read()?,
             estimate: Part::take(r)?,
@@ -1190,6 +1193,7 @@ const TIMING_STAGE: TypeExpr = TypeExpr::Struct(&[
 pub(crate) const MAP_POSE_EXPR: TypeExpr = TypeExpr::Struct(&[
     field_def!("frame", U64_TYPE),
     field_def!("t_ns", INT_TYPE),
+    field_def!("sequence", U64_TYPE),
     field_def!("state", STRING_TYPE),
     field_def!("reason", STRING_TYPE),
     field_def!("estimate", TypeExpr::Optional(&POSE_ESTIMATE)),

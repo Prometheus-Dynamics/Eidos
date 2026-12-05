@@ -481,9 +481,11 @@ fn frame_inputs(
             marker_cells: 0,
             family: String::new(),
             decision_margins: Vec::new(),
+            stamp: Default::default(),
         },
         RefinedCorners {
             corners: ArucoRefinedCorners { items: refined },
+            stamp: Default::default(),
         },
     )
 }

@@ -121,6 +121,7 @@ fn to_pixels(pixels: &[eidos_calibration::PixelCoordinate]) -> ImagePoints {
             .map(|p| ImagePoint { x: p.u, y: p.v })
             .collect(),
         image: None,
+        ..ImagePoints::default()
     }
 }
 
@@ -257,6 +258,7 @@ fn refinement_pulls_a_perturbed_pose_back() {
         rms_px: 0.0,
         ambiguity: 0.0,
         inliers: (0..object.len() as u32).collect(),
+        ..PnpPose::default()
     };
     let mut state = PnpState::default();
     let ctx = Ctx::new();
@@ -316,6 +318,7 @@ fn no_camera_or_an_invalid_pose_is_no_pose() {
         rms_px: 0.5,
         ambiguity: 0.25,
         inliers: vec![0, 2, 4],
+        ..PnpPose::default()
     };
     let passed = pnp_refine(
         &ctx,

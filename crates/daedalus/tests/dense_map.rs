@@ -160,6 +160,7 @@ fn map_pose(index: usize) -> MapPose {
     MapPose {
         frame: index as u64,
         t_ns: index as i64 * FRAME_NS,
+        sequence: index as u64,
         state: "tracking",
         reason: String::new(),
         estimate: Some(estimate),

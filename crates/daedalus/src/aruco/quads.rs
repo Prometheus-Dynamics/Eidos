@@ -172,6 +172,7 @@ pub struct QuadsState {
     shareable
 )]
 pub fn quads(mask: &Mask, config: QuadConfig, state: &mut QuadsState) -> Result<Arc<Quads>, Fault> {
+    let stamp = mask.placement.stamp;
     let QuadsState { stage, outputs } = state;
     let finder = stage.get(config, |config| {
         CandidateQuadFinder::new(config.stage_config())
@@ -183,6 +184,7 @@ pub fn quads(mask: &Mask, config: QuadConfig, state: &mut QuadsState) -> Result<
     let out = outputs.fill::<Fault>(
         || Ok(Quads::default()),
         |out| {
+            out.stamp = stamp;
             out.quads.items.clear();
             out.quads.items.extend_from_slice(&found.items);
             subpixel_quads_to_frame(&out.quads, &placement, SUBPIXEL, &mut out.subpixel);
@@ -217,6 +219,7 @@ pub fn quads_from_runs(
     config: QuadConfig,
     state: &mut QuadsFromRunsState,
 ) -> Result<Arc<Quads>, Fault> {
+    let stamp = runs.placement.stamp;
     let QuadsFromRunsState { stage, outputs } = state;
     let finder = stage.get(config, |config| {
         CandidateQuadFinder::new(config.stage_config())
@@ -227,6 +230,7 @@ pub fn quads_from_runs(
         .fill(
             || Ok(Quads::default()),
             |out| {
+                out.stamp = stamp;
                 phases = finder
                     .apply_runs_into(&runs.runs, &mut out.quads)?
                     .substage_ns;

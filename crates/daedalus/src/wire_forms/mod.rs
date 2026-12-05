@@ -38,9 +38,9 @@ use eidos_core::FrameLeaseCompat;
 
 use crate::support::frame_size;
 use crate::types::{
-    BOOL_TYPE, Bytes, Detections, F32_LIST_TYPE, F32_TYPE, I32_TYPE, LookupTable, Mask,
-    PyramidPlacement, Quads, RefinedCorners, RejectedMarkers, STRING_TYPE, U8_TYPE, U32_TYPE,
-    USIZE_TYPE, field_def,
+    BOOL_TYPE, Bytes, Detections, F32_LIST_TYPE, F32_TYPE, FrameStamp, I32_TYPE, LookupTable, Mask,
+    PyramidPlacement, Quads, RefinedCorners, RejectedMarkers, STAMP_SEQUENCE, STAMP_TIMESTAMP,
+    STRING_TYPE, U8_TYPE, U32_TYPE, USIZE_TYPE, field_def,
 };
 
 pub(super) struct Writer<'a> {
@@ -90,6 +90,11 @@ impl<'a> Writer<'a> {
         self.at += bytes.len();
     }
 
+    /// A [`FrameStamp`], as every stamped type's form begins.
+    pub(super) fn write_stamp(&mut self, stamp: &FrameStamp) {
+        self.write(stamp);
+    }
+
     pub(super) fn finish(self) -> usize {
         self.at
     }
@@ -136,6 +141,10 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn read_bool(&mut self) -> Option<bool> {
+        self.read()
+    }
+
+    pub(super) fn read_stamp(&mut self) -> Option<FrameStamp> {
         self.read()
     }
 
@@ -221,6 +230,8 @@ const REJECT_REASON: TypeExpr = TypeExpr::Enum(&[
 
 /// `eidos:quads`.
 pub(crate) const QUADS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
     field_def!("frame_width", U32_TYPE),
     field_def!("frame_height", U32_TYPE),
     field_def!("quads", TypeExpr::List(&QUAD)),
@@ -228,6 +239,8 @@ pub(crate) const QUADS_EXPR: TypeExpr = TypeExpr::Struct(&[
 ]);
 /// `eidos:detections`.
 pub(crate) const DETECTIONS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
     field_def!("frame_width", U32_TYPE),
     field_def!("frame_height", U32_TYPE),
     field_def!("marker_cells", U8_TYPE),
@@ -242,10 +255,20 @@ const REJECTED_MARKER: TypeExpr = TypeExpr::Struct(&[
     field_def!("detection", DETECTION),
 ]);
 /// `eidos:rejected_markers`.
-pub(crate) const REJECTED_MARKERS_EXPR: TypeExpr = TypeExpr::List(&REJECTED_MARKER);
+pub(crate) const REJECTED_MARKERS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
+    field_def!("items", TypeExpr::List(&REJECTED_MARKER)),
+]);
 /// `eidos:refined_corners`.
-pub(crate) const REFINED_CORNERS_EXPR: TypeExpr = TypeExpr::List(&REFINED_QUAD);
+pub(crate) const REFINED_CORNERS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    STAMP_TIMESTAMP,
+    STAMP_SEQUENCE,
+    field_def!("items", TypeExpr::List(&REFINED_QUAD)),
+]);
 
+/// A [`FrameStamp`]'s bytes: `timestamp_ns` and `sequence`, `u64` each.
+pub(super) const STAMP_BYTES: usize = 8 + 8;
 const QUAD_BYTES: usize = 4 * 8;
 const DETECTION_BYTES: usize = 4 + 1 + 1 + QUAD_BYTES;
 const REFINED_QUAD_BYTES: usize = 4 * 8 + 1;
@@ -358,7 +381,9 @@ impl WireForm for Bytes {
 
 impl WireForm for Quads {
     fn wire_len(&self) -> usize {
-        4 + 4
+        STAMP_BYTES
+            + 4
+            + 4
             + 4
             + self.quads.items.len() * QUAD_BYTES
             + 4
@@ -367,6 +392,7 @@ impl WireForm for Quads {
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_u32(self.frame_width);
         w.write_u32(self.frame_height);
         w.write_len(self.quads.items.len());
@@ -382,12 +408,14 @@ impl WireForm for Quads {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let frame_width = r.read_u32()?;
         let frame_height = r.read_u32()?;
         let quads = read_vec_capped(&mut r, QUAD_BYTES, read_quad)?;
         let subpixel = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
         Some((
             Self {
+                stamp,
                 quads: ArucoQuads { items: quads },
                 subpixel: InnerRefinedCorners { items: subpixel },
                 frame_width,
@@ -400,7 +428,9 @@ impl WireForm for Quads {
 
 impl WireForm for Detections {
     fn wire_len(&self) -> usize {
-        4 + 4
+        STAMP_BYTES
+            + 4
+            + 4
             + 1
             + 4
             + self.detections.items.len() * DETECTION_BYTES
@@ -414,6 +444,7 @@ impl WireForm for Detections {
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_u32(self.frame_width);
         w.write_u32(self.frame_height);
         w.write_u8(self.marker_cells);
@@ -436,6 +467,7 @@ impl WireForm for Detections {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let frame_width = r.read_u32()?;
         let frame_height = r.read_u32()?;
         let marker_cells = r.read_u8()?;
@@ -447,6 +479,7 @@ impl WireForm for Detections {
         let decision_margins = read_vec_capped(&mut r, 4, |r| r.read_f32())?;
         Some((
             Self {
+                stamp,
                 detections: ArucoDetections { items: detections },
                 subpixel: InnerRefinedCorners { items: subpixel },
                 frame_width,
@@ -462,11 +495,12 @@ impl WireForm for Detections {
 
 impl WireForm for RejectedMarkers {
     fn wire_len(&self) -> usize {
-        4 + self.items.len() * REJECTED_MARKER_BYTES
+        STAMP_BYTES + 4 + self.items.len() * REJECTED_MARKER_BYTES
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_len(self.items.len());
         for item in &self.items {
             w.write(&item.index);
@@ -478,6 +512,7 @@ impl WireForm for RejectedMarkers {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let items = read_vec_capped(&mut r, REJECTED_MARKER_BYTES, |r| {
             let index: usize = r.read()?;
             let reason = reason_from_index(r.read_u32()?)?;
@@ -488,17 +523,18 @@ impl WireForm for RejectedMarkers {
                 reason,
             })
         })?;
-        Some((Self { items }, r.consumed()))
+        Some((Self { stamp, items }, r.consumed()))
     }
 }
 
 impl WireForm for RefinedCorners {
     fn wire_len(&self) -> usize {
-        4 + self.corners.items.len() * REFINED_QUAD_BYTES
+        STAMP_BYTES + 4 + self.corners.items.len() * REFINED_QUAD_BYTES
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
+        w.write_stamp(&self.stamp);
         w.write_len(self.corners.items.len());
         for q in &self.corners.items {
             write_refined_quad(&mut w, q);
@@ -508,9 +544,11 @@ impl WireForm for RefinedCorners {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let items = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
         Some((
             Self {
+                stamp,
                 corners: InnerRefinedCorners { items },
             },
             r.consumed(),
@@ -538,7 +576,7 @@ impl WireForm for LookupTable {
     }
 }
 
-const MASK_HEADER_BYTES: usize = 1 + 4 * 4 + 2 * 4;
+const MASK_HEADER_BYTES: usize = STAMP_BYTES + 1 + 4 * 4 + 2 * 4;
 
 impl WireForm for Mask {
     fn wire_len(&self) -> usize {
@@ -549,6 +587,7 @@ impl WireForm for Mask {
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let (width, height) = frame_size(self.mask.as_frame());
         let mut w = Writer::new(out);
+        w.write_stamp(&self.placement.stamp);
         w.write_u8(self.placement.level);
         w.write_u32(self.placement.width);
         w.write_u32(self.placement.height);
@@ -572,6 +611,7 @@ impl WireForm for Mask {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
+        let stamp = r.read_stamp()?;
         let level = r.read_u8()?;
         let placement_width = r.read_u32()?;
         let placement_height = r.read_u32()?;
@@ -602,6 +642,7 @@ impl WireForm for Mask {
             Self {
                 mask,
                 placement: PyramidPlacement {
+                    stamp,
                     level,
                     width: placement_width,
                     height: placement_height,
@@ -658,7 +699,12 @@ mod tests {
             hamming_distance: 1,
             quad,
         };
+        let stamp = FrameStamp {
+            timestamp_ns: 1_764_892_800_123_456_789,
+            sequence: 4_321,
+        };
         assert_round_trip(&Quads {
+            stamp,
             quads: ArucoQuads { items: vec![quad] },
             subpixel: InnerRefinedCorners {
                 items: vec![refined],
@@ -667,6 +713,7 @@ mod tests {
             frame_height: 400,
         });
         assert_round_trip(&Detections {
+            stamp,
             detections: ArucoDetections { items: vec![det] },
             subpixel: InnerRefinedCorners {
                 items: vec![refined],
@@ -678,6 +725,7 @@ mod tests {
             decision_margins: vec![42.5],
         });
         assert_round_trip(&RejectedMarkers {
+            stamp,
             items: vec![RejectedMarker {
                 index: 2,
                 detection: det,
@@ -685,6 +733,7 @@ mod tests {
             }],
         });
         assert_round_trip(&RefinedCorners {
+            stamp,
             corners: InnerRefinedCorners {
                 items: vec![refined],
             },
@@ -710,6 +759,7 @@ mod tests {
         let mask = Mask {
             mask: mask_frame,
             placement: PyramidPlacement {
+                stamp,
                 level: 1,
                 width: 4,
                 height: 3,
