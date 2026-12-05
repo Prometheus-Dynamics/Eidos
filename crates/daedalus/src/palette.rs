@@ -175,7 +175,7 @@ const ENTRIES: &[Entry] = &[
         "Draw tag overlay (quads, IDs, 3D axes)",
         "draw",
     ),
-    node("export.apriltag_json", "Export AprilTag JSON", "aruco"),
+    node("export.apriltag_json", "Export AprilTag JSON", "fiducials"),
     node("draw.flow_vectors", "Draw flow vectors", "draw"),
     node(
         "draw.frame_overlay.additive",
