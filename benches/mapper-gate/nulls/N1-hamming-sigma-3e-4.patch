@@ -1,8 +1,8 @@
 diff --git a/crates/mapping/src/calibrate.rs b/crates/mapping/src/calibrate.rs
-index 87beec3c..38552a3e 100644
+index bfd2afa7..57f42bce 100644
 --- a/crates/mapping/src/calibrate.rs
 +++ b/crates/mapping/src/calibrate.rs
-@@ -959,7 +959,11 @@ mod tests {
+@@ -964,7 +964,11 @@ mod tests {
                  return None;
              }
          }
@@ -16,7 +16,7 @@ index 87beec3c..38552a3e 100644
  
      /// Feeds `frames` frames at `fps`, the tag at `pose_of(view)` for the view
 diff --git a/crates/mapping/src/mapper.rs b/crates/mapping/src/mapper.rs
-index 0507a08c..b3a4e00d 100644
+index c690e87e..70fa90d4 100644
 --- a/crates/mapping/src/mapper.rs
 +++ b/crates/mapping/src/mapper.rs
 @@ -5,6 +5,8 @@
@@ -82,34 +82,29 @@ index 0507a08c..b3a4e00d 100644
  }
  
  /// Coarser levels the caller provided for a frame (see
-@@ -4694,11 +4731,16 @@ impl LiveMapper {
-             weight.clear();
-             for s in &sightings {
-                 if let Some((reference_from_tag, _)) = tags.get(&s.id) {
-+                    let w = if exp_knobs().4 as u32 & 1 != 0 {
+@@ -4868,8 +4905,11 @@ impl LiveMapper {
+                     let w = if !tag_refined.contains(&s.id) {
+                         WEAK_POINT_WEIGHT
+                     } else if mapped_in_view >= 2 && has_feature_points {
+-                        let sigma = tag_corner_sigma(tag_excess, s.id);
++                        let own = if exp_knobs().4 as u32 & 1 != 0 { s.sigma_px } else { TAG_CORNER_SIGMA_PX };
++                        let sigma = tag_corner_sigma(tag_excess, s.id, own);
+                         (1.0 / (sigma * sigma)).clamp(WEAK_POINT_WEIGHT, 4.0)
++                    } else if exp_knobs().4 as u32 & 1 != 0 {
 +                        (TAG_CORNER_SIGMA_PX / s.sigma_px).powi(2)
-+                    } else {
-+                        1.0
-+                    };
-                     for (corner, pixel) in square_object_corners(side).iter().zip(&s.corners) {
-                         object.push(apply(reference_from_tag, *corner));
-                         image.push(*pixel);
-                         owners.push(None);
--                        weight.push(1.0);
-+                        weight.push(w);
-                     }
-                 }
-             }
-@@ -7224,7 +7266,7 @@ fn window_build(
-                             PixelObservation::isotropic(
-                                 Timestamp::from_nanos(f as i64),
-                                 *px,
--                                tag_corner_sigma(tag_excess, s.id),
-+                                tag_corner_sigma(tag_excess, s.id, if exp_knobs().4 as u32 & 2 != 0 { s.sigma_px } else { TAG_CORNER_SIGMA_PX }),
-                             ),
-                             RobustLoss::Huber { delta: 2.0 },
-                         )?;
-@@ -7289,9 +7331,9 @@ fn window_solve(
+                     } else {
+                         // A lone tag has planar tilt ambiguity (never upweight above
+                         // features), and tag-only frames keep unit LM conditioning.
+@@ -7920,7 +7960,7 @@ fn window_build(
+             for s in seen {
+                 if let Some(ids) = tag_corner_ids.get(&s.id) {
+                     let sigma = if tag_refined.contains(&s.id) {
+-                        tag_corner_sigma(tag_excess, s.id)
++                        tag_corner_sigma(tag_excess, s.id, if exp_knobs().4 as u32 & 2 != 0 { s.sigma_px } else { TAG_CORNER_SIGMA_PX })
+                     } else {
+                         UNREFINED_TAG_SIGMA_PX
+                     };
+@@ -8068,9 +8108,9 @@ fn window_solve(
  
  /// A tag corner's pixel sigma in the window adjustment: the corner noise and
  /// the tag's placement excess, in quadrature.
@@ -121,7 +116,7 @@ index 0507a08c..b3a4e00d 100644
  }
  
  /// Updates each tag's placement excess from the window's sightings: the
-@@ -7332,7 +7374,8 @@ fn update_tag_excess(
+@@ -8111,7 +8151,8 @@ fn update_tag_excess(
              }
              // Per axis: the corner noise's expectation is TAG_CORNER_SIGMA_PX squared.
              let variance = squared / (2.0 * n as f64);
@@ -131,7 +126,7 @@ index 0507a08c..b3a4e00d 100644
              let running = excess.entry(s.id).or_insert(0.0);
              *running += TAG_EXCESS_WEIGHT * (sample - *running);
              *running = running.min(TAG_EXCESS_MAX_PX2);
-@@ -7741,6 +7784,7 @@ const POSE_REACH: usize = 2 * KEYFRAME_EVERY * FEATURE_WINDOW_KEYFRAMES;
+@@ -8569,6 +8610,7 @@ const POSE_REACH: usize = 2 * KEYFRAME_EVERY * FEATURE_WINDOW_KEYFRAMES;
  struct StoredSighting {
      id: u32,
      corners: [f32; 8],
@@ -139,7 +134,7 @@ index 0507a08c..b3a4e00d 100644
  }
  
  impl StoredSighting {
-@@ -7750,7 +7794,11 @@ impl StoredSighting {
+@@ -8578,7 +8620,11 @@ impl StoredSighting {
              corners[2 * k] = c.u as f32;
              corners[2 * k + 1] = c.v as f32;
          }
@@ -152,7 +147,7 @@ index 0507a08c..b3a4e00d 100644
      }
  
      fn sighting(&self) -> Sighting {
-@@ -7760,6 +7808,7 @@ impl StoredSighting {
+@@ -8588,6 +8634,7 @@ impl StoredSighting {
                  u: f64::from(self.corners[2 * k]),
                  v: f64::from(self.corners[2 * k + 1]),
              }),
@@ -160,7 +155,7 @@ index 0507a08c..b3a4e00d 100644
          }
      }
  }
-@@ -8996,6 +9045,7 @@ mod admission_tests {
+@@ -9941,6 +9988,7 @@ mod admission_tests {
              let s = StoredSighting {
                  id: i as u32,
                  corners: [i as f32; 8],
@@ -168,3 +163,11 @@ index 0507a08c..b3a4e00d 100644
              };
              log.push(s);
              flat.push(s);
+@@ -10660,6 +10708,7 @@ mod tag_refinement_tests {
+         let sighting = |id| Sighting {
+             id,
+             corners: [PixelCoordinate { u: 0.0, v: 0.0 }; 4],
++            sigma_px: 0.3,
+         };
+         kf_sightings.insert(260, vec![sighting(10), sighting(8)]);
+         kf_sightings.insert(265, vec![sighting(8)]);

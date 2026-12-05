@@ -90,3 +90,12 @@ frame-model port and the frame-read items), so `run.sh nulls` failed for every c
 - MAPPING-FRAME-READ (new vs base): PASS, every cell worse-by +0 with seed CI 0..0 (the
   synth replay is byte-equal apart from wall-clock fields).
 
+
+## 2026-12-04: nulls N1 and N3 rebased
+
+The pose solve now weights each tag's corners (weak until the tag is refined, inverse corner
+variance for refined multi-tag views), so the hunk N1 and N3 touch moved and changed shape.
+Both are rebased onto b2bd71a8 with the same perturbation: N1 feeds the sighting's own sigma
+into that weight (and into the lone-tag weight) under the same knob bits; N3 reverses the
+corner order of the same loop. N2 and C1 are unchanged. The nulls' verdicts are rebuilt with
+the next mapper-gate run.

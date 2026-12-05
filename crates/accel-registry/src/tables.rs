@@ -9325,7 +9325,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_contours",
         Backend::Scalar,
-        "crates/draw/src/primitives/api/mod.rs",
+        "crates/draw/src/adapters/mod.rs",
         "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
     ),
     Kernel::missing(
@@ -9431,7 +9431,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_pose_axes",
         Backend::Scalar,
-        "crates/draw/src/primitives/api/mod.rs",
+        "crates/draw/src/adapters/mod.rs",
         "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
     ),
     Kernel::missing(
@@ -9485,7 +9485,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_component_labels",
         Backend::Scalar,
-        "crates/draw/src/primitives/api/mod.rs",
+        "crates/draw/src/adapters/mod.rs",
         "eidos_draw::tests::adapters::component_label_drawer_draws_bounds_and_returns_labels",
     ),
     Kernel::missing(
@@ -9535,7 +9535,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_detections",
         Backend::Scalar,
-        "crates/draw/src/primitives/api/mod.rs",
+        "crates/draw/src/adapters/mod.rs",
         "eidos_draw::tests::adapters::detection_drawer_draws_full_quad_edges_without_filling_center",
     ),
     Kernel::missing(
@@ -9585,7 +9585,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_flow_vectors",
         Backend::Scalar,
-        "crates/draw/src/primitives/api/mod.rs",
+        "crates/draw/src/adapters/mod.rs",
         "eidos_draw::tests::adapters::flow_vector_drawer_draws_tracked_vectors",
     ),
     Kernel::missing(
