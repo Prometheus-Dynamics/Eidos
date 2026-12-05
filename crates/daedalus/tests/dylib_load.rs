@@ -18,7 +18,9 @@ use daedalus::layers::graph::{GraphBody, Lit, LitField, NodeKindDoc};
 use daedalus::layers::planner::explain::explain_plan;
 use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
 use daedalus_loader::{Loader, Plugin, PluginBackend};
-use daedalus_types::WireForm;
+use daedalus_types::{Scalar, Typed, WireForm};
+use daedalus_wire::codec::Writer;
+use daedalus_wire::{Schema, WireType, WireValue, encode_bare};
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::{
     ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat, MediaFormat, Resolution,
@@ -28,7 +30,7 @@ use eidos_daedalus::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Lens,
     PoseConfig,
 };
-use eidos_daedalus::calibration::{CalibrationTarget, TargetKind};
+use eidos_daedalus::calibration::{CalibrationTarget, CalibrationViewIds, TargetKind};
 use eidos_daedalus::frames::{StyxFrame, read_frame, styx_frame, styx_frame_with_second};
 use eidos_daedalus::templates::{
     CalibrationTemplate, CameraInput, DetectorTemplate, calibration_document, detector_graph, ports,
@@ -1080,14 +1082,58 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
     }
 }
 
+/// `{views: [...]}` as a host sends `drop_views` (HeliOS's `calibration.drop_views`):
+/// a typed struct of one `list<int>`.
+fn view_ids_value(ids: &[i64]) -> (WireType, WireValue) {
+    let ty = WireType::Struct(vec![(
+        "views".to_owned(),
+        WireType::List(Box::new(WireType::Scalar(Scalar::Int))),
+    )]);
+    let value = WireValue::Struct(vec![WireValue::List(
+        ids.iter().map(|&id| WireValue::I64(id)).collect(),
+    )]);
+    (ty, value)
+}
+
+/// Feeds `drop_views` the way daedalusd's codec for a keyed type does
+/// (`WireCodec::structured`): the structure is the one the loaded plugin's
+/// declaration gives `eidos:calibration_view_ids`, the value has to be of that
+/// structure, and the port gets the structure's wire form, as shared bytes.
+fn feed_view_ids_as_the_service(host: &mut LoadedHost, registry: &Registry, ids: &[i64]) {
+    let key = <CalibrationViewIds as Typed>::KEY;
+    let record = registry.types().get(&key).unwrap_or_else(|| {
+        panic!(
+            "the loaded plugin declares no structure for `{}`: a host has no codec to feed `drop_views` with",
+            key.as_str()
+        )
+    });
+    let structure = WireType::from_expr(&record.expr);
+    let (sent, value) = view_ids_value(ids);
+    assert_eq!(
+        structure, sent,
+        "the plugin's structure is the one a host sends"
+    );
+    let mut out = Writer::new();
+    encode_bare(&structure, &value, &Schema::new(), &mut out).expect("encode {views}");
+    host.host()
+        .feed_shared(ports::DROP_VIEWS, Arc::from(out.buf))
+        .expect("feed drop_views");
+}
+
+fn take_frame_json(host: &mut LoadedHost) -> serde_json::Value {
+    let json: String = take_wire_required(host, ports::FRAME_JSON);
+    serde_json::from_str(&json).unwrap_or_else(|error| panic!("frame_json {json}: {error}"))
+}
+
 /// The calibration graph as a host plans it: [`calibration_document`] against
-/// the loaded plugin, with the planner placing the pyramid. Every host port
-/// of the graph meets the plugin across its boundary, so each type on them
-/// needs a crossing form: the frame (a foreign handle), the command counters
-/// (`u64`), `drop_views` (`eidos:calibration_view_ids`, fed as daedalusd
-/// writes it: a `u32` count, then `i64` ids), and the outputs `frame_json`,
-/// `result_json` (`str`) and `preview` (a frame). With preview off, as a board
-/// that does not stream it runs it, and on.
+/// the loaded plugin, with the planner placing the pyramid. Every port of a
+/// plugin node that no node of the plugin feeds or reads is on its boundary,
+/// so each type on them needs a crossing form: the frame (a foreign handle),
+/// the target (a constant), the command counters (`u64`), `drop_views`
+/// (`eidos:calibration_view_ids`), and every output, read or not. With preview
+/// off, as a board that does not stream it runs it, and on. `drop_views` is
+/// fed as a host does through the service's codec for a keyed type, from the
+/// structure the loaded plugin declares; a dropped view leaves the count.
 #[test]
 #[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
 fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
@@ -1098,6 +1144,10 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
             .open(&path)
             .unwrap_or_else(|error| panic!("load {}: {error}", path.display())),
     );
+    let mut registry = Registry::new();
+    plugin
+        .join(&mut registry)
+        .expect("join plugin declarations into empty registry");
     let (width, height) = (640u32, 400u32);
     let format = MediaFormat::new(
         FourCc::R8,
@@ -1106,8 +1156,19 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
         ColorRange::Full,
     );
     let pixels = vec![128u8; (width * height) as usize];
-    let frame = frame_from_visible_bytes(format, 33_000_000, &pixels).expect("grey frame");
-    let target = CalibrationTarget {
+    let grey = |time_ns: u64| frame_from_visible_bytes(format, time_ns, &pixels).expect("grey");
+    let counters = |host: &mut LoadedHost, capture: u64| {
+        for (command, value) in [
+            (ports::SOLVE, 0u64),
+            (ports::CAPTURE, capture),
+            (ports::RESET, 0),
+        ] {
+            host.host()
+                .feed_inline(command, &value.to_le_bytes())
+                .unwrap_or_else(|error| panic!("feed `{command}`: {error}"));
+        }
+    };
+    let chessboard = CalibrationTarget {
         kind: TargetKind::Chessboard,
         cols: 9,
         rows: 6,
@@ -1117,37 +1178,73 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
     for preview in [false, true] {
         let template = CalibrationTemplate {
             preview,
-            ..CalibrationTemplate::new(target.clone())
+            ..CalibrationTemplate::new(chessboard.clone())
         };
         let document = calibration_document(&template).expect("calibration document");
         let mut host = compile_plugin(&plugin, document.graph);
-        let styx = styx_frame(frame.share()).expect("styx frame");
+        let styx = styx_frame(grey(33_000_000).share()).expect("styx frame");
         host.host()
             .feed_foreign(ports::FRAME, styx.into_handle())
             .expect("feed the frame");
-        for command in [ports::SOLVE, ports::CAPTURE, ports::RESET] {
-            host.host()
-                .feed_inline(command, &0u64.to_le_bytes())
-                .unwrap_or_else(|error| panic!("feed `{command}`: {error}"));
-        }
-        let mut ids = 2u32.to_le_bytes().to_vec();
-        for id in [3i64, 7] {
-            ids.extend_from_slice(&id.to_le_bytes());
-        }
-        host.host()
-            .feed_shared(ports::DROP_VIEWS, Arc::from(ids))
-            .expect("feed drop_views");
+        counters(&mut host, 0);
+        feed_view_ids_as_the_service(&mut host, &registry, &[3, 7]);
         let report = host.step().expect("step the calibration graph");
         assert_eq!(report.faults, 0, "preview {preview}: {report:?}");
-        let json: String = take_wire_required(&mut host, ports::FRAME_JSON);
-        let frame_json: serde_json::Value = serde_json::from_str(&json).expect("frame_json");
-        assert_eq!(frame_json["width"], width, "{json}");
-        assert_eq!(frame_json["height"], height, "{json}");
-        assert_eq!(frame_json["capture_mode"], "manual", "{json}");
-        assert_eq!(frame_json["detected"], false, "{json}");
+        let frame_json = take_frame_json(&mut host);
+        assert_eq!(frame_json["width"], width, "{frame_json}");
+        assert_eq!(frame_json["height"], height, "{frame_json}");
+        assert_eq!(frame_json["capture_mode"], "manual", "{frame_json}");
+        assert_eq!(frame_json["detected"], false, "{frame_json}");
         if preview {
             let drawn = take_frame_bytes(&mut host, ports::PREVIEW);
             assert_eq!(drawn, pixels, "nothing found: the preview is the frame");
         }
     }
+
+    // Views kept by a capture, then one dropped by its id through the codec.
+    let tags = CalibrationTarget {
+        kind: TargetKind::Tags,
+        tag_size_m: 0.1651,
+        ..CalibrationTarget::default()
+    };
+    let template = CalibrationTemplate {
+        preview: false,
+        ..CalibrationTemplate::new(tags)
+    };
+    let document = calibration_document(&template).expect("calibration document");
+    let mut host = compile_plugin(&plugin, document.graph);
+    let scene = common::marker_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        &[1, 2, 3],
+        width,
+        height,
+        0,
+        7,
+    );
+    let styx = styx_frame(scene.share()).expect("styx frame");
+    host.host()
+        .feed_foreign(ports::FRAME, styx.into_handle())
+        .expect("feed the tags frame");
+    counters(&mut host, 1);
+    let report = host.step().expect("step the capture");
+    assert_eq!(report.faults, 0, "{report:?}");
+    let captured = take_frame_json(&mut host);
+    assert_eq!(captured["accepted"], true, "{captured}");
+    let kept = captured["views"].as_u64().expect("views");
+    let first = captured["view_id"].as_i64().expect("a kept view's id");
+    assert!(kept >= 1, "{captured}");
+
+    let styx = styx_frame(grey(66_000_000).share()).expect("styx frame");
+    host.host()
+        .feed_foreign(ports::FRAME, styx.into_handle())
+        .expect("feed the grey frame");
+    feed_view_ids_as_the_service(&mut host, &registry, &[first]);
+    let report = host.step().expect("step the drop");
+    assert_eq!(report.faults, 0, "{report:?}");
+    let dropped = take_frame_json(&mut host);
+    assert_eq!(
+        dropped["views"].as_u64(),
+        Some(kept - 1),
+        "view {first} dropped: {dropped}"
+    );
 }

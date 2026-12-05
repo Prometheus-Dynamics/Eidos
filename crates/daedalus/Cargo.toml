@@ -53,6 +53,8 @@ thiserror.workspace = true
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
 daedalus = { workspace = true, features = ["std", "runner", "alloc-probe"] }
+# The service's wire form of a typed value, to feed a port as daedalusd does (dylib_load.rs).
+daedalus-wire.workspace = true
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
