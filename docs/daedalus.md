@@ -1161,7 +1161,7 @@ target kind). `calibration.camera` is not `shareable`: it owns the kept views.
 
 | Port | Type | Notes |
 | --- | --- | --- |
-| `frame` | `styx:frame` | the camera's frame, its luma read in place (GREY, R8, or the Y plane of NV12, NV21, I420, YV12); the planner places the pyramid conversion (`eidos:pyramid.build`) in front of the node, no converter is wired |
+| `frame` | `styx:frame` | the camera's frame, its luma read in place (GREY, R8, or the Y plane of NV12, NV21, I420, YV12); the node builds the half level itself (as `eidos:pyramid.build` does, or adopts the frame's hardware companion), so the planner places no conversion and the frame may come from a source in another plugin (`styx.source`): a conversion between two plugins' nodes would copy it, which `styx:frame` refuses |
 | `target` | `eidos:calibration_target` (optional) | what to look for; without one the node keeps no views and `view.reason` is `no_target` |
 | `prior` | `eidos:camera_prior` (optional) | a camera of the same make and lens (`fx`, `fy`, `cx`, `cy`, `k1` to `k4`, `p1`, `p2`, `width`, `height`, `sigma`, `sigma_principal`, `sigma_distortion`); used with a fixed `lens_model` only |
 | `solve` | `int` (optional) | a counter: a new value starts a solve (see below) |
@@ -1307,8 +1307,8 @@ camera's `styx:frame`), the held counters `solve`, `capture`, `reset` (read
 in place every tick) and `drop_views`, a `consume` input that each feed wakes
 and the node reads once (held, the ids would go through a copy step that a
 held input never wakes again). Host outputs: `frame_json` every tick, `result_json` when a
-solve ends, `preview` with `preview` on. The graph is the one node: the
-planner adds the pyramid conversion, and no converter node is wired. Every
+solve ends, `preview` with `preview` on. The graph is the one node: it
+builds the frame's half level itself, and no converter node is wired. Every
 edge is `LatestOnly`, so the node always takes the newest frame; frames that
 arrive while it works are dropped, never queued. A session is this graph
 loaded for one camera; ending the session unloads it. The host calls built on

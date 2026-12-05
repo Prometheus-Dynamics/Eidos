@@ -1,10 +1,12 @@
 //! The camera calibration graph: one `calibration.camera` node between the
 //! host's camera frames and its calibration session.
 //!
-//! The host feeds the camera's `styx:frame` as it comes; the planner places
-//! the pyramid conversion (`eidos:pyramid.build`) between the frame and the
-//! node, and the node reads the frame's luma in place, so no converter node is
-//! wired here. Every edge is `LatestOnly`: the node always takes the newest
+//! The host feeds the camera's `styx:frame` as it comes, or a camera source
+//! node (Styx's `styx.source`, in its own plugin) gives it; the node reads the
+//! frame's luma in place and builds its half level itself, so no converter
+//! node is wired here and the planner places none: a conversion between a
+//! source of another plugin and this node would copy the frame, which
+//! `styx:frame` refuses. Every edge is `LatestOnly`: the node always takes the newest
 //! frame, and frames that arrive while it works are dropped, never queued.
 //!
 //! Host inputs: [`ports::FRAME`]; the held commands [`ports::SOLVE`],

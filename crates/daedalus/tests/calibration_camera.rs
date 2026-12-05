@@ -93,7 +93,7 @@ fn tick_with(
     state: &mut CalibrationCameraState,
 ) -> Tick {
     let ctx = Ctx::new();
-    let pyramid = eidos_daedalus::pyramid::FramePyramid::from_frame(common::styx_frame(&frame));
+    let frame = common::styx_frame(&frame);
     let (
         view,
         _coverage,
@@ -107,7 +107,7 @@ fn tick_with(
         result_json,
     ) = calibration_camera(
         &ctx,
-        &pyramid,
+        &frame,
         target,
         None,
         commands.solve,
@@ -260,8 +260,8 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
     }
 }
 
-/// The ready calibration graph: one node (the planner places the pyramid
-/// conversion, no converter node is wired), every edge `LatestOnly`, and it
+/// The ready calibration graph: one node (it builds the frame's half level
+/// itself, no converter node is wired), every edge `LatestOnly`, and it
 /// runs on the camera's frames with its JSON state out every tick.
 #[test]
 fn the_calibration_graph_takes_the_newest_frame_and_runs() {

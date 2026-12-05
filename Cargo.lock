@@ -653,6 +653,7 @@ dependencies = [
  "serde",
  "serde_json",
  "styx-daedalus",
+ "styx-daedalus-fixture",
  "styx-format",
  "styx-frame",
  "thiserror",
@@ -1669,6 +1670,21 @@ dependencies = [
  "styx-controls",
  "styx-format",
  "styx-frame",
+]
+
+[[package]]
+name = "styx-daedalus-fixture"
+version = "2.0.2-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=abc3f957af9ab5abc42e43ba9664cefd710b17d8#abc3f957af9ab5abc42e43ba9664cefd710b17d8"
+dependencies = [
+ "daedalus",
+ "daedalus-abi",
+ "daedalus-cpu",
+ "daedalus-cpu-author",
+ "daedalus-cpu-plugin",
+ "daedalus-registry",
+ "daedalus-types",
+ "styx-daedalus",
 ]
 
 [[package]]

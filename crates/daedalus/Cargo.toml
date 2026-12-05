@@ -48,7 +48,6 @@ styx-daedalus = { workspace = true, features = ["daedalus"] }
 styx-format = { workspace = true, features = ["std"] }
 styx-frame = { workspace = true, features = ["std"] }
 thiserror.workspace = true
-
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
@@ -56,6 +55,9 @@ daedalus = { workspace = true, features = ["std", "runner", "alloc-probe"] }
 # The service's wire form of a typed value, to feed a port as daedalusd does (dylib_load.rs).
 daedalus-wire.workspace = true
 eidos-test-fixtures = { workspace = true, features = ["std"] }
+# Styx's plugin of frame nodes: a second plugin whose node feeds a frame into Eidos's, as
+# styx.source does on a board. Linking it has cargo build its cdylib, which dylib_load.rs loads.
+styx-daedalus-fixture = { workspace = true, features = ["daedalus"] }
 
 [features]
 default = []

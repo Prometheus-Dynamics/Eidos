@@ -14,9 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use daedalus::layers::graph::{GraphBody, Lit, LitField, NodeKindDoc};
+use daedalus::layers::graph::{GraphBody, Lit, LitField, NodeDoc, NodeKindDoc};
 use daedalus::layers::planner::explain::explain_plan;
-use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, Planned, Registry, plan};
+use daedalus_backend::Backend;
 use daedalus_loader::{Loader, Plugin, PluginBackend};
 use daedalus_types::{Scalar, Typed, WireForm};
 use daedalus_wire::codec::Writer;
@@ -40,9 +41,14 @@ use eidos_daedalus::types::{
     RefinedCorners, RejectedMarkers, TagPoseSolutions, TagPoses, Vector3,
 };
 use styx_daedalus::with_plugin_frames;
+// Linked so cargo builds the fixture plugin's cdylib with this test
+// (`styx_fixture_library` finds it).
+use styx_daedalus_fixture as _;
 
 const PACKAGE: &str = "eidos-daedalus-plugin";
 const LIB_NAME: &str = "eidos_daedalus_plugin";
+const STYX_FIXTURE_PACKAGE: &str = "styx-daedalus-fixture";
+const STYX_FIXTURE_LIB: &str = "styx_daedalus_fixture";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -54,23 +60,64 @@ fn workspace_root() -> PathBuf {
 /// Builds the plugin with the cargo running this test, in the same profile,
 /// and returns the library's path.
 fn build_plugin() -> PathBuf {
+    build_cdylib(PACKAGE, LIB_NAME)
+}
+
+/// Styx's fixture plugin (`styx-daedalus-fixture`, with its `daedalus`
+/// feature): a plugin of its own whose `styx_fixture.pass` gives a frame on
+/// as it is, so a frame reaches an Eidos node from a node of another plugin,
+/// as `styx.source` feeds one on a board. Cargo builds its cdylib with this
+/// test (a dev-dependency it links) but leaves it in the target folder: the
+/// newest `libstyx_daedalus_fixture.so` there, in the layout with a folder
+/// per build unit (`<profile>/build/<package>/<hash>/out`) or the one before
+/// it (`<profile>/deps`), as Styx's own fixture test finds it.
+fn styx_fixture_library() -> PathBuf {
+    let file = format!(
+        "{}{STYX_FIXTURE_LIB}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let exe = std::env::current_exe().expect("the test's path");
+    let mut found: Vec<PathBuf> = Vec::new();
+    for dir in exe.ancestors().skip(1).take(5) {
+        found.push(dir.join(&file));
+        found.push(dir.join("deps").join(&file));
+        if let Ok(units) = std::fs::read_dir(dir.join("build").join(STYX_FIXTURE_PACKAGE)) {
+            found.extend(
+                units
+                    .flatten()
+                    .map(|unit| unit.path().join("out").join(&file)),
+            );
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+        .unwrap_or_else(|| panic!("cargo built no {file} beside {}", exe.display()))
+}
+
+/// Builds `package`'s library with the cargo running this test, in the same
+/// profile, and returns its cdylib's path.
+fn build_cdylib(package: &str, lib_name: &str) -> PathBuf {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let mut command = Command::new(cargo);
     command
-        .args(["build", "-p", PACKAGE, "--lib", "--message-format=json"])
+        .args(["build", "-p", package, "--lib", "--message-format=json"])
         .current_dir(workspace_root())
         .stderr(Stdio::inherit());
     if !cfg!(debug_assertions) {
         command.arg("--release");
     }
     let output = command.output().expect("spawn cargo build");
-    assert!(output.status.success(), "plugin build failed");
+    assert!(output.status.success(), "{package} build failed");
     let stdout = String::from_utf8(output.stdout).expect("cargo output is UTF-8");
     stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|message| {
-            message["reason"] == "compiler-artifact" && message["target"]["name"] == LIB_NAME
+            message["reason"] == "compiler-artifact" && message["target"]["name"] == lib_name
         })
         .flat_map(|message| {
             message["filenames"]
@@ -85,24 +132,25 @@ fn build_plugin() -> PathBuf {
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.ends_with(std::env::consts::DLL_SUFFIX))
         })
-        .expect("cargo reported no cdylib for the plugin")
+        .unwrap_or_else(|| panic!("cargo reported no cdylib for {package}"))
 }
 
 /// Packs flat config-field consts into `consts["config"]` matching
-/// `common::compile`, then plans `graph` exclusively against the loaded
-/// `plugin`'s nodes. When `wrap_frames` is false, plans against a bare
-/// [`PluginBackend`] without `styx_daedalus::with_plugin_frames` to prove
-/// Option A auto-declared `ForeignTyped` (`DDCL` tag 12) discovery.
-fn compile_plugin_with_options(
-    plugin: &Arc<Plugin>,
+/// `common::compile`, then plans `graph` against the loaded `plugins`' nodes
+/// only, each on its own [`PluginBackend`] (wrapped with
+/// `styx_daedalus::with_plugin_frames` when `wrap_frames`). The planner's
+/// refusal comes back in its words.
+fn plan_on_plugins(
+    plugins: &[&Arc<Plugin>],
     mut graph: GraphBody,
-    expect_pyramid: bool,
     wrap_frames: bool,
-) -> LoadedHost {
+) -> Result<Planned, String> {
     let mut registry = Registry::new();
-    plugin
-        .join(&mut registry)
-        .expect("join plugin declarations into empty registry");
+    for plugin in plugins {
+        plugin
+            .join(&mut registry)
+            .expect("join plugin declarations into empty registry");
+    }
 
     // Infer missing HostBridge output port types from the connected source node.
     let mut inferred: Vec<(usize, String, String)> = Vec::new();
@@ -153,14 +201,33 @@ fn compile_plugin_with_options(
             }
         }
     }
-    let planned = if wrap_frames {
-        let backend = with_plugin_frames(PluginBackend::new(Arc::clone(plugin), 0));
-        plan(&graph, &registry, &[&backend], &Config::default()).expect("plan graph on plugin")
-    } else {
-        let backend = PluginBackend::new(Arc::clone(plugin), 0);
-        plan(&graph, &registry, &[&backend], &Config::default())
-            .expect("plan graph on bare PluginBackend")
-    };
+    let backends: Vec<Box<dyn Backend>> = plugins
+        .iter()
+        .map(|plugin| {
+            let backend = PluginBackend::new(Arc::clone(plugin), 0);
+            if wrap_frames {
+                Box::new(with_plugin_frames(backend)) as Box<dyn Backend>
+            } else {
+                Box::new(backend)
+            }
+        })
+        .collect();
+    let backends: Vec<&dyn Backend> = backends.iter().map(Box::as_ref).collect();
+    plan(&graph, &registry, &backends, &Config::default()).map_err(|error| error.to_string())
+}
+
+/// Plans `graph` on `plugin` alone ([`plan_on_plugins`]), checks the
+/// planner inserted `eidos:pyramid.build` when `expect_pyramid`, and loads it.
+/// When `wrap_frames` is false, plans against a bare [`PluginBackend`] to
+/// prove Option A auto-declared `ForeignTyped` (`DDCL` tag 12) discovery.
+fn compile_plugin_with_options(
+    plugin: &Arc<Plugin>,
+    graph: GraphBody,
+    expect_pyramid: bool,
+    wrap_frames: bool,
+) -> LoadedHost {
+    let planned = plan_on_plugins(&[plugin], graph, wrap_frames)
+        .unwrap_or_else(|error| panic!("plan graph on plugin: {error}"));
     if expect_pyramid {
         let explain = explain_plan(&planned);
         let pyramid_adds: Vec<_> = explain
@@ -1145,8 +1212,37 @@ fn take_frame_json(host: &mut LoadedHost) -> serde_json::Value {
     serde_json::from_str(&json).unwrap_or_else(|error| panic!("frame_json {json}: {error}"))
 }
 
+/// Puts Styx's `styx_fixture.pass` (a node of the fixture plugin) between
+/// the host's frame and `calibration.camera`'s `frame`, the shape of a board's
+/// graph, where `styx.source` (a node of Styx's plugin) feeds the frame: the
+/// node reads a frame another plugin gives it, not the host's.
+fn frame_through_styx_plugin(graph: &mut GraphBody) {
+    let calibration = graph
+        .nodes
+        .iter()
+        .position(|node| node.id == eidos_daedalus::ids::CALIBRATION_CAMERA)
+        .expect("the document has calibration.camera") as u32;
+    let edge = graph
+        .edges
+        .iter()
+        .position(|edge| edge.to.node == calibration && edge.to.port == "frame")
+        .expect("the frame reaches calibration.camera");
+    let pass = graph.nodes.len() as u32;
+    graph.nodes.push(NodeDoc::new("styx_fixture.pass"));
+    let mut onward = graph.edges[edge].clone();
+    onward.from.node = pass;
+    onward.from.port = "frame".to_owned();
+    graph.edges[edge].to.node = pass;
+    graph.edges.push(onward);
+}
+
 /// The calibration graph as a host plans it: [`calibration_document`] against
-/// the loaded plugin, with the planner placing the pyramid. Every port of a
+/// the loaded plugin, its frame a real `styx:frame` given by a node of another
+/// plugin (Styx's fixture, standing in for a board's `styx.source`), and fed
+/// by the host. The node reads the frame in place: the plan holds no pyramid
+/// conversion, which between two plugins' nodes would copy the frame, and
+/// `styx:frame` refuses a copy (the planner refused the board's graph so,
+/// with `calibration.camera` reading a pyramid). Every port of a
 /// plugin node that no node of the plugin feeds or reads is on its boundary,
 /// so each type on them needs a crossing form: the frame (a foreign handle),
 /// the target (a constant), the command counters (`u64`), `drop_views`
@@ -1164,10 +1260,41 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
             .open(&path)
             .unwrap_or_else(|error| panic!("load {}: {error}", path.display())),
     );
+    let fixture_path = styx_fixture_library();
+    let styx_plugin = Arc::new(
+        loader
+            .open(&fixture_path)
+            .unwrap_or_else(|error| panic!("load {}: {error}", fixture_path.display())),
+    );
     let mut registry = Registry::new();
     plugin
         .join(&mut registry)
         .expect("join plugin declarations into empty registry");
+    // The document as it is, the frame fed by the host; and with the frame
+    // from a node of Styx's plugin, as on a board. Either way the node reads
+    // the frame in place: the plan holds no pyramid conversion to copy it.
+    let compile = |graph: GraphBody, from_styx: bool| -> LoadedHost {
+        let mut graph = graph;
+        let plugins = if from_styx {
+            frame_through_styx_plugin(&mut graph);
+            vec![&plugin, &styx_plugin]
+        } else {
+            vec![&plugin]
+        };
+        let planned = plan_on_plugins(&plugins, graph, true).unwrap_or_else(|error| {
+            panic!("the calibration document (frame from Styx's plugin: {from_styx}): {error}")
+        });
+        let explain = explain_plan(&planned);
+        assert!(
+            explain
+                .added
+                .iter()
+                .all(|added| added.id != eidos_daedalus::ids::PYRAMID_BUILD),
+            "calibration.camera reads the frame itself: {:?}",
+            explain.added
+        );
+        LoadedHost::load(planned, LoadOptions::default()).expect("load plugin host")
+    };
     let (width, height) = (640u32, 400u32);
     let format = MediaFormat::new(
         FourCc::R8,
@@ -1195,13 +1322,13 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
         square_m: 0.025,
         ..CalibrationTarget::default()
     };
-    for preview in [false, true] {
+    for (preview, from_styx) in [(false, true), (true, true), (false, false), (true, false)] {
         let template = CalibrationTemplate {
             preview,
             ..CalibrationTemplate::new(chessboard.clone())
         };
         let document = calibration_document(&template).expect("calibration document");
-        let mut host = compile_plugin(&plugin, document.graph);
+        let mut host = compile(document.graph, from_styx);
         let styx = styx_frame(grey(33_000_000).share()).expect("styx frame");
         host.host()
             .feed_foreign(ports::FRAME, styx.into_handle())
@@ -1209,7 +1336,10 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
         counters(&mut host, 0);
         feed_view_ids_as_the_service(&mut host, &registry, &[3, 7]);
         let report = host.step().expect("step the calibration graph");
-        assert_eq!(report.faults, 0, "preview {preview}: {report:?}");
+        assert_eq!(
+            report.faults, 0,
+            "preview {preview}, from Styx {from_styx}: {report:?}"
+        );
         let frame_json = take_frame_json(&mut host);
         assert_eq!(frame_json["width"], width, "{frame_json}");
         assert_eq!(frame_json["height"], height, "{frame_json}");
@@ -1232,7 +1362,7 @@ fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
         ..CalibrationTemplate::new(tags)
     };
     let document = calibration_document(&template).expect("calibration document");
-    let mut host = compile_plugin(&plugin, document.graph);
+    let mut host = compile(document.graph, true);
     let scene = common::marker_scene(
         ArucoDictionaryKind::AprilTag36h11,
         &[1, 2, 3],

@@ -300,8 +300,9 @@ fn planner_inserts_one_pyramid_build_for_multiple_readers_leaving_frame_readers_
     let mut b = common::TestGraph::new();
     b.host_frame_input("frame", false);
     b.host_input("width", "u32", false);
-    // Three distinct Eidos pyramid readers wired directly to `styx:frame`,
-    // plus one plain `styx:frame` reader.
+    // Two Eidos pyramid readers wired directly to `styx:frame`, plus two
+    // plain `styx:frame` readers: `calibration.camera`, which builds the
+    // frame's half level itself, and the test's.
     b.add_node(ids::MASK_PREP, "mask");
     b.add_node(ids::CALIBRATION_CAMERA, "calib");
     b.add_node(ids::LIVE_MAP, "map");
@@ -331,8 +332,8 @@ fn planner_inserts_one_pyramid_build_for_multiple_readers_leaving_frame_readers_
     let added = pyramid_adds[0];
     assert_eq!(
         added.readers.len(),
-        3,
-        "inserted pyramid conversion must fan out to all 3 pyramid readers (and not plain frame readers); got: {:?}",
+        2,
+        "inserted pyramid conversion must fan out to both pyramid readers (and not plain frame readers); got: {:?}",
         added.readers
     );
 

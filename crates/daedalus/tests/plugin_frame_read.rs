@@ -284,11 +284,10 @@ fn calibration_on_every_kind(frames: &[FrameLease], target: CalibrationTarget) {
             values
                 .iter()
                 .map(|frame| {
-                    let pyramid = FramePyramid::from_frame(frame.clone());
                     let (view, coverage, views, _tilt, _solving, calibration, ..) =
                         calibration_camera(
                             &ctx,
-                            &pyramid,
+                            frame,
                             Some(target.clone()),
                             None,
                             None,

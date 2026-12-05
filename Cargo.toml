@@ -107,6 +107,8 @@ smallvec = "1.16.2"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # Styx `next` leaf crates, locked by commit (abc3f957).
 styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "abc3f957af9ab5abc42e43ba9664cefd710b17d8", default-features = false }
+# A plugin of Styx frame nodes, loaded from its own cdylib by dylib_load.rs.
+styx-daedalus-fixture = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "abc3f957af9ab5abc42e43ba9664cefd710b17d8", default-features = false }
 styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "abc3f957af9ab5abc42e43ba9664cefd710b17d8", default-features = false }
 styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "abc3f957af9ab5abc42e43ba9664cefd710b17d8", default-features = false }
 styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "abc3f957af9ab5abc42e43ba9664cefd710b17d8", default-features = false }

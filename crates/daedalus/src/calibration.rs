@@ -25,8 +25,9 @@
 //! a reason when the fit gave one.
 //!
 //! Inputs: `frame` (a `styx:frame` whose luma is read in place: GREY, R8, or
-//! the Y plane of NV12, NV21, I420 or YV12; the planner places the pyramid
-//! conversion, `eidos:pyramid.build`, between the camera and the node);
+//! the Y plane of NV12, NV21, I420 or YV12; the node builds the frame's half
+//! level itself, as `eidos:pyramid.build` does, so a frame from any node, a
+//! camera source in another plugin included, reaches it as it is);
 //! `target` (`eidos:calibration_target`; without one the node keeps no views
 //! and says so in `view.reason`); `prior` (`eidos:camera_prior`, used with a
 //! fixed `lens_model` only); `solve`, `capture`, `reset` (`int` counters);
@@ -57,7 +58,7 @@ use serde::{Deserialize, Serialize};
 use crate::aruco::{Dictionary, LevelSource, OverlayFramePool};
 use crate::frames::{StyxFrame, read_frame};
 use crate::mapping::LensSetting;
-use crate::pyramid::FramePyramid;
+use crate::pyramid::PyramidBuilderState;
 use crate::support::{frame_size, node_error};
 use crate::types::{
     CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty, FLOAT_TYPE,
@@ -367,6 +368,11 @@ pub struct CalibrationCameraState {
     /// frame and shared with the other stages.
     source: LevelSource,
     preview_pool: OverlayFramePool,
+    /// The frame's half level, from a fixed pool (or the hardware companion
+    /// the frame carries): built here, so the frame is read in place. A
+    /// pyramid the planner inserted between a camera source of another plugin
+    /// and this node would copy the frame, which `styx:frame` refuses.
+    pyramid: PyramidBuilderState,
 }
 
 /// Whether the counter `input` changed since `seen` (which starts at 0), and
@@ -851,7 +857,7 @@ fn json<T: Serialize>(value: &T) -> Result<String, Fault> {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn calibration_camera(
     _ctx: &Ctx,
-    frame: &FramePyramid,
+    frame: &StyxFrame,
     target: Option<CalibrationTarget>,
     prior: Option<CameraPrior>,
     solve: Option<u64>,
@@ -875,7 +881,7 @@ pub fn calibration_camera(
     ),
     Fault,
 > {
-    let pyramid = frame;
+    let pyramid = state.pyramid.build(frame).map_err(node_error)?;
     let frame = read_frame(pyramid.frame()).map_err(node_error)?;
     let level1 = pyramid.read_level1().map_err(node_error)?;
     let frame_ref = frame.frame_ref();
