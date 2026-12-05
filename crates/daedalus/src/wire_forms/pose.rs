@@ -463,6 +463,52 @@ impl WireForm for MultiTagPose {
     }
 }
 
+/// A camera prior: the calibration graph's `prior` input, and a calibration's
+/// own `prior`, in the same bytes.
+impl WireForm for CameraPrior {
+    fn wire_len(&self) -> usize {
+        PRIOR_BYTES
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        let mut w = Writer::new(out);
+        for v in [
+            self.fx, self.fy, self.cx, self.cy, self.k1, self.k2, self.k3, self.k4, self.p1,
+            self.p2,
+        ] {
+            w.write_f64(v);
+        }
+        w.write_u32(self.width);
+        w.write_u32(self.height);
+        w.write_f64(self.sigma);
+        w.write_f64(self.sigma_principal);
+        w.write_f64(self.sigma_distortion);
+        w.finish()
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut r = Reader::new(bytes);
+        let prior = CameraPrior {
+            fx: r.read_f64()?,
+            fy: r.read_f64()?,
+            cx: r.read_f64()?,
+            cy: r.read_f64()?,
+            k1: r.read_f64()?,
+            k2: r.read_f64()?,
+            k3: r.read_f64()?,
+            k4: r.read_f64()?,
+            p1: r.read_f64()?,
+            p2: r.read_f64()?,
+            width: r.read_u32()?,
+            height: r.read_u32()?,
+            sigma: r.read_f64()?,
+            sigma_principal: r.read_f64()?,
+            sigma_distortion: r.read_f64()?,
+        };
+        Some((prior, r.consumed()))
+    }
+}
+
 impl WireForm for CameraCalibration {
     fn wire_len(&self) -> usize {
         1 + 13 * 8
@@ -523,14 +569,7 @@ impl WireForm for CameraCalibration {
             None => w.write_u8(0),
             Some(p) => {
                 w.write_u8(1);
-                for v in [p.fx, p.fy, p.cx, p.cy, p.k1, p.k2, p.k3, p.k4, p.p1, p.p2] {
-                    w.write_f64(v);
-                }
-                w.write_u32(p.width);
-                w.write_u32(p.height);
-                w.write_f64(p.sigma);
-                w.write_f64(p.sigma_principal);
-                w.write_f64(p.sigma_distortion);
+                w.write(p);
             }
         }
         w.finish()
@@ -603,23 +642,7 @@ impl WireForm for CameraCalibration {
         };
         let prior = match r.read_u8()? {
             0 => None,
-            1 => Some(CameraPrior {
-                fx: r.read_f64()?,
-                fy: r.read_f64()?,
-                cx: r.read_f64()?,
-                cy: r.read_f64()?,
-                k1: r.read_f64()?,
-                k2: r.read_f64()?,
-                k3: r.read_f64()?,
-                k4: r.read_f64()?,
-                p1: r.read_f64()?,
-                p2: r.read_f64()?,
-                width: r.read_u32()?,
-                height: r.read_u32()?,
-                sigma: r.read_f64()?,
-                sigma_principal: r.read_f64()?,
-                sigma_distortion: r.read_f64()?,
-            }),
+            1 => Some(r.read::<CameraPrior>()?),
             _ => return None,
         };
         Some((
@@ -736,6 +759,15 @@ mod tests {
             prior: Some(CameraPrior::default()),
             ..CameraCalibration::default()
         });
+        let prior = CameraPrior {
+            fx: 566.5,
+            width: 1280,
+            height: 800,
+            sigma: 2.0,
+            ..CameraPrior::default()
+        };
+        assert_round_trip(&prior);
+        assert_eq!(prior.wire_len(), PRIOR_BYTES);
         assert_round_trip(&CameraExtrinsics::default());
         assert_round_trip(&KnownTagPoses {
             tags: vec![KnownTagValue {

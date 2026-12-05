@@ -20,13 +20,19 @@ use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
 use daedalus_loader::{Loader, Plugin, PluginBackend};
 use daedalus_types::WireForm;
 use eidos_aruco::ArucoDictionaryKind;
-use eidos_core::{FrameLease, FrameLeaseCompat};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat, MediaFormat, Resolution,
+    frame_from_visible_bytes,
+};
 use eidos_daedalus::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Lens,
     PoseConfig,
 };
+use eidos_daedalus::calibration::{CalibrationTarget, TargetKind};
 use eidos_daedalus::frames::{StyxFrame, read_frame, styx_frame, styx_frame_with_second};
-use eidos_daedalus::templates::{CameraInput, DetectorTemplate, detector_graph, ports};
+use eidos_daedalus::templates::{
+    CalibrationTemplate, CameraInput, DetectorTemplate, calibration_document, detector_graph, ports,
+};
 use eidos_daedalus::types::{
     CameraCalibration, Detections, KnownTagPoses, KnownTagValue, Mask, MultiTagPose, Pose3,
     RefinedCorners, RejectedMarkers, TagPoseSolutions, TagPoses, Vector3,
@@ -1071,5 +1077,77 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
         let ov_bytes = take_frame_bytes(&mut ov_host, "overlay");
         assert_eq!(ov_bytes.len(), raw_bytes.len());
         assert_ne!(ov_bytes, raw_bytes, "tag_overlay must draw onto frame");
+    }
+}
+
+/// The calibration graph as a host plans it: [`calibration_document`] against
+/// the loaded plugin, with the planner placing the pyramid. Every host port
+/// of the graph meets the plugin across its boundary, so each type on them
+/// needs a crossing form: the frame (a foreign handle), the command counters
+/// (`u64`), `drop_views` (`eidos:calibration_view_ids`, fed as daedalusd
+/// writes it: a `u32` count, then `i64` ids), and the outputs `frame_json`,
+/// `result_json` (`str`) and `preview` (a frame). With preview off, as a board
+/// that does not stream it runs it, and on.
+#[test]
+#[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
+fn the_calibration_document_plans_and_runs_on_the_loaded_plugin() {
+    let path = build_plugin();
+    let mut loader = Loader::new();
+    let plugin = Arc::new(
+        loader
+            .open(&path)
+            .unwrap_or_else(|error| panic!("load {}: {error}", path.display())),
+    );
+    let (width, height) = (640u32, 400u32);
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(width, height).expect("non-zero resolution"),
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
+    let pixels = vec![128u8; (width * height) as usize];
+    let frame = frame_from_visible_bytes(format, 33_000_000, &pixels).expect("grey frame");
+    let target = CalibrationTarget {
+        kind: TargetKind::Chessboard,
+        cols: 9,
+        rows: 6,
+        square_m: 0.025,
+        ..CalibrationTarget::default()
+    };
+    for preview in [false, true] {
+        let template = CalibrationTemplate {
+            preview,
+            ..CalibrationTemplate::new(target.clone())
+        };
+        let document = calibration_document(&template).expect("calibration document");
+        let mut host = compile_plugin(&plugin, document.graph);
+        let styx = styx_frame(frame.share()).expect("styx frame");
+        host.host()
+            .feed_foreign(ports::FRAME, styx.into_handle())
+            .expect("feed the frame");
+        for command in [ports::SOLVE, ports::CAPTURE, ports::RESET] {
+            host.host()
+                .feed_inline(command, &0u64.to_le_bytes())
+                .unwrap_or_else(|error| panic!("feed `{command}`: {error}"));
+        }
+        let mut ids = 2u32.to_le_bytes().to_vec();
+        for id in [3i64, 7] {
+            ids.extend_from_slice(&id.to_le_bytes());
+        }
+        host.host()
+            .feed_shared(ports::DROP_VIEWS, Arc::from(ids))
+            .expect("feed drop_views");
+        let report = host.step().expect("step the calibration graph");
+        assert_eq!(report.faults, 0, "preview {preview}: {report:?}");
+        let json: String = take_wire_required(&mut host, ports::FRAME_JSON);
+        let frame_json: serde_json::Value = serde_json::from_str(&json).expect("frame_json");
+        assert_eq!(frame_json["width"], width, "{json}");
+        assert_eq!(frame_json["height"], height, "{json}");
+        assert_eq!(frame_json["capture_mode"], "manual", "{json}");
+        assert_eq!(frame_json["detected"], false, "{json}");
+        if preview {
+            let drawn = take_frame_bytes(&mut host, ports::PREVIEW);
+            assert_eq!(drawn, pixels, "nothing found: the preview is the frame");
+        }
     }
 }

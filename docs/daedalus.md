@@ -119,9 +119,14 @@ its `#[derive(WireForm)]` packed representation) or carried as a foreign value
 (Daedalus `docs/plugins.md`, `docs/foreign-values.md`). A frame crosses as
 Styx's `styx:frame` foreign value (`StyxFrame`), which the frame-reading
 nodes read on either side through its entry and bytes with zero pixel copies.
+Every input and output of a plugin node that no other node of the plugin
+feeds or reads is on the boundary, so each port type needs a crossing form:
+an unwired input, a constant's input and an unread output too. The plan
+refuses the node otherwise.
 `crates/daedalus/tests/dylib_load.rs` builds, opens, plans, and runs tag and
 pose graphs through the loaded `cdylib`, asserting bit-identical outputs
-against in-process `CpuBackend` execution
+against in-process `CpuBackend` execution, and plans and runs the calibration
+document (`templates::calibration_document`) on it as a host does
 (`scripts/check-dylib-load.sh`).
 
 ### Node declarations for palettes

@@ -23,7 +23,10 @@
 //! host-facing types (`Detections`, `RejectedMarkers`, `RefinedCorners`,
 //! `Quads`, `TagPoses`, `TagPoseSolutions`, `MultiTagPose`,
 //! `CameraCalibration`, `CameraExtrinsics`, `KnownTagPoses`, `Mask`,
-//! `LookupTable`, `Bytes`) cross via their packed [`daedalus_types::WireForm`].
+//! `LookupTable`, `Bytes`, and the calibration graph's `CalibrationTarget`,
+//! `CameraPrior`, `CalibrationViewIds`, `CalibrationFrameView`,
+//! `CalibrationCoverage`, `CalibrationReport`) cross via their packed
+//! [`daedalus_types::WireForm`].
 
 // SAFETY: `daedalus_loader::export_plugin_spec!` emits the two
 // `#[unsafe(no_mangle)]` C-ABI entry points (`daedalus_plugin_shapes`,

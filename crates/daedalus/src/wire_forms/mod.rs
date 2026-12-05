@@ -4,6 +4,7 @@
 //! Every decoder is total: malformed, truncated, or out-of-range tags return
 //! `None` without panicking or over-allocating.
 
+mod calibration;
 mod pose;
 
 use daedalus_types::WireForm;
