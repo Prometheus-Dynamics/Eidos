@@ -1656,16 +1656,23 @@ The Eidos values (`eidos:contours` and the others without a wrapper) are
 registered as foreign types under their keys, each with an inspection
 serializer that summarizes it.
 
-A structured type that crosses a plugin's boundary has a `TypeExpr` that
-describes its wire form's bytes exactly, field for field: numbers at their own
-width (`u32`, `f32`, ...), fixed arrays as tuples, `Option`s as optionals and
-enums (lens, status, reject reason, uncertainty kind) as their `u32` index
-with named variants. That is what a host's codec built from the expression
-(daedalusd's) writes and reads, so a value a host feeds or takes is the
-plugin's own bytes. `wire_forms::expression_codec`'s test checks it for every
-keyed type the plugin declares. Host inspection (`HostGraph::inspect_payload`,
+Every structured type has a wire form, so any port of a plugin's node can
+cross its boundary, and a `TypeExpr` that describes the form's bytes exactly,
+field for field: numbers at their own width (`u32`, `f32`, `usize` as eight
+bytes, ...), fixed arrays as tuples, `Vec`s as lists, `Option`s as optionals
+and enums (lens, status, reject reason, uncertainty kind, track status) as
+their `u32` index with named variants. The mapping and dense types carry the
+whole value: the mapper's pose estimate and its hypotheses, the point buffer's
+four columns, the mesh chunks' bytes. A name the nodes keep as a
+`&'static str` (a state, a pose's source, a timing stage) is a string; read
+back by the plugin it is interned, at most 1024 names of at most 256 bytes.
+That is what a host's codec built from the expression (daedalusd's) writes and
+reads, so a value a host feeds or takes is the plugin's own bytes.
+`wire_forms::expression_codec`'s test checks it for every keyed type the
+plugin declares. Host inspection (`HostGraph::inspect_payload`,
 `inspect_outputs`) is a separate view of the same value, field by field, with
-names for enums and derived angles. The opaque pixel types inspect as their placement plus the
+names for enums, derived angles and summaries (a map's point counts and
+bounds rather than its points). The opaque pixel types inspect as their placement plus the
 foreground pixel count (`eidos:mask`) or run count (`eidos:runs`), never the
 pixels.
 

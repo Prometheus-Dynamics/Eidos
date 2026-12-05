@@ -38,21 +38,21 @@ const STATUS: TypeExpr = TypeExpr::Enum(&[
 ]);
 const ROW3: [TypeExpr; 3] = [FLOAT_TYPE; 3];
 const ROW3_TYPE: TypeExpr = TypeExpr::Tuple(&ROW3);
-const MATRIX3: [TypeExpr; 3] = [ROW3_TYPE; 3];
-const TRANSLATION: TypeExpr = TypeExpr::Struct(&[
+pub(super) const MATRIX3: [TypeExpr; 3] = [ROW3_TYPE; 3];
+pub(super) const TRANSLATION: TypeExpr = TypeExpr::Struct(&[
     field_def!("x", FLOAT_TYPE),
     field_def!("y", FLOAT_TYPE),
     field_def!("z", FLOAT_TYPE),
 ]);
 /// An [`Se3Transform`]: its rotation's rows, then its translation.
-const SE3: TypeExpr = TypeExpr::Struct(&[
+pub(super) const SE3: TypeExpr = TypeExpr::Struct(&[
     field_def!("rotation", TypeExpr::Tuple(&MATRIX3)),
     field_def!("translation", TRANSLATION),
 ]);
 const ROW6: [TypeExpr; 6] = [FLOAT_TYPE; 6];
 const ROW6_TYPE: TypeExpr = TypeExpr::Tuple(&ROW6);
 const MATRIX6: [TypeExpr; 6] = [ROW6_TYPE; 6];
-const COVARIANCE: TypeExpr = TypeExpr::Tuple(&MATRIX6);
+pub(super) const COVARIANCE: TypeExpr = TypeExpr::Tuple(&MATRIX6);
 /// A [`PoseCovarianceMatrix`] when there is one: 6 rows of 6.
 const OPTIONAL_COVARIANCE: TypeExpr = TypeExpr::Optional(&COVARIANCE);
 const CANDIDATE: TypeExpr = TypeExpr::Struct(&[
@@ -173,8 +173,8 @@ pub(crate) const CAMERA_CALIBRATION_EXPR: TypeExpr = TypeExpr::Struct(&[
 ]);
 
 const COVARIANCE_VALUES: usize = (4 + MAX_DISTORTION_SIGMAS) * (4 + MAX_DISTORTION_SIGMAS);
-const SE3_BYTES: usize = 12 * 8;
-const COV_BYTES: usize = 36 * 8;
+pub(super) const SE3_BYTES: usize = 12 * 8;
+pub(super) const COV_BYTES: usize = 36 * 8;
 const POSE3_BYTES: usize = 7 * 8;
 const UNCERTAINTY_BYTES: usize = 4
     + 8
@@ -203,7 +203,7 @@ fn status_from_index(index: u32) -> Option<CalibrationStatus> {
     }
 }
 
-fn write_se3(w: &mut Writer<'_>, t: &Se3Transform) {
+pub(super) fn write_se3(w: &mut Writer<'_>, t: &Se3Transform) {
     for row in &t.rotation.m {
         for &v in row {
             w.write_f64(v);
@@ -214,7 +214,7 @@ fn write_se3(w: &mut Writer<'_>, t: &Se3Transform) {
     w.write_f64(t.translation.z);
 }
 
-fn read_se3(r: &mut Reader<'_>) -> Option<Se3Transform> {
+pub(super) fn read_se3(r: &mut Reader<'_>) -> Option<Se3Transform> {
     let mut m = [[0.0; 3]; 3];
     for row in &mut m {
         for v in row {

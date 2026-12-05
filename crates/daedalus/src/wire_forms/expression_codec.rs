@@ -15,14 +15,12 @@
 //!
 //! Then it walks every type the registry declares (the plugin exports the
 //! same records, and `dylib_load` checks the loaded plugin's declarations
-//! against them): a keyed type with no opaque part has to be checked here, or
-//! be named as having no wire form, and that is checked too. A new keyed type,
-//! a form that drifts from its expression, or a form added to a type listed as
-//! having none fails at once.
+//! against them): every keyed type with no opaque part has to be checked
+//! here. A new keyed type, or a form that drifts from its expression, fails at
+//! once.
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
-use std::marker::PhantomData;
 
 use daedalus_registry::Registry;
 use daedalus_types::{TypeExpr, Typed, WireForm};
@@ -34,46 +32,32 @@ use eidos_aruco::{
     TagPoseSolutions as InnerTagPoseSolutions, TagPoses as InnerTagPoses,
 };
 use eidos_calibration::{
-    CalibrationStatus, MultiTagPose as InnerMultiTagPose, MultiTagTagPose, PixelCoordinate,
-    PoseCandidate, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
+    CalibrationStatus, CameraIntrinsics, DistortionCoefficients, LensModel,
+    MultiTagPose as InnerMultiTagPose, MultiTagTagPose, PixelCoordinate, PoseCandidate,
+    RotationMatrix3, Se3Transform, Sim3Transform, SquarePoseSolution, Translation3,
 };
+use eidos_estimation::PoseSigma;
+use eidos_mapping as mapping;
 
 use crate::aruco::{Dictionary, Lens};
 use crate::calibration::{
     CalibrationCoverage, CalibrationFrameView, CalibrationReport, CalibrationTarget,
     CalibrationViewIds, TargetKind, ViewRms,
 };
-use crate::types::{
-    CameraCalibration, CameraExtrinsics, CameraPrior, CameraUncertainty, Detections, KnownTagPoses,
-    KnownTagValue, MultiTagPose, Pose3, Quads, RefinedCorners, RejectedMarkers, TagPoseSolutions,
-    TagPoses, UncertaintyKind, UnitQuaternion, Vector3,
+use crate::dense::{
+    DenseChunk, DenseDepth, DenseMeshChunks, DenseStatus, DenseSubmapTransform, DenseTiming,
+    DenseTransforms,
 };
-
-/// Whether a type has a [`WireForm`], asked of a concrete type: a method on
-/// the probe itself is found before the one on a reference to it.
-struct Probe<T>(PhantomData<T>);
-
-trait HasForm {
-    fn has_form(&self) -> bool {
-        true
-    }
-}
-
-impl<T: WireForm> HasForm for Probe<T> {}
-
-trait NoForm {
-    fn has_form(&self) -> bool {
-        false
-    }
-}
-
-impl<T> NoForm for &Probe<T> {}
-
-macro_rules! has_form {
-    ($ty:ty) => {
-        (&Probe::<$ty>(PhantomData)).has_form()
-    };
-}
+use crate::mapping::{
+    MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming, MapTrajectory,
+};
+use crate::types::{
+    CameraCalibration, CameraExtrinsics, CameraPrior, CameraUncertainty, Detections, FeatureTrack,
+    FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints, ImageSize,
+    KnownTagPoses, KnownTagValue, MultiTagPose, ObjectPoint, ObjectPoints, PnpPose, Pose3, Quads,
+    RefinedCorners, RejectedMarkers, Sigma3, Sim3Anchor, Sim3Edge, Sim3Graph, Sim3Pose,
+    Sim3Solution, TagPoseSolutions, TagPoses, UncertaintyKind, UnitQuaternion, Vector3,
+};
 
 /// One sample through the three steps; the first one that fails, in words.
 fn agrees<T: Typed + WireForm + PartialEq + Debug>(sample: &T) -> Result<(), String> {
@@ -551,38 +535,517 @@ fn checked() -> Checked {
             tilt_spread_deg: 41.73,
         },
     ]);
+    add_geometry(&mut checked);
+    add_mapping(&mut checked);
+    add_dense(&mut checked);
     checked
 }
 
-/// Keyed types with no opaque part that have no wire form: a plugin's node
-/// can't carry one across its boundary (the planner refuses such a graph),
-/// so no host codec ever meets their bytes. Each is probed: a form added to
-/// one moves it to [`checked`], with samples.
-fn without_form() -> Vec<(String, bool)> {
-    macro_rules! none {
-        ($($ty:ty),* $(,)?) => {
-            vec![$((<$ty as Typed>::KEY.as_str().to_owned(), has_form!($ty))),*]
-        };
+fn sim3_pose(seed: f64) -> Sim3Pose {
+    Sim3Pose {
+        scale: 1.0 + seed,
+        rotation: UnitQuaternion {
+            w: 0.5,
+            x: -0.5,
+            y: 0.5,
+            z: seed,
+        },
+        translation: Vector3 {
+            x: seed,
+            y: -seed,
+            z: 2.0,
+        },
     }
-    none![
-        crate::dense::DenseDepth,
-        crate::dense::DenseMeshChunks,
-        crate::dense::DenseStatus,
-        crate::dense::DenseTiming,
-        crate::dense::DenseTransforms,
-        crate::mapping::MapDelta,
-        crate::mapping::MapDeltaLog,
-        crate::mapping::MapPose,
-        crate::mapping::MapSnapshot,
-        crate::mapping::MapTiming,
-        crate::mapping::MapTrajectory,
-        crate::types::FeatureTracks,
-        crate::types::ImagePoints,
-        crate::types::ObjectPoints,
-        crate::types::PnpPose,
-        crate::types::Sim3Graph,
-        crate::types::Sim3Solution,
-    ]
+}
+
+fn sigma3(seed: f64) -> Sigma3 {
+    Sigma3 {
+        translation: 0.01 * seed,
+        rotation: 0.02 * seed,
+        scale: 0.03 * seed,
+    }
+}
+
+/// The geometry types: points, PnP, feature tracks and the Sim(3) graph.
+fn add_geometry(checked: &mut Checked) {
+    checked.add(&[
+        ImagePoints {
+            points: vec![],
+            image: None,
+        },
+        ImagePoints {
+            points: vec![
+                ImagePoint { x: 1.5, y: -2.25 },
+                ImagePoint { x: 640.0, y: 400.5 },
+            ],
+            image: Some(ImageSize {
+                width: 1280,
+                height: u32::MAX,
+            }),
+        },
+    ]);
+    checked.add(&[
+        ObjectPoints { points: vec![] },
+        ObjectPoints {
+            points: vec![
+                ObjectPoint {
+                    x: 0.0,
+                    y: 0.1651,
+                    z: -1.0,
+                },
+                ObjectPoint {
+                    x: 2.5,
+                    y: -0.5,
+                    z: 0.25,
+                },
+            ],
+        },
+    ]);
+    checked.add(&[
+        PnpPose {
+            valid: false,
+            pose: pose3(0.0),
+            rms_px: 0.0,
+            ambiguity: 0.0,
+            inliers: vec![],
+        },
+        PnpPose {
+            valid: true,
+            pose: pose3(0.75),
+            rms_px: 0.31,
+            ambiguity: 0.0625,
+            inliers: vec![0, 2, u32::MAX],
+        },
+    ]);
+    checked.add(&[
+        FeatureTracks {
+            tracks: vec![],
+            summary: FeatureTrackSummary {
+                count: 0,
+                tracked: 0,
+                new: 0,
+                lost: 0,
+            },
+            image: ImageSize {
+                width: 0,
+                height: 0,
+            },
+        },
+        FeatureTracks {
+            tracks: vec![
+                FeatureTrack {
+                    id: 1 << 40,
+                    x: 10.5,
+                    y: 20.25,
+                    age: 7,
+                    status: FeatureTrackStatus::Tracked,
+                },
+                FeatureTrack {
+                    id: 3,
+                    x: -1.0,
+                    y: 799.75,
+                    age: 0,
+                    status: FeatureTrackStatus::New,
+                },
+            ],
+            summary: FeatureTrackSummary {
+                count: 2,
+                tracked: 1,
+                new: 1,
+                lost: 4,
+            },
+            image: ImageSize {
+                width: 1280,
+                height: 800,
+            },
+        },
+    ]);
+    checked.add(&[
+        Sim3Graph {
+            nodes: vec![],
+            edges: vec![],
+            anchors: vec![],
+        },
+        Sim3Graph {
+            nodes: vec![sim3_pose(0.0), sim3_pose(0.5)],
+            edges: vec![Sim3Edge {
+                from: 0,
+                to: u32::MAX,
+                measurement: sim3_pose(0.25),
+                sigma: sigma3(1.0),
+            }],
+            anchors: vec![Sim3Anchor {
+                node: 1,
+                pose: sim3_pose(-0.5),
+                sigma: sigma3(2.0),
+            }],
+        },
+    ]);
+    checked.add(&[
+        Sim3Solution {
+            converged: false,
+            iterations: 0,
+            accepted_steps: 0,
+            initial_cost: 0.0,
+            final_cost: 0.0,
+            poses: vec![],
+        },
+        Sim3Solution {
+            converged: true,
+            iterations: 12,
+            accepted_steps: 9,
+            initial_cost: 4.5,
+            final_cost: 0.125,
+            poses: vec![sim3_pose(0.125), sim3_pose(-0.25)],
+        },
+    ]);
+}
+
+fn sigma(seed: f64) -> PoseSigma {
+    PoseSigma {
+        position_m: [seed, 0.02, 0.03],
+        rotation_deg: [0.5, seed, 1.5],
+    }
+}
+
+fn rig(seed: f64) -> mapping::RigPose {
+    mapping::RigPose {
+        reference_from_rig: se3(seed),
+        covariance: covariance(seed),
+    }
+}
+
+fn camera() -> eidos_calibration::CameraCalibration {
+    eidos_calibration::CameraCalibration {
+        intrinsics: CameraIntrinsics {
+            fx: 431.2,
+            fy: 431.0,
+            cx: 641.5,
+            cy: 399.75,
+            skew: 0.01,
+        },
+        distortion: DistortionCoefficients {
+            k1: -0.035,
+            k2: 0.004,
+            k3: -0.001,
+            k4: 0.0002,
+            k5: 0.5,
+            k6: -0.25,
+            p1: 0.001,
+            p2: -0.002,
+        },
+        undistort_iters: 7,
+        lens_model: LensModel::Fisheye,
+    }
+}
+
+fn calibration_info() -> mapping::CalibrationInfo {
+    mapping::CalibrationInfo {
+        estimated: true,
+        rms_px: 0.21,
+        views: 40,
+        frames: 1 << 33,
+        uncertainty: Some(mapping::CalibrationUncertainty {}),
+        revision: 3,
+        converged: true,
+        width: 1280,
+        height: 800,
+    }
+}
+
+fn alignment() -> mapping::AlignmentState {
+    mapping::AlignmentState {
+        aligned: true,
+        matched_tags: 4,
+        residual_m: 0.012,
+    }
+}
+
+fn points() -> mapping::PointBuffer {
+    mapping::PointBuffer {
+        ids: vec![1, 7, u32::MAX],
+        xyz: vec![0.5, -1.0, 2.25, 3.0, 0.0, -0.125, 1.0, 1.0, 1.0],
+        observations: vec![2, 9, u16::MAX],
+        grey: vec![0, 128, 255],
+    }
+}
+
+fn posed(frame: usize, keyframe: bool) -> mapping::PosedFrame {
+    mapping::PosedFrame {
+        frame,
+        pose: se3(frame as f64 * 0.125),
+        sigma: sigma(0.01 * frame as f64),
+        keyframe,
+    }
+}
+
+fn tag(id: u32) -> mapping::TagRecord {
+    mapping::TagRecord {
+        id,
+        pose: se3(f64::from(id) * 0.25),
+        placed: 12,
+        covariance: covariance(f64::from(id)),
+    }
+}
+
+fn delta(seq: u64) -> MapDelta {
+    MapDelta {
+        run_id: 1 << 50,
+        seq,
+        points: MapPoints { points: points() },
+        removed_point_ids: vec![4, 5],
+        keyframes: vec![posed(10, true)],
+        poses: vec![posed(10, true), posed(11, false)],
+        tags: vec![tag(3), tag(9)],
+        loop_corrections: vec![
+            mapping::LoopCorrection {
+                from: 40,
+                to: 2,
+                miss_m: 0.31,
+                moved: vec![mapping::KeyframeMove {
+                    frame: 20,
+                    from: se3(0.5),
+                    to: se3(0.625),
+                    scale: 1.01,
+                }],
+            },
+            mapping::LoopCorrection {
+                from: 41,
+                to: 3,
+                miss_m: 0.0,
+                moved: vec![],
+            },
+        ],
+    }
+}
+
+/// The mapping node's outputs. A name kept as a `&'static str` reads back as
+/// its interned copy, equal to the sample's.
+fn add_mapping(checked: &mut Checked) {
+    checked.add(&[
+        MapPose::default(),
+        MapPose {
+            frame: 1 << 40,
+            t_ns: -5,
+            state: "tracking",
+            reason: "pnp".to_owned(),
+            estimate: Some(mapping::PoseEstimate {
+                reference_from_camera: se3(0.25),
+                covariance: covariance(1.0),
+                sigma: sigma(0.01),
+                source: "tags",
+                rms_px: 0.4,
+                points: 120,
+                hypotheses: vec![
+                    mapping::Hypothesis {
+                        pose: se3(0.25),
+                        weight: 0.9,
+                        rms_px: 0.4,
+                        kept: 3,
+                        source: "tags",
+                    },
+                    mapping::Hypothesis {
+                        pose: se3(-0.25),
+                        weight: 0.1,
+                        rms_px: 2.5,
+                        kept: 1,
+                        source: "points",
+                    },
+                ],
+                chosen: 0,
+                why: "lowest rms".to_owned(),
+                rig: Some(rig(0.5)),
+            }),
+            weak: Some(mapping::WeakPose {
+                reference_from_camera: se3(0.75),
+                covariance: covariance(2.0),
+                sigma: sigma(0.05),
+                source: "single_tag",
+                tag: 9,
+                side_px: 24.5,
+                view_deg: 61.0,
+                rms_px: 0.8,
+                rig: None,
+            }),
+            calibration: calibration_info(),
+            camera: Some(camera()),
+            alignment: alignment(),
+        },
+    ]);
+    checked.add(&[MapDelta::default(), delta(7)]);
+    checked.add(&[
+        MapDeltaLog::default(),
+        MapDeltaLog {
+            run_id: 1 << 50,
+            from_seq: 3,
+            to_seq: 7,
+            truncated: true,
+            count: 5,
+            changes: delta(7),
+        },
+    ]);
+    let snapshot = |keyframes: Vec<usize>| mapping::MapSnapshot {
+        seq: 9,
+        run_id: 1 << 50,
+        calibration: calibration_info(),
+        camera: camera(),
+        tag_size_m: 0.1651,
+        alignment: alignment(),
+        keyframe_poses: keyframes.iter().map(|&k| posed(k, true)).collect(),
+        keyframes,
+        points: points(),
+        tags: vec![tag(3)],
+    };
+    checked.add(&[
+        MapSnapshot {
+            snapshot: mapping::MapSnapshot {
+                tags: vec![],
+                points: mapping::PointBuffer::default(),
+                ..snapshot(vec![])
+            },
+        },
+        MapSnapshot {
+            snapshot: snapshot(vec![0, 10, 1 << 33]),
+        },
+    ]);
+    checked.add(&[
+        MapTrajectory::default(),
+        MapTrajectory {
+            run_id: 1 << 50,
+            epoch: 2,
+            from_seq: 4,
+            to_seq: 9,
+            changes: mapping::TrajectoryDelta {
+                poses: vec![mapping::TrajectoryPose {
+                    frame: 12,
+                    pose: se3(0.5),
+                    sigma: sigma(0.02),
+                    keyframe: true,
+                    revision: 1 << 40,
+                }],
+                corrections: vec![mapping::TrajectoryCorrection {
+                    from_seq: 2,
+                    to_seq: 8,
+                    transform: Sim3Transform {
+                        rotation: se3(0.125).rotation,
+                        translation: se3(0.125).translation,
+                        scale: 0.98,
+                    },
+                    revision: 6,
+                }],
+            },
+        },
+    ]);
+    checked.add(&[
+        MapTiming::default(),
+        MapTiming {
+            frame: 4,
+            t_ns: 1_000_000,
+            frame_ms: 3.5,
+            map_ms: 2.25,
+            stages: vec![("track", 1.25), ("map", 1.0)],
+        },
+    ]);
+}
+
+fn chunk(submap: u64, kind: &'static str) -> DenseChunk {
+    DenseChunk {
+        submap,
+        revision: 3,
+        kind,
+        vertices: 4,
+        triangles: 2,
+        positions: vec![1, 2, 3, 4],
+        normals: vec![5, 6],
+        grey: vec![255],
+        indices: vec![],
+    }
+}
+
+/// The dense node's outputs.
+fn add_dense(checked: &mut Checked) {
+    checked.add(&[
+        DenseTiming::default(),
+        DenseTiming {
+            frame: 9,
+            t_ns: 1_000,
+            state: "running",
+            processed: 1,
+            keyframes: 2,
+            dropped_keyframes: 3,
+            dropped_no_neighbour: 4,
+            pending: 5,
+            keyframe_rate: 0.5,
+            sweep_ms: 1.5,
+            fill_ms: 2.5,
+            integrate_ms: 3.5,
+            mesh_ms: 4.5,
+            budget_ms: 5.5,
+            budget_steps: 6,
+            spacing: 7,
+            cost_ms: 6.5,
+            arrived: 8,
+            dropped_blocks: 9,
+            submaps: 10,
+            blocks: 11,
+            volume_bytes: 1 << 40,
+            backend: "cpu",
+            gpu_ms: 7.5,
+            queued_sweeps: 12,
+            queued_integrations: 13,
+            mesh_pending: 14,
+            wait_ms: 8.5,
+        },
+    ]);
+    checked.add(&[
+        DenseDepth::default(),
+        DenseDepth {
+            frame: 3,
+            width: 4,
+            height: 2,
+            inverse_depth: vec![0, 1, 2, 3, 250, 251, 252, 255],
+        },
+    ]);
+    checked.add(&[
+        DenseMeshChunks::default(),
+        DenseMeshChunks {
+            frame: 5,
+            t_ns: -1,
+            epoch: 2,
+            chunks: vec![chunk(1, "mesh"), chunk(2, "removed")],
+        },
+    ]);
+    checked.add(&[
+        DenseTransforms {
+            frame: 0,
+            t_ns: 0,
+            epoch: 0,
+            entries: vec![],
+        },
+        DenseTransforms {
+            frame: 6,
+            t_ns: 7,
+            epoch: 1,
+            entries: vec![DenseSubmapTransform {
+                submap: 1,
+                revision: 2,
+                pose: se3(0.5),
+            }],
+        },
+    ]);
+    checked.add(&[
+        DenseStatus::default(),
+        DenseStatus {
+            frame: 1,
+            t_ns: 2,
+            epoch: 3,
+            keyframes: 4,
+            submaps: 5,
+            bytes: 1 << 40,
+            backend_detail: "cpu (6 threads)".into(),
+            lost_volumes: 1,
+        },
+    ]);
 }
 
 fn has_opaque(expr: &TypeExpr) -> bool {
@@ -624,23 +1087,14 @@ fn every_wire_form_is_its_expressions_bytes() {
 }
 
 /// Every Eidos keyed type the plugin declares with a structure a host's codec
-/// is built from is checked above, or named as having no form; and the lists
-/// hold only declared types. (Daedalus's own keys, `u32`, `string` and the
-/// rest, are its forms and its expressions.)
+/// is built from is checked above, and only declared types are. (Daedalus's
+/// own keys, `u32`, `string` and the rest, are its forms and its expressions.)
 #[test]
 fn every_declared_keyed_type_is_walked() {
     let mut registry = Registry::new();
     crate::register(&mut registry).expect("register eidos nodes");
     let checked = checked();
-    let without = without_form();
     let mut problems = Vec::new();
-    for (key, has) in &without {
-        if *has {
-            problems.push(format!(
-                "{key} has a wire form now: check it with samples, not as formless"
-            ));
-        }
-    }
     let structured: Vec<&str> = registry
         .types()
         .records()
@@ -648,33 +1102,18 @@ fn every_declared_keyed_type_is_walked() {
         .map(|record| record.key.as_str())
         .collect();
     for key in &structured {
-        let in_checked = checked.results.contains_key(*key);
-        let in_without = without.iter().any(|(k, _)| k == key);
-        if !in_checked && !in_without {
+        if !checked.results.contains_key(*key) {
             problems.push(format!(
                 "{key} is declared with a structure a host builds a codec from, and isn't walked"
             ));
         }
     }
-    for key in checked
-        .results
-        .keys()
-        .chain(without.iter().map(|(key, _)| key))
-    {
+    for key in checked.results.keys() {
         if !structured.contains(&key.as_str()) {
             problems.push(format!("{key} is walked but not declared"));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// The probe tells a type with a form from one without, so the formless list
-/// can't hide a form.
-#[test]
-fn the_probe_sees_a_form() {
-    assert!(has_form!(Detections));
-    assert!(has_form!(CalibrationViewIds));
-    assert!(!has_form!(crate::mapping::MapPose));
 }
 
 /// A drifted form is caught: the reject reason written as one byte (as it

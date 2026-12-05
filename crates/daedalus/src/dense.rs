@@ -83,7 +83,7 @@ use std::sync::Arc;
 use daedalus::host::HostValue;
 use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::{Ctx, Fault};
-use daedalus_types::{Scalar, TypeExpr, TypeKey, Typed};
+use daedalus_types::{TypeExpr, TypeKey, Typed};
 use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
 use eidos_depth::{
     CoarseToFine, DepthMap, FamilyCombine, MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig,
@@ -96,7 +96,7 @@ use eidos_reconstruction::{
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
 use crate::frames::{IntoFrameRef, read_frame};
-use crate::mapping::{MapPose, POSE_TYPE, pose_value};
+use crate::mapping::{MapPose, pose_value};
 use crate::pyramid::FramePyramid;
 use crate::support::{OutputPool, node_error};
 use crate::types::CameraCalibration;
@@ -536,13 +536,6 @@ fn entry(name: &str, value: HostValue) -> (String, HostValue) {
     (name.to_owned(), value)
 }
 
-const INT: TypeExpr = TypeExpr::Scalar(Scalar::Int);
-const FLOAT: TypeExpr = TypeExpr::Scalar(Scalar::Float);
-const STRING: TypeExpr = TypeExpr::Scalar(Scalar::String);
-const BYTES: TypeExpr = TypeExpr::Scalar(Scalar::Bytes);
-
-use crate::types::field_def;
-
 fn bytes(v: &[u8]) -> HostValue {
     HostValue::List(v.iter().map(|&b| HostValue::Int(i64::from(b))).collect())
 }
@@ -550,18 +543,6 @@ fn bytes(v: &[u8]) -> HostValue {
 /// The keyed chunk and transform types carry a `u64` as an int: the epoch is
 /// masked to 63 bits, so it stays non-negative.
 const EPOCH_MASK: u64 = i64::MAX as u64;
-
-const DENSE_CHUNK_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("submap", INT),
-    field_def!("revision", INT),
-    field_def!("kind", STRING),
-    field_def!("vertices", INT),
-    field_def!("triangles", INT),
-    field_def!("positions", BYTES),
-    field_def!("normals", BYTES),
-    field_def!("grey", BYTES),
-    field_def!("indices", BYTES),
-]);
 
 impl DenseChunk {
     fn to_host_value(&self) -> HostValue {
@@ -581,12 +562,7 @@ impl DenseChunk {
 
 impl Typed for DenseMeshChunks {
     const KEY: TypeKey = TypeKey::new(DENSE_MESH_CHUNKS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame", INT),
-        field_def!("t_ns", INT),
-        field_def!("epoch", INT),
-        field_def!("chunks", TypeExpr::List(&DENSE_CHUNK_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::DENSE_MESH_CHUNKS_EXPR;
 }
 
 impl DenseMeshChunks {
@@ -603,20 +579,9 @@ impl DenseMeshChunks {
     }
 }
 
-const DENSE_TRANSFORM_ENTRY_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("submap", INT),
-    field_def!("revision", INT),
-    field_def!("pose", POSE_TYPE),
-]);
-
 impl Typed for DenseTransforms {
     const KEY: TypeKey = TypeKey::new(DENSE_TRANSFORMS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame", INT),
-        field_def!("t_ns", INT),
-        field_def!("epoch", INT),
-        field_def!("entries", TypeExpr::List(&DENSE_TRANSFORM_ENTRY_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::DENSE_TRANSFORMS_EXPR;
 }
 
 impl DenseTransforms {
@@ -646,16 +611,7 @@ impl DenseTransforms {
 
 impl Typed for DenseStatus {
     const KEY: TypeKey = TypeKey::new(DENSE_STATUS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame", INT),
-        field_def!("t_ns", INT),
-        field_def!("epoch", INT),
-        field_def!("keyframes", INT),
-        field_def!("submaps", INT),
-        field_def!("bytes", INT),
-        field_def!("backend_detail", STRING),
-        field_def!("lost_volumes", INT),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::DENSE_STATUS_EXPR;
 }
 
 impl DenseStatus {
@@ -678,36 +634,7 @@ impl DenseStatus {
 
 impl Typed for DenseTiming {
     const KEY: TypeKey = TypeKey::new(DENSE_TIMING_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame", INT),
-        field_def!("t_ns", INT),
-        field_def!("state", STRING),
-        field_def!("processed", INT),
-        field_def!("keyframes", INT),
-        field_def!("dropped_keyframes", INT),
-        field_def!("dropped_no_neighbour", INT),
-        field_def!("pending", INT),
-        field_def!("keyframe_rate", FLOAT),
-        field_def!("sweep_ms", FLOAT),
-        field_def!("fill_ms", FLOAT),
-        field_def!("integrate_ms", FLOAT),
-        field_def!("mesh_ms", FLOAT),
-        field_def!("budget_ms", FLOAT),
-        field_def!("budget_steps", INT),
-        field_def!("spacing", INT),
-        field_def!("cost_ms", FLOAT),
-        field_def!("arrived", INT),
-        field_def!("dropped_blocks", INT),
-        field_def!("submaps", INT),
-        field_def!("blocks", INT),
-        field_def!("volume_bytes", INT),
-        field_def!("backend", STRING),
-        field_def!("gpu_ms", FLOAT),
-        field_def!("queued_sweeps", INT),
-        field_def!("queued_integrations", INT),
-        field_def!("mesh_pending", INT),
-        field_def!("wait_ms", FLOAT),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::DENSE_TIMING_EXPR;
 }
 
 impl DenseTiming {
@@ -756,12 +683,7 @@ impl DenseTiming {
 
 impl Typed for DenseDepth {
     const KEY: TypeKey = TypeKey::new(DENSE_DEPTH_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame", INT),
-        field_def!("width", INT),
-        field_def!("height", INT),
-        field_def!("inverse_depth", BYTES),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::DENSE_DEPTH_EXPR;
 }
 
 impl DenseDepth {

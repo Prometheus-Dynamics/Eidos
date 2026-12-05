@@ -41,7 +41,7 @@
 //! ([`crate::catalog::type_key`]).
 
 use daedalus::host::{HostValue, ValueSerializers};
-use daedalus::prelude::Value;
+use daedalus::prelude::{Value, WireForm};
 use daedalus_types::{
     Code, Error as TypeError, FromLiteral, Literal, Scalar, TypeExpr, TypeKey, Typed,
 };
@@ -278,6 +278,9 @@ pub(crate) const U32_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::U32);
 pub(crate) const I32_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::I32);
 pub(crate) const F32_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::F32);
 pub(crate) const USIZE_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::USize);
+pub(crate) const U16_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::U16);
+pub(crate) const U64_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::U64);
+pub(crate) const U32_LIST_TYPE: TypeExpr = TypeExpr::List(&U32_TYPE);
 pub(crate) const F32_LIST_TYPE: TypeExpr = TypeExpr::List(&F32_TYPE);
 
 macro_rules! field_def {
@@ -617,7 +620,9 @@ pub struct TagPoseSolutions {
 }
 
 /// A position, in the frame's length unit.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm,
+)]
 #[serde(default)]
 pub struct Vector3 {
     pub x: f64,
@@ -626,7 +631,7 @@ pub struct Vector3 {
 }
 
 /// A rotation as a unit quaternion (normalized on use).
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, WireForm)]
 #[serde(default)]
 pub struct UnitQuaternion {
     pub w: f64,
@@ -649,7 +654,9 @@ impl Default for UnitQuaternion {
 
 /// A rigid transform `a_from_b`: a point `p` of frame `b` is
 /// `rotation * p + translation` in frame `a`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm,
+)]
 #[serde(default)]
 pub struct Pose3 {
     pub translation: Vector3,
@@ -1717,7 +1724,9 @@ pub const SIM3_SOLUTION_TYPE_KEY: &str = "eidos:sim3_solution";
 pub const FEATURE_TRACKS_TYPE_KEY: &str = "eidos:feature_tracks";
 
 /// A point in image pixels (`x` right, `y` down).
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm,
+)]
 #[serde(default)]
 pub struct ImagePoint {
     pub x: f64,
@@ -1725,7 +1734,9 @@ pub struct ImagePoint {
 }
 
 /// The size of an image, in pixels (`{width, height}`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, WireForm,
+)]
 pub struct ImageSize {
     pub width: u32,
     pub height: u32,
@@ -1734,7 +1745,7 @@ pub struct ImageSize {
 /// Points in an image (`eidos:image_points`): detected corners, features,
 /// or the points a tracker follows. `image` is the size of the image they are
 /// in: detection always sets it, a graph constant may leave it out.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, WireForm)]
 pub struct ImagePoints {
     pub points: Vec<ImagePoint>,
     pub image: Option<ImageSize>,
@@ -1766,7 +1777,9 @@ impl<'de> serde::Deserialize<'de> for ImagePoints {
 }
 
 /// A point in the caller's reference frame, or in a camera's frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm,
+)]
 #[serde(default)]
 pub struct ObjectPoint {
     pub x: f64,
@@ -1777,7 +1790,7 @@ pub struct ObjectPoint {
 /// Points of an object (`eidos:object_points`), parallel to an
 /// [`ImagePoints`] of the same length. A graph constant is a list of
 /// `{x, y, z}`.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm)]
 #[serde(transparent)]
 pub struct ObjectPoints {
     pub points: Vec<ObjectPoint>,
@@ -1789,7 +1802,7 @@ pub struct ObjectPoints {
 /// pose explains (every point for the non-robust solvers, the consensus set
 /// for RANSAC). `ambiguity` is 0 unless the square solver has a second pose
 /// (see `SquarePoseSolution::ambiguity`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, WireForm)]
 pub struct PnpPose {
     pub valid: bool,
     pub pose: Pose3,
@@ -1850,7 +1863,7 @@ pub struct TrackedPoints {
 /// How a feature track stands in this frame (`eidos:feature_tracks`):
 /// `new` when it was detected this tick, `tracked` when it followed the
 /// previous frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, WireForm)]
 pub enum FeatureTrackStatus {
     New,
     Tracked,
@@ -1868,7 +1881,7 @@ impl FeatureTrackStatus {
 
 /// One feature track: its id (assigned once, never reused), where it is in
 /// this frame, its age in ticks (0 when detected this tick) and its status.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, WireForm)]
 pub struct FeatureTrack {
     pub id: u64,
     pub x: f64,
@@ -1880,7 +1893,7 @@ pub struct FeatureTrack {
 /// Counts of one tick's feature tracks: `count` tracks are output, of which
 /// `tracked` followed the previous frame and `new` were detected now; `lost`
 /// counts the previous tick's tracks that did not follow into this frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, WireForm)]
 pub struct FeatureTrackSummary {
     pub count: u32,
     pub tracked: u32,
@@ -1890,7 +1903,7 @@ pub struct FeatureTrackSummary {
 
 /// The feature tracks of one tick (`eidos:feature_tracks`): the live tracks
 /// in order (tracks that followed first, then the new ones) and the summary.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, WireForm)]
 pub struct FeatureTracks {
     pub tracks: Vec<FeatureTrack>,
     pub summary: FeatureTrackSummary,
@@ -1900,7 +1913,7 @@ pub struct FeatureTracks {
 
 /// An isotropic standard deviation per Sim(3) component: translation
 /// (length unit), rotation (radians) and log-scale (dimensionless).
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, WireForm)]
 #[serde(default)]
 pub struct Sigma3 {
     pub translation: f64,
@@ -1921,7 +1934,7 @@ impl Default for Sigma3 {
 
 /// A similarity: a point `p` of the node's frame is `scale * R * p + t` in
 /// the reference frame. The identity by default.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, WireForm)]
 #[serde(default)]
 pub struct Sim3Pose {
     pub scale: f64,
@@ -1982,7 +1995,9 @@ impl Sim3Pose {
 
 /// A relative similarity between two nodes of a [`Sim3Graph`]: node `to`
 /// seen from node `from`, with its isotropic uncertainty.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm,
+)]
 #[serde(default)]
 pub struct Sim3Edge {
     pub from: u32,
@@ -1992,7 +2007,9 @@ pub struct Sim3Edge {
 }
 
 /// A node held near a known similarity in the reference frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm,
+)]
 #[serde(default)]
 pub struct Sim3Anchor {
     pub node: u32,
@@ -2003,7 +2020,7 @@ pub struct Sim3Anchor {
 /// A keyframe similarity pose graph (`eidos:sim3_graph`). `nodes` are the
 /// initial similarities in node order (node `i` is `nodes[i]`); `edges` and
 /// `anchors` refer to them by index. Constraints are isotropic.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, WireForm)]
 #[serde(default)]
 pub struct Sim3Graph {
     pub nodes: Vec<Sim3Pose>,
@@ -2013,7 +2030,7 @@ pub struct Sim3Graph {
 
 /// The result of a Sim(3) pose graph solve (`eidos:sim3_solution`): the
 /// corrected node poses in node order and how the solve ended.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, WireForm)]
 pub struct Sim3Solution {
     pub converged: bool,
     pub iterations: u32,
@@ -2069,8 +2086,8 @@ fn sigma_value(sigma: &Sigma3) -> HostValue {
 }
 
 const IMAGE_SIZE_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("width", INT_TYPE),
-    field_def!("height", INT_TYPE),
+    field_def!("width", U32_TYPE),
+    field_def!("height", U32_TYPE),
 ]);
 
 fn image_size_value(size: ImageSize) -> HostValue {
@@ -2142,7 +2159,7 @@ impl Typed for PnpPose {
         field_def!("pose", POSE_TYPE),
         field_def!("rms_px", FLOAT_TYPE),
         field_def!("ambiguity", FLOAT_TYPE),
-        field_def!("inliers", INT_LIST_TYPE),
+        field_def!("inliers", U32_LIST_TYPE),
     ]);
 }
 
@@ -2196,19 +2213,31 @@ impl TrackedPoints {
     }
 }
 
+/// A [`FeatureTrackStatus`], by its variant's index.
+const FEATURE_TRACK_STATUS_TYPE: TypeExpr = TypeExpr::Enum(&[
+    daedalus_types::Variant {
+        name: "new",
+        payload: None,
+    },
+    daedalus_types::Variant {
+        name: "tracked",
+        payload: None,
+    },
+]);
+
 const FEATURE_TRACK_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("id", INT_TYPE),
+    field_def!("id", U64_TYPE),
     field_def!("x", FLOAT_TYPE),
     field_def!("y", FLOAT_TYPE),
-    field_def!("age", INT_TYPE),
-    field_def!("status", STRING_TYPE),
+    field_def!("age", U32_TYPE),
+    field_def!("status", FEATURE_TRACK_STATUS_TYPE),
 ]);
 
 const FEATURE_TRACK_SUMMARY_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("count", INT_TYPE),
-    field_def!("tracked", INT_TYPE),
-    field_def!("new", INT_TYPE),
-    field_def!("lost", INT_TYPE),
+    field_def!("count", U32_TYPE),
+    field_def!("tracked", U32_TYPE),
+    field_def!("new", U32_TYPE),
+    field_def!("lost", U32_TYPE),
 ]);
 
 impl Typed for FeatureTracks {
@@ -2255,14 +2284,14 @@ impl FeatureTracks {
 }
 
 const SIM3_EDGE_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("from", INT_TYPE),
-    field_def!("to", INT_TYPE),
+    field_def!("from", U32_TYPE),
+    field_def!("to", U32_TYPE),
     field_def!("measurement", SIM3_POSE_TYPE),
     field_def!("sigma", SIGMA_TYPE),
 ]);
 
 const SIM3_ANCHOR_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("node", INT_TYPE),
+    field_def!("node", U32_TYPE),
     field_def!("pose", SIM3_POSE_TYPE),
     field_def!("sigma", SIGMA_TYPE),
 ]);
@@ -2322,8 +2351,8 @@ impl Typed for Sim3Solution {
     const KEY: TypeKey = TypeKey::new(SIM3_SOLUTION_TYPE_KEY);
     const EXPR: TypeExpr = TypeExpr::Struct(&[
         field_def!("converged", BOOL_TYPE),
-        field_def!("iterations", INT_TYPE),
-        field_def!("accepted_steps", INT_TYPE),
+        field_def!("iterations", U32_TYPE),
+        field_def!("accepted_steps", U32_TYPE),
         field_def!("initial_cost", FLOAT_TYPE),
         field_def!("final_cost", FLOAT_TYPE),
         field_def!("poses", TypeExpr::List(&SIM3_POSE_TYPE)),

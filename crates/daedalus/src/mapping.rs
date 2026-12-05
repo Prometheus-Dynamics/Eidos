@@ -72,9 +72,7 @@ use std::sync::Arc;
 use daedalus::host::HostValue;
 use daedalus::prelude::{NodeConfig, Type, node};
 use daedalus_cpu_author::Fault;
-use daedalus_types::{
-    Code, Error as TypeError, FromLiteral, Literal, Scalar, TypeExpr, TypeKey, Typed,
-};
+use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal, TypeExpr, TypeKey, Typed};
 use eidos_calibration::{Se3Transform, se3_quaternion};
 use eidos_core::{EidosError, FrameEntry, FrameRef, MemoryKind};
 use eidos_detectors::aruco::TrackedTagOutput;
@@ -391,16 +389,6 @@ fn entry(name: &str, value: HostValue) -> (String, HostValue) {
     (name.to_owned(), value)
 }
 
-const INT: TypeExpr = TypeExpr::Scalar(Scalar::Int);
-const FLOAT: TypeExpr = TypeExpr::Scalar(Scalar::Float);
-const BOOL: TypeExpr = TypeExpr::Scalar(Scalar::Bool);
-const STRING: TypeExpr = TypeExpr::Scalar(Scalar::String);
-const BYTES: TypeExpr = TypeExpr::Scalar(Scalar::Bytes);
-const FLOAT_LIST: TypeExpr = TypeExpr::List(&FLOAT);
-const INT_LIST: TypeExpr = TypeExpr::List(&INT);
-
-use crate::types::field_def;
-
 fn bytes_val(v: Vec<u8>) -> HostValue {
     HostValue::List(
         v.into_iter()
@@ -408,26 +396,6 @@ fn bytes_val(v: Vec<u8>) -> HostValue {
             .collect(),
     )
 }
-
-const VECTOR_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("x", FLOAT),
-    field_def!("y", FLOAT),
-    field_def!("z", FLOAT),
-]);
-
-const QUAT_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("w", FLOAT),
-    field_def!("x", FLOAT),
-    field_def!("y", FLOAT),
-    field_def!("z", FLOAT),
-]);
-
-/// `{translation, rotation: {w, x, y, z}}`, like the camera poses of the
-/// other nodes.
-pub(crate) const POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("translation", VECTOR_TYPE),
-    field_def!("rotation", QUAT_TYPE),
-]);
 
 pub(crate) fn pose_value(pose: &Se3Transform) -> HostValue {
     let q = se3_quaternion(pose);
@@ -476,11 +444,6 @@ fn identity_pose_value() -> HostValue {
     ])
 }
 
-const SIGMA_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("position_m", FLOAT_LIST),
-    field_def!("rotation_deg", FLOAT_LIST),
-]);
-
 fn floats(values: &[f64]) -> HostValue {
     HostValue::List(values.iter().map(|v| HostValue::Float(*v)).collect())
 }
@@ -493,13 +456,6 @@ fn covariance_value(cov: &[[f64; 6]; 6]) -> HostValue {
             .collect(),
     )
 }
-
-const POSED_FRAME_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("frame", INT),
-    field_def!("pose", POSE_TYPE),
-    field_def!("sigma", SIGMA_TYPE),
-    field_def!("keyframe", BOOL),
-]);
 
 fn posed_frame_value(p: &mapping::PosedFrame) -> HostValue {
     HostValue::Struct(vec![
@@ -516,13 +472,6 @@ fn posed_frame_value(p: &mapping::PosedFrame) -> HostValue {
     ])
 }
 
-const TAG_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("id", INT),
-    field_def!("pose", POSE_TYPE),
-    field_def!("placed", INT),
-    field_def!("placement_covariance", FLOAT_LIST),
-]);
-
 fn tag_value(tag: &mapping::TagRecord) -> HostValue {
     HostValue::Struct(vec![
         entry("id", HostValue::Int(i64::from(tag.id))),
@@ -531,16 +480,6 @@ fn tag_value(tag: &mapping::TagRecord) -> HostValue {
         entry("placement_covariance", covariance_value(&tag.covariance)),
     ])
 }
-
-const POINTS_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("count", INT),
-    field_def!("min_xyz", FLOAT_LIST),
-    field_def!("max_xyz", FLOAT_LIST),
-    field_def!("ids", BYTES),
-    field_def!("xyz", BYTES),
-    field_def!("observations", BYTES),
-    field_def!("grey", BYTES),
-]);
 
 /// The packed point buffer; `summary` counts and bounds come first so an
 /// inspection shows them without the bytes.
@@ -586,7 +525,7 @@ fn points_value(points: &mapping::PointBuffer) -> HostValue {
 
 impl Typed for MapPoints {
     const KEY: TypeKey = TypeKey::new(MAP_POINTS_TYPE_KEY);
-    const EXPR: TypeExpr = POINTS_TYPE;
+    const EXPR: TypeExpr = crate::wire_forms::POINT_BUFFER_EXPR;
 }
 
 impl MapPoints {
@@ -594,41 +533,6 @@ impl MapPoints {
         points_value(&self.points)
     }
 }
-
-const HYPOTHESES_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("count", INT),
-    field_def!("chosen", INT),
-    field_def!("why", STRING),
-    field_def!("weights", FLOAT_LIST),
-]);
-
-const RIG_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("reference_from_rig", POSE_TYPE),
-    field_def!("covariance", FLOAT_LIST),
-]);
-
-const POSE_ESTIMATE_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("reference_from_camera", POSE_TYPE),
-    field_def!("covariance", FLOAT_LIST),
-    field_def!("sigma", SIGMA_TYPE),
-    field_def!("source", STRING),
-    field_def!("rms_px", FLOAT),
-    field_def!("points", INT),
-    field_def!("hypotheses", HYPOTHESES_TYPE),
-    field_def!("rig", RIG_TYPE),
-]);
-
-const WEAK_POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("reference_from_camera", POSE_TYPE),
-    field_def!("covariance", FLOAT_LIST),
-    field_def!("sigma", SIGMA_TYPE),
-    field_def!("source", STRING),
-    field_def!("tag", INT),
-    field_def!("side_px", FLOAT),
-    field_def!("view_deg", FLOAT),
-    field_def!("rms_px", FLOAT),
-    field_def!("rig", RIG_TYPE),
-]);
 
 fn weak_pose_value(weak: &mapping::WeakPose) -> HostValue {
     HostValue::Struct(vec![
@@ -731,38 +635,9 @@ fn camera_distortion(camera: Option<&eidos_calibration::CameraCalibration>) -> [
     })
 }
 
-const MAP_CALIBRATION_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("estimated", BOOL),
-    field_def!("rms_px", FLOAT),
-    field_def!("views", INT),
-    field_def!("frames", INT),
-    field_def!("model", STRING),
-    field_def!("fx", FLOAT),
-    field_def!("fy", FLOAT),
-    field_def!("cx", FLOAT),
-    field_def!("cy", FLOAT),
-    field_def!("distortion", FLOAT_LIST),
-]);
-
-const MAP_ALIGNMENT_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("aligned", BOOL),
-    field_def!("matched_tags", INT),
-    field_def!("residual_m", FLOAT),
-]);
-
 impl Typed for MapPose {
     const KEY: TypeKey = TypeKey::new(MAP_POSE_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame", INT),
-        field_def!("t_ns", INT),
-        field_def!("state", STRING),
-        field_def!("reason", STRING),
-        field_def!("valid", BOOL),
-        field_def!("pose", POSE_ESTIMATE_TYPE),
-        field_def!("weak", TypeExpr::Optional(&WEAK_POSE_TYPE)),
-        field_def!("calibration", MAP_CALIBRATION_TYPE),
-        field_def!("alignment", MAP_ALIGNMENT_TYPE),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::MAP_POSE_EXPR;
 }
 
 impl MapPose {
@@ -840,20 +715,6 @@ impl MapPose {
     }
 }
 
-const LOOP_MOVED_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("frame", INT),
-    field_def!("from", POSE_TYPE),
-    field_def!("to", POSE_TYPE),
-    field_def!("scale", FLOAT),
-]);
-
-const LOOP_CORRECTION_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("from", INT),
-    field_def!("to", INT),
-    field_def!("miss_m", FLOAT),
-    field_def!("moved", TypeExpr::List(&LOOP_MOVED_TYPE)),
-]);
-
 fn delta_content_values(delta: &MapDelta) -> Vec<(String, HostValue)> {
     vec![
         entry("points", points_value(&delta.points.points)),
@@ -916,16 +777,7 @@ fn delta_content_values(delta: &MapDelta) -> Vec<(String, HostValue)> {
 
 impl Typed for MapDelta {
     const KEY: TypeKey = TypeKey::new(MAP_DELTA_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("run_id", INT),
-        field_def!("seq", INT),
-        field_def!("points", POINTS_TYPE),
-        field_def!("removed_point_ids", INT_LIST),
-        field_def!("keyframes", TypeExpr::List(&POSED_FRAME_TYPE)),
-        field_def!("poses", TypeExpr::List(&POSED_FRAME_TYPE)),
-        field_def!("tags", TypeExpr::List(&TAG_TYPE)),
-        field_def!("loop_corrections", TypeExpr::List(&LOOP_CORRECTION_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::MAP_DELTA_EXPR;
 }
 
 impl MapDelta {
@@ -941,19 +793,7 @@ impl MapDelta {
 
 impl Typed for MapDeltaLog {
     const KEY: TypeKey = TypeKey::new(MAP_DELTA_LOG_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("run_id", INT),
-        field_def!("from_seq", INT),
-        field_def!("to_seq", INT),
-        field_def!("truncated", BOOL),
-        field_def!("count", INT),
-        field_def!("points", POINTS_TYPE),
-        field_def!("removed_point_ids", INT_LIST),
-        field_def!("keyframes", TypeExpr::List(&POSED_FRAME_TYPE)),
-        field_def!("poses", TypeExpr::List(&POSED_FRAME_TYPE)),
-        field_def!("tags", TypeExpr::List(&TAG_TYPE)),
-        field_def!("loop_corrections", TypeExpr::List(&LOOP_CORRECTION_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::MAP_DELTA_LOG_EXPR;
 }
 
 impl MapDeltaLog {
@@ -972,17 +812,7 @@ impl MapDeltaLog {
 
 impl Typed for MapSnapshot {
     const KEY: TypeKey = TypeKey::new(MAP_SNAPSHOT_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("seq", INT),
-        field_def!("run_id", INT),
-        field_def!("tag_size_m", FLOAT),
-        field_def!("aligned", BOOL),
-        field_def!("estimated", BOOL),
-        field_def!("keyframes", INT_LIST),
-        field_def!("keyframe_poses", TypeExpr::List(&POSED_FRAME_TYPE)),
-        field_def!("points", POINTS_TYPE),
-        field_def!("tags", TypeExpr::List(&TAG_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::MAP_SNAPSHOT_EXPR;
 }
 
 impl MapSnapshot {
@@ -1016,12 +846,6 @@ impl MapSnapshot {
     }
 }
 
-const SIM3_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("scale", FLOAT),
-    field_def!("rotation", QUAT_TYPE),
-    field_def!("translation", VECTOR_TYPE),
-]);
-
 fn sim3_value(t: &eidos_calibration::Sim3Transform) -> HostValue {
     let q = eidos_calibration::quaternion_from_rotation_matrix(t.rotation);
     let d = t.translation;
@@ -1047,32 +871,9 @@ fn sim3_value(t: &eidos_calibration::Sim3Transform) -> HostValue {
     ])
 }
 
-const TRAJ_POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("frame", INT),
-    field_def!("pose", POSE_TYPE),
-    field_def!("sigma", SIGMA_TYPE),
-    field_def!("keyframe", BOOL),
-    field_def!("revision", INT),
-]);
-
-const TRAJ_CORRECTION_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("epoch", INT),
-    field_def!("from_seq", INT),
-    field_def!("to_seq", INT),
-    field_def!("transform", SIM3_TYPE),
-    field_def!("revision", INT),
-]);
-
 impl Typed for MapTrajectory {
     const KEY: TypeKey = TypeKey::new(MAP_TRAJECTORY_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("run_id", INT),
-        field_def!("epoch", INT),
-        field_def!("from_seq", INT),
-        field_def!("to_seq", INT),
-        field_def!("poses", TypeExpr::List(&TRAJ_POSE_TYPE)),
-        field_def!("corrections", TypeExpr::List(&TRAJ_CORRECTION_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::MAP_TRAJECTORY_EXPR;
 }
 
 impl MapTrajectory {
@@ -1128,18 +929,9 @@ impl MapTrajectory {
     }
 }
 
-const MAP_TIMING_STAGE_TYPE: TypeExpr =
-    TypeExpr::Struct(&[field_def!("name", STRING), field_def!("ms", FLOAT)]);
-
 impl Typed for MapTiming {
     const KEY: TypeKey = TypeKey::new(MAP_TIMING_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame", INT),
-        field_def!("t_ns", INT),
-        field_def!("frame_ms", FLOAT),
-        field_def!("map_ms", FLOAT),
-        field_def!("stages", TypeExpr::List(&MAP_TIMING_STAGE_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::MAP_TIMING_EXPR;
 }
 
 impl MapTiming {
