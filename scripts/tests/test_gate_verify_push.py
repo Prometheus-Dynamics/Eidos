@@ -91,7 +91,7 @@ class VerifyPush(unittest.TestCase):
         self.commit("TODO: tick")
         self.write("crates/a/README.md", "notes\n")
         self.write("docs/guide.md", "guide\n")
-        self.write("LICENSE-MIT", "mit\n")
+        self.write("LICENSE", "gpl\n")
         self.commit("Docs: guide")
         r = self.verify()
         self.assert_ok(r)

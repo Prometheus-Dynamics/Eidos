@@ -249,3 +249,9 @@ frames and the proven targets.
 - [scripts/ci.sh](scripts/ci.sh): shared local CI entry point
 - [docs/gate.md](docs/gate.md): the landing gate (`scripts/gate.sh`): lanes, default selection, reuse, records
 - [scripts/repo-clean.sh](scripts/repo-clean.sh): pre-commit cleanup and verification entry point
+
+## Licence
+
+Eidos is licensed under the GNU General Public License, version 2 or (at your
+option) any later version (`GPL-2.0-or-later`); see [LICENSE](LICENSE).
+Third-party code keeps its own licence.
