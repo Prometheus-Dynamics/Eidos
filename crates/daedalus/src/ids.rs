@@ -17,6 +17,7 @@ pub const REFINE: &str = "eidos:aruco.refine";
 pub const POSE: &str = "eidos:aruco.pose";
 pub const MULTI_TAG_POSE: &str = "eidos:aruco.multi_tag_pose";
 pub const APRILTAG_POSE: &str = "eidos:detectors.apriltag_pose";
+pub const APRILTAG_JSON: &str = "eidos:export.apriltag_json";
 pub const TAG_OVERLAY: &str = "eidos:draw.tag_overlay";
 pub const TRACK_PLAN: &str = "eidos:detectors.track_plan";
 pub const TRACK_WINDOWS: &str = "eidos:detectors.track_windows";
@@ -51,6 +52,7 @@ pub const ALL: &[&str] = &[
     POSE,
     MULTI_TAG_POSE,
     APRILTAG_POSE,
+    APRILTAG_JSON,
     TAG_OVERLAY,
     TRACK_PLAN,
     TRACK_WINDOWS,

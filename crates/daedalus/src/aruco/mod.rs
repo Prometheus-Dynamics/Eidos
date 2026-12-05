@@ -80,8 +80,9 @@ pub use tracked_stages::{
     track_windows,
 };
 pub use unified::{
-    APRILTAG_POSE_NODE, AprilTagPoseConfig, AprilTagPoseState, TAG_OVERLAY_NODE, TagOverlayConfig,
-    TagOverlayState, apriltag_pose, tag_overlay,
+    APRILTAG_JSON_NODE, APRILTAG_POSE_NODE, AprilTagPoseConfig, AprilTagPoseState,
+    TAG_OVERLAY_NODE, TagOverlayConfig, TagOverlayState, apriltag_json, apriltag_pose,
+    format_apriltag_json, tag_overlay,
 };
 
 /// Full node ids of the ArUco stage nodes (and every other hand-written

@@ -903,10 +903,14 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
                 common::host_value_to_lit(known_tags.to_host_value()),
             );
             b.from_host("frame", "ap", "frame");
+            b.add_node(eidos_daedalus::ids::APRILTAG_JSON, "json_out");
+            b.connect("ap", "detections", "json_out", "detections");
+            b.connect("ap", "poses", "json_out", "poses");
             b.to_host("ap", "annotated_frame", "overlay");
             b.to_host("ap", "detections", "detections");
             b.to_host("ap", "poses", "poses");
             b.to_host("ap", "camera_pose", "camera_pose");
+            b.to_host("json_out", "json", "json");
             b.build()
         };
 
@@ -924,6 +928,24 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
             let det_1t: Detections = take_wire_required(&mut host_1t, "detections");
             let poses_1t: TagPoses = take_wire_required(&mut host_1t, "poses");
             let cam_1t: MultiTagPose = take_wire_required(&mut host_1t, "camera_pose");
+            let json_val = host_1t
+                .host()
+                .take_value("json")
+                .expect("take json")
+                .expect("json present");
+            let json_str: String = String::read_cell(
+                json_val
+                    .bytes()
+                    .expect("json output must cross as scalar str wire bytes"),
+            )
+            .expect("decode scalar str JSON");
+            let parsed_json: serde_json::Value =
+                serde_json::from_str(&json_str).expect("valid apriltag_json");
+            assert_eq!(parsed_json["frame_width"], 640);
+            assert_eq!(parsed_json["frame_height"], 400);
+            assert_eq!(parsed_json["family"], "apriltag_36h11");
+            assert_eq!(parsed_json["detections"].as_array().unwrap().len(), 3);
+            assert_eq!(parsed_json["poses"].as_array().unwrap().len(), 3);
 
             assert_eq!(overlay_1t.len(), raw_bytes.len());
             assert_ne!(

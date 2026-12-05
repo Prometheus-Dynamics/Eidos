@@ -9,6 +9,7 @@
 //!   dropdown enum (`apriltag_36h11`, `apriltag_16h5`, `apriltag_25h9`,
 //!   `apriltag_36h10`, `aruco_4x4_50`, ...).
 
+use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -1178,4 +1179,198 @@ pub fn apriltag_pose(
         solutions,
         camera_pose,
     ))
+}
+
+fn push_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+#[inline]
+fn finite_f32(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+/// Formats `detections` and optional `poses` as a compact valid JSON string
+/// suitable for scalar `str` IPC peeking over stock `daedalusd`.
+pub fn format_apriltag_json(detections: &Detections, poses: Option<&TagPoses>) -> String {
+    let det_count = detections.detections.items.len();
+    let pose_count = poses.map_or(0, |p| p.poses.items.len());
+    let mut out = String::with_capacity(96 + det_count * 128 + pose_count * 128);
+
+    let family = if !detections.family.is_empty() {
+        detections.family.as_str()
+    } else {
+        poses.map_or("", |p| p.family.as_str())
+    };
+    let use_subpixel = detections.subpixel.items.len() == det_count;
+
+    let _ = write!(
+        out,
+        "{{\"frame_width\":{},\"frame_height\":{},\"family\":",
+        detections.frame_width, detections.frame_height
+    );
+    push_json_str(&mut out, family);
+    out.push_str(",\"detections\":[");
+
+    for (idx, det) in detections.detections.items.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let corners: [[f32; 2]; 4] = if use_subpixel {
+            detections.subpixel.items[idx]
+                .corners
+                .map(|c| [finite_f32(c.x), finite_f32(c.y)])
+        } else {
+            det.quad.corners.map(|c| [c.x as f32, c.y as f32])
+        };
+        let margin = finite_f32(detections.decision_margins.get(idx).copied().unwrap_or(0.0));
+        let _ = write!(
+            out,
+            "{{\"id\":{},\"corners\":[[{},{}],[{},{}],[{},{}],[{},{}]],\"decision_margin\":{},\"hamming\":{}}}",
+            det.id,
+            corners[0][0],
+            corners[0][1],
+            corners[1][0],
+            corners[1][1],
+            corners[2][0],
+            corners[2][1],
+            corners[3][0],
+            corners[3][1],
+            margin,
+            det.hamming_distance,
+        );
+    }
+
+    out.push_str("],\"poses\":[");
+    if let Some(poses) = poses {
+        for (idx, pose) in poses.poses.items.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            let [tx, ty, tz] = pose.translation.map(finite_f32);
+            // `TagPose.rotation` is `[x, y, z, w]`; JSON `"quat"` is `[w, x, y, z]`.
+            let [qx, qy, qz, qw] = pose.rotation.map(finite_f32);
+            let reproj = finite_f32(poses.reprojection_errors.get(idx).copied().unwrap_or(0.0));
+            let ambiguity = finite_f32(poses.ambiguities.get(idx).copied().unwrap_or(0.0));
+            let _ = write!(
+                out,
+                "{{\"id\":{},\"translation\":[{},{},{}],\"quat\":[{},{},{},{}],\"reprojection_error\":{},\"ambiguity\":{}}}",
+                pose.id, tx, ty, tz, qw, qx, qy, qz, reproj, ambiguity,
+            );
+        }
+    }
+    out.push_str("]}");
+    out
+}
+
+/// Exports AprilTag/ArUco detections and optional 6-DOF poses as a compact
+/// JSON string (`str`), natively peekable over stock `daedalusd` IPC.
+#[node(
+    id = "eidos:export.apriltag_json",
+    summary = "Exports AprilTag/ArUco detections and optional 6-DOF poses as a compact JSON string",
+    inputs("detections", "poses"),
+    outputs("json"),
+    shareable
+)]
+pub fn apriltag_json(detections: &Detections, poses: Option<&TagPoses>) -> String {
+    format_apriltag_json(detections, poses)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eidos_aruco::{ArucoDetection2d, ArucoQuad, PointF, PointI, RefinedQuad};
+
+    #[test]
+    fn apriltag_json_serializes_subpixel_detections_and_wxyz_poses() {
+        let mut detections = Detections {
+            frame_width: 640,
+            frame_height: 400,
+            marker_cells: 6,
+            family: "apriltag_36h11".to_owned(),
+            ..Detections::default()
+        };
+        detections.detections.items.push(ArucoDetection2d {
+            id: 7,
+            rotation: 0,
+            hamming_distance: 1,
+            quad: ArucoQuad {
+                corners: [
+                    PointI { x: 10, y: 20 },
+                    PointI { x: 50, y: 20 },
+                    PointI { x: 50, y: 60 },
+                    PointI { x: 10, y: 60 },
+                ],
+            },
+        });
+        detections.subpixel.items.push(RefinedQuad {
+            corners: [
+                PointF { x: 10.25, y: 20.5 },
+                PointF { x: 50.25, y: 20.5 },
+                PointF { x: 50.25, y: 60.5 },
+                PointF { x: 10.25, y: 60.5 },
+            ],
+            refined: true,
+        });
+        detections.decision_margins.push(82.5);
+
+        let mut poses = TagPoses {
+            family: "apriltag_36h11".to_owned(),
+            ..TagPoses::default()
+        };
+        poses.poses.items.push(TagPose {
+            id: 7,
+            translation: [0.1, -0.2, 1.5],
+            rotation: [0.0, 0.25, 0.0, 0.9682458],
+        });
+        poses.reprojection_errors.push(0.21);
+        poses.ambiguities.push(0.04);
+
+        let json = apriltag_json(&detections, Some(&poses));
+        let parsed: serde_json::Value =
+            serde_json::from_str(&json).expect("output must be valid JSON");
+        assert_eq!(parsed["frame_width"], 640);
+        assert_eq!(parsed["frame_height"], 400);
+        assert_eq!(parsed["family"], "apriltag_36h11");
+        assert_eq!(parsed["detections"][0]["id"], 7);
+        assert_eq!(parsed["detections"][0]["corners"][0][0], 10.25);
+        assert_eq!(parsed["detections"][0]["corners"][0][1], 20.5);
+        assert_eq!(parsed["detections"][0]["decision_margin"], 82.5);
+        assert_eq!(parsed["detections"][0]["hamming"], 1);
+        assert_eq!(parsed["poses"][0]["id"], 7);
+        let t = parsed["poses"][0]["translation"].as_array().unwrap();
+        assert!((t[0].as_f64().unwrap() - 0.1).abs() < 1e-6);
+        assert!((t[1].as_f64().unwrap() - (-0.2)).abs() < 1e-6);
+        assert!((t[2].as_f64().unwrap() - 1.5).abs() < 1e-6);
+        // Verify [w, x, y, z] quaternion ordering in JSON.
+        let q = parsed["poses"][0]["quat"].as_array().unwrap();
+        assert!((q[0].as_f64().unwrap() - 0.9682458).abs() < 1e-5);
+        assert!((q[1].as_f64().unwrap() - 0.0).abs() < 1e-6);
+        assert!((q[2].as_f64().unwrap() - 0.25).abs() < 1e-6);
+        assert!((q[3].as_f64().unwrap() - 0.0).abs() < 1e-6);
+        assert!((parsed["poses"][0]["reprojection_error"].as_f64().unwrap() - 0.21).abs() < 1e-5);
+        assert!((parsed["poses"][0]["ambiguity"].as_f64().unwrap() - 0.04).abs() < 1e-5);
+
+        // Fallback to integer corners & empty poses when poses = None.
+        detections.subpixel.items.clear();
+        let json_no_pose = apriltag_json(&detections, None);
+        let parsed2: serde_json::Value =
+            serde_json::from_str(&json_no_pose).expect("valid JSON without poses");
+        assert_eq!(parsed2["detections"][0]["corners"][0][0], 10.0);
+        assert_eq!(parsed2["poses"].as_array().unwrap().len(), 0);
+    }
 }

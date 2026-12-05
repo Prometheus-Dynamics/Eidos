@@ -78,6 +78,7 @@ pub const STATIC_NODES: &[&NodeRecord] = &[
     &aruco::POSE_NODE,
     &aruco::MULTI_TAG_POSE_NODE,
     &aruco::APRILTAG_POSE_NODE,
+    &aruco::APRILTAG_JSON_NODE,
     &aruco::TAG_OVERLAY_NODE,
     &aruco::TRACK_PLAN_NODE,
     &aruco::TRACK_WINDOWS_NODE,
