@@ -2,7 +2,7 @@
 
 One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. The port (A1 to A10, with the follow-up fixes) is committed and goes out with the gate-green push of 2026-11-23; the DO queue below is the order from there.
 
-**Targets.** Eidos builds on Styx `next` b6296888 and Daedalus `next` 826cbeca, the pair Styx pins, with Lemnos 553b481c as Styx pins it (moved 2026-12-04 from Styx 765fe56a / Daedalus 842656fe, PIN-PAIR-2; before that from Styx a3b6d256 / Daedalus 4499db76 on 2026-12-03, `PV-REPIN-CHAIN` step 1). The next move of the pair comes from the coordinator. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
+**Targets.** Eidos builds on Styx `next` 5412e898 and Daedalus `next` 826cbeca, the pair Styx pins, with Lemnos 16b8e448 as Styx pins it (Styx moved 2026-12-05 from b6296888, pins only, round 3; the pair moved 2026-12-04 from Styx 765fe56a / Daedalus 842656fe, PIN-PAIR-2; before that from Styx a3b6d256 / Daedalus 4499db76 on 2026-12-03, `PV-REPIN-CHAIN` step 1). The next move of the pair comes from the coordinator. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
 **Detail behind section A.** The scope note it cited was deleted with the scratch area in the 2026-11-23 cleanup; section A is done except the items still open below, and each open item carries its own detail.
 
@@ -22,6 +22,8 @@ Done: A0 to A10 as committed (see each item's state), B2/B3 dead paths removed, 
 Round 1 of 2026-12-04 (finish what was in flight, onto `next`): the dense_map test fix, the bench pool fix and the staged-mask coarse skip landed; the names check covers the library crates; `scripts/gate.sh --only LANES` and the gate's upstream is `origin/next`; licence GPL-2.0-or-later; the docs follow the code. The emulated lanes are recorded as behind (last full gate record: 88e8cbc1, 2026-12-01) and catch up when a change touches their architecture.
 
 Round 2 of 2026-12-04 (PIN-PAIR-2): Styx b6296888 with Daedalus 826cbeca and Lemnos 553b481c, one rev of each in the lock. No Eidos source changed for it.
+
+Round 3 of 2026-12-05: Styx 5412e898 (Lemnos 16b8e448), Daedalus 826cbeca unchanged; pins only, no Eidos source changed.
 
 Next, in order:
 - LIVE-GRAPH: what the plugin needs for the live camera graph (Styx camera -> `daedalusd` -> the Eidos plugin, zero-copy `styx:frame`), as the consumer names it.

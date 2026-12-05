@@ -5,6 +5,7 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Ports: Styx `next` 5412e898 (round 3).** Styx 5412e898 pins Lemnos 16b8e448 (was 553b481c) and Daedalus 826cbeca (unchanged); Styx itself changed only its pins. One rev of each in the lock; no Eidos source changes.
 - **Tags: corner refinement no longer overflows on a full-contrast edge.** The sub-pixel peak of the integer edge profile (`peak_from_q22`, `edge_offset_tight3_interior`) took its second difference in `i32`, which a black-to-white step exceeds: a debug build panicked and a release build wrapped and placed that edge wrongly. It is taken in `i64` now; every other edge gives the value it gave before.
 - **Daedalus palette: `eidos:export.apriltag_json` is in `fiducials`.** Its category was `aruco`, which is not a palette category.
 - **Ports: Styx `next` b6296888 with Daedalus `next` 826cbeca (PIN-PAIR-2).** Styx b6296888 pins Daedalus 826cbeca and Lemnos 553b481c (was daa163ae): one rev of each in the lock (`scripts/check-one-dep-revision.sh`). Daedalus 826cbeca moves `TelemetryInfo::heatmap` to `daedalus_client::heatmap(&info)`; Eidos does not call it, so no source changes.
