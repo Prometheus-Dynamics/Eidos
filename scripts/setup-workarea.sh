@@ -3,25 +3,25 @@
 # and its lanes need. Everything else the work relies on lives in this repo.
 #
 #   scripts/setup-workarea.sh                 # dirs, tool check, env file
-#   scripts/setup-workarea.sh worktree NAME [REV]   # also wt/NAME at REV (default HEAD), on branch NAME
 #   source "$EIDOS_AREA/env.sh"               # then: CARGO_TARGET_DIR and the gate's dirs
 #
-# Layout (EIDOS_AREA, default /mnt/nvme-wd/eidos):
-#   wt/       worktrees (one stable path per line of work: cargo keys builds by path)
-#   target-sv/  build output of the host steps and op-icount (CARGO_TARGET_DIR),
-#               a btrfs subvolume of its own; target-sv/inlined-intrinsics is one too
-#   lanes-sv/   build output of the emulated lanes (EIDOS_LANES_TARGET_DIR), one too
+# Layout (EIDOS_AREA, default /mnt/nvme-wd/agy/target/eidos). The area is the
+# one warm build output itself, a btrfs subvolume of its own, with the gate's
+# directories beside cargo's:
+#   (the area)  build output of the host steps, op-icount and the emulated lanes
+#               (CARGO_TARGET_DIR, EIDOS_LANES_TARGET_DIR); inlined-intrinsics/
+#               is a subvolume of its own
+#   wt/gate   the gate's one checkout (EIDOS_GATE_CHECKOUT; the gate makes it)
 #   cache/    disposable caches (safe to delete; rebuilt on demand)
 #   cache/cargo-home  the gate's own CARGO_HOME (EIDOS_CARGO_HOME; scripts/cargo-home.sh):
 #                     offline, no automatic cleaning; the gate fills it before it starts
 #   logs/     gate and lane logs (EIDOS_GATE_LOGS)
+# A whole `cargo clean` removes the area with the build output: clean with -p.
 # The gate's green-run records stay in ~/.local/state/eidos-gate
 # (EIDOS_GATE_RECORDS): commits carry their trailers, the records back them.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-AREA=${EIDOS_AREA:-/mnt/nvme-wd/eidos}
-
-mkdir -p "$AREA"/{wt,cache,logs}
+AREA=${EIDOS_AREA:-/mnt/nvme-wd/agy/target/eidos}
 
 # Build output in btrfs subvolumes of its own: compilers writing into the
 # shared tree queue on its b-tree lock (btrfs_tree_read_lock), which io
@@ -41,9 +41,10 @@ subvol() {
         mkdir -p "$1"
     fi
 }
-subvol "$AREA/target-sv"
-subvol "$AREA/target-sv/inlined-intrinsics"
-subvol "$AREA/lanes-sv"
+mkdir -p "$(dirname "$AREA")"
+subvol "$AREA"
+subvol "$AREA/inlined-intrinsics"
+mkdir -p "$AREA"/{wt,cache,logs}
 
 missing=()
 need() { command -v "$1" >/dev/null 2>&1 || missing+=("$1 ($2)"); }
@@ -68,8 +69,8 @@ cat >"$AREA/env.sh" <<EOF
 # Written by scripts/setup-workarea.sh; source it.
 # Defaults only: a caller's own setting wins (an experiment's own target dir).
 export EIDOS_AREA="\${EIDOS_AREA:-$AREA}"
-export CARGO_TARGET_DIR="\${CARGO_TARGET_DIR:-$AREA/target-sv}"
-export EIDOS_LANES_TARGET_DIR="\${EIDOS_LANES_TARGET_DIR:-$AREA/lanes-sv}"
+export CARGO_TARGET_DIR="\${CARGO_TARGET_DIR:-$AREA}"
+export EIDOS_LANES_TARGET_DIR="\${EIDOS_LANES_TARGET_DIR:-$AREA}"
 export EIDOS_GATE_LOGS="\${EIDOS_GATE_LOGS:-$AREA/logs/gate}"
 export OPM_TMP="\${OPM_TMP:-$AREA/cache/opm}"
 export EIDOS_CARGO_HOME="\${EIDOS_CARGO_HOME:-$AREA/cache/cargo-home}"
@@ -77,15 +78,6 @@ EOF
 mkdir -p "$AREA/logs/gate" "$AREA/cache/opm" "$AREA/cache/cargo-home"
 printf '%s\n' "# Written by scripts/setup-workarea.sh: the gate's own CARGO_HOME (scripts/cargo-home.sh)." \
     "[net]" "offline = true" "[cache]" 'auto-clean-frequency = "never"' >"$AREA/cache/cargo-home/config.toml"
-
-if [ "${1:-}" = worktree ]; then
-    name=${2:?worktree NAME [REV]}
-    rev=${3:-HEAD}
-    if [ ! -d "$AREA/wt/$name" ]; then
-        git -C "$ROOT" worktree add -b "$name" "$AREA/wt/$name" "$rev"
-    fi
-    echo "worktree: $AREA/wt/$name"
-fi
 
 if [ ${#missing[@]} -gt 0 ]; then
     printf 'missing: %s\n' "${missing[@]}" >&2

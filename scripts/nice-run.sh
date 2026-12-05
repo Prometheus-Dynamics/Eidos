@@ -15,7 +15,7 @@
 # tell Eidos work by that eidos- cgroup component.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-AREA=${EIDOS_AREA:-/mnt/nvme-wd/eidos}
+AREA=${EIDOS_AREA:-/mnt/nvme-wd/agy/target/eidos}
 [ -f "$AREA/env.sh" ] || "$ROOT/scripts/setup-workarea.sh" >/dev/null
 # shellcheck disable=SC1091
 . "$AREA/env.sh"

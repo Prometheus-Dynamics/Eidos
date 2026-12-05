@@ -103,14 +103,15 @@ UPSTREAM = os.environ.get("EIDOS_GATE_UPSTREAM", DEFAULT_UPSTREAM)
 DRIFT_COMMITS = 10
 DRIFT_DAYS = 3
 VK_ICD = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+# The working area (scripts/setup-workarea.sh): the warm build output, with the gate's
+# checkout, cargo home and logs beside it.
+AREA = os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/agy/target/eidos")
 # Every gate builds and runs in this one checkout (see run_in_checkout): the same path
 # for every worktree, so the binaries (which hold their source path) and the emulated
 # runs' keys match across worktrees, and a checkout touches only the files that changed.
-GATE_CHECKOUT = os.environ.get("EIDOS_GATE_CHECKOUT") or os.path.join(
-    os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "wt", "gate")
+GATE_CHECKOUT = os.environ.get("EIDOS_GATE_CHECKOUT") or os.path.join(AREA, "wt", "gate")
 # The gate's own CARGO_HOME (scripts/cargo-home.sh), filled before every gate; never ~/.cargo.
-CARGO_HOME = os.environ.get("EIDOS_CARGO_HOME") or os.path.join(
-    os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "cache", "cargo-home")
+CARGO_HOME = os.environ.get("EIDOS_CARGO_HOME") or os.path.join(AREA, "cache", "cargo-home")
 # Homes of their own for the emulated runs side by side (the lanes' run slots, LANES_RUNS).
 CARGO_RUN_HOMES = int(os.environ.get("LANES_RUNS", "6"))
 
@@ -586,8 +587,7 @@ def fill_cargo_home():
     home and the run homes; the gate then runs offline in them, every home reading the
     sources at one path. Prints the fetch record's summary; returns the run homes' directory,
     or None when the fetch failed (the log names why) and nothing may run."""
-    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(
-        os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "logs", "gate")
+    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(AREA, "logs", "gate")
     os.makedirs(logs, exist_ok=True)
     log = os.path.join(logs, f"fetch-{datetime.datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}.log")
     script = os.path.join(GATE_CHECKOUT, "scripts", "cargo-home.sh")
@@ -1181,8 +1181,7 @@ def cmd_run(a):
         sys.exit("gate: nothing selected")
     tree = worktree_tree()
     # Kept for re-checking a landed gate by its end markers: never a temporary dir.
-    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(
-        os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "logs", "gate")
+    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(AREA, "logs", "gate")
     os.makedirs(logs, exist_ok=True)
     logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=logs)
     print("gate: logs in", logdir)

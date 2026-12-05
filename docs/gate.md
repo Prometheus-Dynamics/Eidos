@@ -157,9 +157,15 @@ another's runs. Wall time still varies with the load; the bounds above use CPU
 time and progress only.
 
 Logs: every gate writes its own directory under `EIDOS_GATE_LOGS` (default
-`$EIDOS_AREA/logs/gate`, `/mnt/nvme-wd/eidos/logs/gate`), never a temporary
-or session directory, so a landed gate's logs can always be checked again by
-their end markers.
+`$EIDOS_AREA/logs/gate`, `/mnt/nvme-wd/agy/target/eidos/logs/gate`), never a
+temporary or session directory, so a landed gate's logs can always be checked
+again by their end markers.
+
+The working area (`EIDOS_AREA`, default `/mnt/nvme-wd/agy/target/eidos`) is
+the one warm build output itself: `CARGO_TARGET_DIR` and the emulated lanes'
+`EIDOS_LANES_TARGET_DIR` both default to it, and the gate's checkout, cargo
+home and logs sit in it beside cargo's directories. A whole `cargo clean`
+would remove them with the build output, so clean with `-p`.
 
 ## Reuse
 
