@@ -146,13 +146,18 @@ enum OverlayFrameSlot {
     Taken,
 }
 
+/// Pooled copies of a source frame for preview overlays: each preview is a
+/// copy of the very frame it annotates (its timestamp stamped on).
 #[derive(Default)]
-struct OverlayFramePool {
+pub(crate) struct OverlayFramePool {
     slots: Vec<OverlayFrameSlot>,
 }
 
 impl OverlayFramePool {
-    fn acquire(&mut self, src: eidos_core::FrameRef<'_>) -> Result<FrameLease, EidosError> {
+    pub(crate) fn acquire(
+        &mut self,
+        src: eidos_core::FrameRef<'_>,
+    ) -> Result<FrameLease, EidosError> {
         let mut free_idx = None;
         for (idx, slot) in self.slots.iter_mut().enumerate() {
             match slot {
@@ -200,7 +205,7 @@ impl OverlayFramePool {
         Ok(dst)
     }
 
-    fn finish(&mut self, lease: FrameLease) -> Result<StyxFrame, Fault> {
+    pub(crate) fn finish(&mut self, lease: FrameLease) -> Result<StyxFrame, Fault> {
         let frame = styx_frame(lease).ok_or(Fault {
             code: 1,
             reason: "failed to wrap annotated preview frame as styx:frame",

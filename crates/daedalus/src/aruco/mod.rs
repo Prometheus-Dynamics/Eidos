@@ -79,6 +79,7 @@ pub use tracked_stages::{
     track_fine_band, track_fine_windows, track_loss, track_plan, track_probation, track_update,
     track_windows,
 };
+pub(crate) use unified::OverlayFramePool;
 pub use unified::{
     APRILTAG_JSON_NODE, APRILTAG_POSE_NODE, AprilTagPoseConfig, AprilTagPoseState,
     TAG_OVERLAY_NODE, TagOverlayConfig, TagOverlayState, apriltag_json, apriltag_pose,

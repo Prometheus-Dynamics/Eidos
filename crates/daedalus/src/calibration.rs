@@ -1,46 +1,61 @@
 //! Camera calibration from planar targets, as a node: `calibration.camera`.
 //!
-//! The node takes grey frames of a target (a chessboard, a ChArUco board, or
-//! tags, with or without a layout) and keeps the views it judges good (see
+//! The node takes frames of a target (a chessboard, a ChArUco board, or tags,
+//! with or without a layout) and keeps the views it judges good (see
 //! `eidos_calibration::TargetSession`). Per frame it reports what the frame
-//! gave: the `view` (detected, accepted or the reason it was refused), the
-//! running `coverage` of the image by corners, the `views` kept and the
-//! `tilt_spread_deg`. A solve (`solve`, acted on at its rising edge) fits the
-//! kept views and gives the `calibration` (`eidos:camera_calibration`, with its
-//! uncertainty, at the frame size) and the `report` (the checks with every
-//! reason they fail, or the error when there is no fit). `drop_views` removes
-//! views by id, and `reset` clears them (`reset` is also acted on at its rising
-//! edge).
+//! gave: the `view` (detected, kept or keepable, or the reason it was
+//! refused), the running `coverage` of the image by corners, the `views` kept,
+//! the `tilt_spread_deg`, whether a solve is running (`solving`), and the same
+//! with the detected boards' corners as one JSON text (`frame_json`) for the
+//! host. With `preview` set, the boards are drawn on a copy of the very frame
+//! they were found in (`preview`).
 //!
-//! Inputs: `frame` (a grey `styx:frame`, live or replayed); `target`
-//! (`eidos:calibration_target`; without one the node keeps no views and says
-//! so in `view.reason`); `prior` (`eidos:camera_prior`, used with a fixed
-//! `lens_model` only); `solve`, `reset` (`bool`); `drop_views`
-//! (`eidos:calibration_view_ids`). The kept views stay until the target or the
-//! frame size changes, or `reset`.
+//! Commands are counters: `solve`, `capture` and `reset` act on the tick
+//! their value changes (from 0 at the start), so a press between two ticks is
+//! never lost and a held value acts once. `capture` (config `capture_mode`
+//! = `manual`) keeps the frame's views that would be kept; with `auto` every
+//! keepable view is kept as it comes. `drop_views` removes views by id.
 //!
-//! The node is stateful and not `shareable`: it owns the views. Each tick
-//! allocates its small outputs; the views themselves are bounded by
-//! `MAX_VIEWS`.
+//! A solve runs off the frame path, on a snapshot of the kept views
+//! ([`worker`]): frames keep being detected while it runs, and the
+//! `calibration` (`eidos:camera_calibration`, with its uncertainty, at the
+//! frame size), the `report` and `result_json` (both as one JSON text) come
+//! out on the first tick after it ends. No float the node gives is NaN or
+//! infinite: the JSON writes such a value as null, and the report fails with
+//! a reason when the fit gave one.
+//!
+//! Inputs: `frame` (a `styx:frame` whose luma is read in place: GREY, R8, or
+//! the Y plane of NV12, NV21, I420 or YV12; the planner places the pyramid
+//! conversion, `eidos:pyramid.build`, between the camera and the node);
+//! `target` (`eidos:calibration_target`; without one the node keeps no views
+//! and says so in `view.reason`); `prior` (`eidos:camera_prior`, used with a
+//! fixed `lens_model` only); `solve`, `capture`, `reset` (`int` counters);
+//! `drop_views` (`eidos:calibration_view_ids`). The kept views stay until the
+//! target or the frame size changes, or `reset`.
+//!
+//! The node is stateful and not `shareable`: it owns the views.
+
+mod preview;
+mod worker;
 
 use std::sync::Arc;
 
 use daedalus::host::HostValue;
-use daedalus::prelude::{NodeConfig, node};
+use daedalus::prelude::{NodeConfig, Type, node};
 use daedalus_cpu_author::{Ctx, Fault};
 use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal, TypeExpr, TypeKey, Typed};
 use eidos_calibration::Point2;
 use eidos_calibration::{
     LensModel, Outcome, Point3, Se3Transform, SessionConfig, Solution, TargetSession, TargetView,
-    distortion_order, square_object_corners, transform_point,
+    distortion_order, field_of_view, square_object_corners, transform_point,
 };
 use eidos_detectors::calibration_target::{
     CharucoBoard, ChessboardBoard, LayoutTag, TargetDetector, TargetSpec,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::aruco::{Dictionary, LevelSource};
-use crate::frames::read_frame;
+use crate::aruco::{Dictionary, LevelSource, OverlayFramePool};
+use crate::frames::{StyxFrame, read_frame};
 use crate::mapping::LensSetting;
 use crate::pyramid::FramePyramid;
 use crate::support::{frame_size, node_error};
@@ -49,6 +64,7 @@ use crate::types::{
     FLOAT_LIST_TYPE, FLOAT_TYPE, INT_LIST_TYPE, INT_TYPE, KnownTagPoses, STRING_LIST_TYPE,
     STRING_TYPE, UncertaintyKind, field, field_def, literal_opt_field, prior_value,
 };
+use worker::{Finished, SolveWorker};
 
 pub const CALIBRATION_TARGET_TYPE_KEY: &str = "eidos:calibration_target";
 pub const CALIBRATION_VIEW_IDS_TYPE_KEY: &str = "eidos:calibration_view_ids";
@@ -146,16 +162,18 @@ pub struct CalibrationViewIds {
 
 /// What one frame gave (`eidos:calibration_view`). `targets` counts the
 /// detected views (a board is one; each tag without a layout is one), and
-/// the other fields are over them: `accepted` when any was kept (`view_id`
-/// is the first kept one), `reason` the first refusal (`not_detected` when
-/// nothing was found, `no_target` without a `target`), `reason` absent when a
-/// view was kept.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// the other fields are over them: `accepted` when any was kept this tick
+/// (`view_id` is the first kept one), `acceptable` when any would be kept now
+/// (with `capture_mode` = `auto` it equals `accepted`), `reason` the first refusal
+/// (`not_detected` when nothing was found, `no_target` without a `target`),
+/// absent when a view was kept or would be.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct CalibrationFrameView {
     pub detected: bool,
     pub targets: u32,
     pub corner_count: u32,
     pub accepted: bool,
+    pub acceptable: bool,
     pub accepted_count: u32,
     pub view_id: Option<u32>,
     pub cells_added: u32,
@@ -182,7 +200,8 @@ pub struct ViewRms {
 
 /// A solve (`eidos:calibration_report`). `pass` is whether every check
 /// passed; `reasons` are the checks that failed. `error` is set (and the rest
-/// empty) when no fit was made.
+/// empty) when no fit was made. Every float is finite: a fit that gave a
+/// non-finite value fails with a reason, and the value is 0 or absent.
 #[derive(serde::Serialize, Clone, Debug, Default, PartialEq)]
 pub struct CalibrationReport {
     pub pass: bool,
@@ -192,8 +211,27 @@ pub struct CalibrationReport {
     /// or `given`.
     pub lens: String,
     pub lens_source: String,
+    /// The image size the fit is for.
+    pub width: u32,
+    pub height: u32,
+    /// The fitted intrinsics, pixels, and the lens coefficients in the lens
+    /// model's order (`pinhole`: `k1`, `k2`, `p1`, `p2`, `k3`; `fisheye`:
+    /// `k1` to `k4`).
+    pub fx: Option<f64>,
+    pub fy: Option<f64>,
+    pub cx: Option<f64>,
+    pub cy: Option<f64>,
+    pub distortion: Vec<f64>,
+    /// The field of view through the fitted lens, degrees (see
+    /// `eidos_calibration::FieldOfView`): a fisheye's can pass 180.
+    pub fov_horizontal_deg: Option<f64>,
+    pub fov_vertical_deg: Option<f64>,
+    pub fov_diagonal_deg: Option<f64>,
     pub views: u32,
+    /// The RMS reprojection error over every corner, and the mean of the
+    /// views' RMS errors, pixels.
     pub rms_px: f64,
+    pub mean_px: f64,
     pub held_out_px: Option<f64>,
     pub focal_sigma: Option<f64>,
     /// The principal point's sigmas, pixels (`cx`, `cy`).
@@ -207,6 +245,52 @@ pub struct CalibrationReport {
     pub tilt_spread_deg: f64,
 }
 
+/// How views are kept (`capture_mode` of `calibration.camera`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:calibration_capture")]
+pub enum CaptureMode {
+    /// Every view that would be kept is kept as it comes.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// Views are kept only on a `capture`: the views of that tick's frame that
+    /// would be kept. Every frame still says whether they would be.
+    #[serde(rename = "manual")]
+    Manual,
+}
+
+impl FromLiteral for CaptureMode {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"auto\" or \"manual\"",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "manual" => Ok(Self::Manual),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown CaptureMode variant",
+            )),
+        }
+    }
+}
+
+impl CaptureMode {
+    /// `auto` or `manual`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Manual => "manual",
+        }
+    }
+}
+
 /// The node's settings (`calibration.camera`).
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct CalibrationConfig {
@@ -218,6 +302,22 @@ pub struct CalibrationConfig {
         advanced = false
     )]
     pub lens_model: LensSetting,
+    #[port(
+        default = "auto",
+        description = "How views are kept: auto (every keepable view as it comes) or manual (on a capture only).",
+        label = "Capture",
+        group = "Views",
+        advanced = false
+    )]
+    pub capture_mode: CaptureMode,
+    #[port(
+        default = false,
+        description = "Draw the detected boards on a copy of each frame (the preview output).",
+        label = "Preview",
+        group = "Views",
+        advanced = false
+    )]
+    pub preview: bool,
 }
 
 /// Fixed settings of `calibration.camera` (not ports): the views kept, the
@@ -231,31 +331,54 @@ impl Default for CalibrationConfig {
     fn default() -> Self {
         Self {
             lens_model: LensSetting::Auto,
+            capture_mode: CaptureMode::Auto,
+            preview: false,
         }
     }
 }
 
+/// One detected target in a frame, for the host and the preview: its tag id
+/// (0 for a board), whether its view is kept or would be, its corners and the
+/// outline around them (the corners' convex hull), image pixels.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct FoundBoard {
+    pub tag: u32,
+    pub acceptable: bool,
+    pub corners: Vec<[f64; 2]>,
+    pub outline: Vec<[f64; 2]>,
+}
+
 /// The state of `calibration.camera`: the detector and the kept views, built
-/// for one target and frame size.
+/// for one target and frame size, the commands' last counts and the solve.
 #[derive(Default)]
 pub struct CalibrationCameraState {
     target: Option<CalibrationTarget>,
     size: (u32, u32),
     detector: Option<TargetDetector>,
     session: Option<TargetSession>,
-    solve_high: bool,
-    reset_high: bool,
+    /// Bumped whenever the kept views start over (new target or size,
+    /// `reset`): a solve started before belongs to views that are gone.
+    generation: u64,
+    solve_seen: u64,
+    capture_seen: u64,
+    reset_seen: u64,
+    worker: SolveWorker,
     /// The searched level: an uncached one as its host copy, made once per
     /// frame and shared with the other stages.
     source: LevelSource,
+    preview_pool: OverlayFramePool,
 }
 
-/// Whether `input` is high now and was not last tick: the rising edge.
-fn rising(input: Option<bool>, was_high: &mut bool) -> bool {
-    let high = input.unwrap_or(false);
-    let rose = high && !*was_high;
-    *was_high = high;
-    rose
+/// Whether the counter `input` changed since `seen` (which starts at 0), and
+/// records it: a command.
+fn changed(input: Option<u64>, seen: &mut u64) -> bool {
+    match input {
+        Some(count) if count != *seen => {
+            *seen = count;
+            true
+        }
+        _ => false,
+    }
 }
 
 /// The lens a config names, `None` for `auto`.
@@ -437,11 +560,68 @@ pub fn coverage_of(solution_coverage: &eidos_calibration::Coverage) -> Calibrati
     }
 }
 
-pub fn report_of(solution: &Solution) -> CalibrationReport {
+/// `value` when finite, else `None`.
+fn finite(value: f64) -> Option<f64> {
+    value.is_finite().then_some(value)
+}
+
+/// The report of a fit at `width` x `height`. A non-finite value from the fit
+/// is 0 or absent, and fails the report with a reason naming it.
+pub fn report_of(solution: &Solution, width: u32, height: u32) -> CalibrationReport {
     let lens = solution.calibration.lens_model;
+    let k = solution.calibration.intrinsics;
+    let d = solution.calibration.distortion;
+    let coefficients: Vec<f64> = match lens {
+        LensModel::Pinhole => vec![d.k1, d.k2, d.p1, d.p2, d.k3],
+        LensModel::Fisheye => vec![d.k1, d.k2, d.k3, d.k4],
+    };
+    let mut reasons = solution.reasons.clone();
+    let mut non_finite = Vec::new();
+    let mut keep = |name: &'static str, value: f64| -> f64 {
+        if value.is_finite() {
+            value
+        } else {
+            non_finite.push(name);
+            0.0
+        }
+    };
+    let rms_px = keep("rms_px", solution.rms_px);
+    let focal_asymmetry = keep("focal_asymmetry", solution.focal_asymmetry);
+    let tilt_max_deg = keep("tilt_max_deg", solution.tilt.max_deg);
+    let tilt_spread_deg = keep("tilt_spread_deg", solution.tilt.spread_deg);
+    let fx = keep("fx", k.fx);
+    let fy = keep("fy", k.fy);
+    let cx = keep("cx", k.cx);
+    let cy = keep("cy", k.cy);
+    let distortion: Vec<f64> = coefficients
+        .iter()
+        .map(|&c| keep("distortion", c))
+        .collect();
+    let per_view: Vec<ViewRms> = solution
+        .per_view
+        .iter()
+        .map(|v| ViewRms {
+            view_id: v.view_id,
+            tag: v.tag,
+            rms_px: keep("per_view.rms_px", v.rms_px),
+        })
+        .collect();
+    let mean_px = if per_view.is_empty() {
+        0.0
+    } else {
+        per_view.iter().map(|v| v.rms_px).sum::<f64>() / per_view.len() as f64
+    };
+    non_finite.dedup();
+    for name in &non_finite {
+        reasons.push(format!("the fit gave a non-finite {name}"));
+    }
+    let fov = non_finite
+        .is_empty()
+        .then(|| field_of_view(&solution.calibration, width, height))
+        .flatten();
     CalibrationReport {
-        pass: solution.pass,
-        reasons: solution.reasons.clone(),
+        pass: solution.pass && non_finite.is_empty(),
+        reasons,
         error: None,
         lens: match lens {
             LensModel::Pinhole => "pinhole".to_owned(),
@@ -452,97 +632,232 @@ pub fn report_of(solution: &Solution) -> CalibrationReport {
         } else {
             "given".to_owned()
         },
+        width,
+        height,
+        fx: Some(fx),
+        fy: Some(fy),
+        cx: Some(cx),
+        cy: Some(cy),
+        distortion,
+        fov_horizontal_deg: fov.map(|f| f.horizontal_deg),
+        fov_vertical_deg: fov.map(|f| f.vertical_deg),
+        fov_diagonal_deg: fov.map(|f| f.diagonal_deg),
         views: solution.views as u32,
-        rms_px: solution.rms_px,
-        held_out_px: solution.held_out_px,
-        focal_sigma: solution.focal_sigma,
-        principal_sigma_px: solution.principal_sigma_px,
-        focal_asymmetry: solution.focal_asymmetry,
+        rms_px,
+        mean_px,
+        held_out_px: solution.held_out_px.and_then(finite),
+        focal_sigma: solution.focal_sigma.and_then(finite),
+        principal_sigma_px: solution
+            .principal_sigma_px
+            .filter(|s| s.iter().all(|v| v.is_finite())),
+        focal_asymmetry,
         iterations: solution.iterations,
         converged: solution.converged,
-        per_view: solution
-            .per_view
-            .iter()
-            .map(|v| ViewRms {
-                view_id: v.view_id,
-                tag: v.tag,
-                rms_px: v.rms_px,
-            })
-            .collect(),
+        per_view,
         coverage: coverage_of(&solution.coverage),
-        tilt_max_deg: solution.tilt.max_deg,
-        tilt_spread_deg: solution.tilt.spread_deg,
+        tilt_max_deg,
+        tilt_spread_deg,
     }
 }
 
-/// Judges the views one frame gave, in `session`: each is kept or refused,
-/// and the frame's report says what happened to them (see
-/// [`CalibrationFrameView`]). No views is `not_detected`.
-pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> CalibrationFrameView {
+/// The report of a solve that made no fit: its `error` and the coverage.
+fn error_report(
+    error: String,
+    coverage: CalibrationCoverage,
+    width: u32,
+    height: u32,
+) -> CalibrationReport {
+    CalibrationReport {
+        error: Some(error),
+        width,
+        height,
+        coverage,
+        ..CalibrationReport::default()
+    }
+}
+
+/// The convex hull of `points`, counter-clockwise in image coordinates
+/// (Andrew's monotone chain); fewer than three points are returned as given.
+fn outline_of(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut sorted: Vec<[f64; 2]> = points.to_vec();
+    if sorted.len() < 3 {
+        return sorted;
+    }
+    sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    sorted.dedup();
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut hull: Vec<[f64; 2]> = Vec::with_capacity(sorted.len() * 2);
+    for pass in 0..2 {
+        let start = hull.len();
+        let iter: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 {
+            Box::new(sorted.iter())
+        } else {
+            Box::new(sorted.iter().rev())
+        };
+        for &p in iter {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    hull
+}
+
+/// Judges the views one frame gave, in `session`: with `keep`, each is kept or
+/// refused; without, each is only judged. The frame's report says what
+/// happened to them (see [`CalibrationFrameView`]), and the boards give their
+/// corners for the host and the preview. No views is `not_detected`.
+pub fn judge_views(
+    session: &mut TargetSession,
+    found: &[TargetView],
+    keep: bool,
+) -> (CalibrationFrameView, Vec<FoundBoard>) {
     let mut view = CalibrationFrameView::default();
+    let mut boards = Vec::with_capacity(found.len());
     let mut first_refusal: Option<&'static str> = None;
     for target_view in found {
         view.detected = true;
         view.targets += 1;
         view.corner_count += target_view.points.len() as u32;
         view.sharpness = view.sharpness.max(target_view.sharpness);
-        match session.observe(target_view) {
-            Outcome::Accepted {
-                view_id,
-                cells_added,
-                ..
-            } => {
-                view.accepted = true;
-                view.accepted_count += 1;
-                view.view_id.get_or_insert(view_id);
-                view.cells_added += cells_added;
+        let acceptable = if keep {
+            match session.observe(target_view) {
+                Outcome::Accepted {
+                    view_id,
+                    cells_added,
+                    ..
+                } => {
+                    view.accepted = true;
+                    view.accepted_count += 1;
+                    view.view_id.get_or_insert(view_id);
+                    view.cells_added += cells_added;
+                    true
+                }
+                Outcome::Refused(reason) => {
+                    first_refusal.get_or_insert(reason.name());
+                    false
+                }
             }
-            Outcome::Refused(reason) => {
-                first_refusal.get_or_insert(reason.name());
+        } else {
+            match session.judge(target_view) {
+                Ok(()) => true,
+                Err(reason) => {
+                    first_refusal.get_or_insert(reason.name());
+                    false
+                }
             }
-        }
+        };
+        view.acceptable |= acceptable;
+        let corners: Vec<[f64; 2]> = target_view
+            .points
+            .iter()
+            .filter(|p| p.image.x.is_finite() && p.image.y.is_finite())
+            .map(|p| [p.image.x, p.image.y])
+            .collect();
+        boards.push(FoundBoard {
+            tag: target_view.tag,
+            acceptable,
+            outline: outline_of(&corners),
+            corners,
+        });
     }
-    view.reason = if view.accepted {
+    if !view.sharpness.is_finite() {
+        view.sharpness = 0.0;
+    }
+    view.reason = if view.acceptable {
         None
     } else if !view.detected {
         Some("not_detected".to_owned())
     } else {
         first_refusal.map(str::to_owned)
     };
-    view
+    (view, boards)
 }
 
-/// Grey frames of a target in, the views and the calibration out.
+/// What one tick tells the host, as `frame_json`.
+#[derive(Serialize)]
+struct FrameJson<'a> {
+    timestamp_ns: u64,
+    width: u32,
+    height: u32,
+    capture_mode: &'static str,
+    #[serde(flatten)]
+    view: &'a CalibrationFrameView,
+    views: u32,
+    coverage: &'a CalibrationCoverage,
+    tilt_spread_deg: f64,
+    solving: bool,
+    boards: &'a [FoundBoard],
+}
+
+/// What a finished solve tells the host, as `result_json`: the report and,
+/// when it fitted, the calibration as it is stored and fed to other graphs.
+#[derive(Serialize)]
+struct ResultJson<'a> {
+    report: &'a CalibrationReport,
+    calibration: Option<&'a CameraCalibration>,
+}
+
+/// JSON text of `value`. serde_json writes a non-finite float as null.
+fn json<T: Serialize>(value: &T) -> Result<String, Fault> {
+    serde_json::to_string(value).map_err(|_| Fault {
+        code: 1,
+        reason: "calibration output could not be written as JSON",
+    })
+}
+
+/// Frames of a target in, the views and the calibration out.
 ///
-/// Per tick: the frame's views are judged and kept (or refused, with the
-/// reason); `drop_views` and `reset` act first. On a rising edge of `solve`
-/// the kept views are fitted: the `calibration` comes out (at the frame size,
-/// `kind` `solved`) with the `report`, pass or fail. With too few kept views,
-/// or no lens fits them, the report has the `error` and no calibration.
+/// Per tick: `reset` and `drop_views` act first; then the frame's views are
+/// judged, and kept (with `capture_mode` = `auto`, or on a `capture`) or refused,
+/// with the reason. A `solve` starts a fit of the kept views off the frame
+/// path; when it ends, the next tick gives the `calibration` (at the frame
+/// size, `kind` `solved`) with the `report`, pass or fail, and `result_json`.
+/// With too few kept views, or no lens fits them, the report has the `error`
+/// and no calibration.
 #[node(
     id = "eidos:calibration.camera",
-    summary = "Camera calibration from a planar target (chessboard, ChArUco or tags, with a layout optional): views kept per frame, coverage, a solve with its checks",
+    summary = "Camera calibration from a planar target (chessboard, ChArUco or tags, with a layout optional): views judged per frame, manual or automatic capture, coverage, a solve off the frame path with its checks",
     inputs(
         "frame",
         "target",
         "prior",
         "solve",
+        "capture",
         "drop_views",
         "reset",
         config = CalibrationConfig
     ),
-    outputs("view", "coverage", "views", "tilt_spread_deg", "calibration", "report"),
+    outputs(
+        "view",
+        "coverage",
+        "views",
+        "tilt_spread_deg",
+        "solving",
+        "calibration",
+        "report",
+        "preview",
+        "frame_json",
+        "result_json"
+    ),
     state(CalibrationCameraState)
 )]
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn calibration_camera(
     _ctx: &Ctx,
     frame: &FramePyramid,
     target: Option<CalibrationTarget>,
     prior: Option<CameraPrior>,
-    solve: Option<bool>,
+    solve: Option<u64>,
+    capture: Option<u64>,
     drop_views: Option<CalibrationViewIds>,
-    reset: Option<bool>,
+    reset: Option<u64>,
     config: CalibrationConfig,
     state: &mut CalibrationCameraState,
 ) -> Result<
@@ -551,17 +866,24 @@ pub fn calibration_camera(
         Arc<CalibrationCoverage>,
         u32,
         f64,
+        bool,
         Option<CameraCalibration>,
         Option<Arc<CalibrationReport>>,
+        Option<StyxFrame>,
+        String,
+        Option<String>,
     ),
     Fault,
 > {
     let pyramid = frame;
     let frame = read_frame(pyramid.frame()).map_err(node_error)?;
     let level1 = pyramid.read_level1().map_err(node_error)?;
-    let (width, height) = frame_size(&frame.frame_ref());
-    let solve_now = rising(solve, &mut state.solve_high);
-    let reset_now = rising(reset, &mut state.reset_high);
+    let frame_ref = frame.frame_ref();
+    let (width, height) = frame_size(&frame_ref);
+    let timestamp_ns = frame_ref.timestamp_ns();
+    let solve_now = changed(solve, &mut state.solve_seen);
+    let capture_now = changed(capture, &mut state.capture_seen);
+    let reset_now = changed(reset, &mut state.reset_seen);
 
     // A new target or frame size starts over: its views are not the old ones'.
     if state.target != target || state.size != (width, height) || state.session.is_none() {
@@ -578,6 +900,7 @@ pub fn calibration_camera(
         )?));
         state.target = target.clone();
         state.size = (width, height);
+        state.generation += 1;
     }
     let settings = session_config(&config, target.as_ref(), prior.as_ref(), width, height)?;
 
@@ -585,20 +908,33 @@ pub fn calibration_camera(
         detector,
         session,
         source,
+        generation,
+        worker,
+        preview_pool,
         ..
     } = state;
     let session = session.as_mut().expect("built above");
     session.set_config(settings);
     if reset_now {
         session.reset();
+        *generation += 1;
     }
     if let Some(ids) = drop_views {
         session.drop_views(&ids.views);
     }
 
-    let mut view = CalibrationFrameView::default();
-    match detector.as_mut() {
-        None => view.reason = Some("no_target".to_owned()),
+    let keep = match config.capture_mode {
+        CaptureMode::Auto => true,
+        CaptureMode::Manual => capture_now,
+    };
+    let (view, boards) = match detector.as_mut() {
+        None => (
+            CalibrationFrameView {
+                reason: Some("no_target".to_owned()),
+                ..CalibrationFrameView::default()
+            },
+            Vec::new(),
+        ),
         Some(detector) => {
             let (level, _) = source
                 .select_pyramid(
@@ -610,43 +946,88 @@ pub fn calibration_camera(
                     true,
                 )
                 .map_err(node_error)?;
-            let found = detector
-                .detect_ref(frame.frame_ref(), level)
-                .map_err(node_error)?;
-            view = judge_views(session, &found);
+            let found = detector.detect_ref(frame_ref, level).map_err(node_error)?;
+            judge_views(session, &found, keep)
         }
-    }
+    };
 
     let coverage = coverage_of(&session.coverage());
     let tilt = session.tilt();
+    let tilt_spread_deg = finite(tilt.spread_deg).unwrap_or(0.0);
     let views = session.views() as u32;
-    let (calibration, report) = if solve_now {
-        match session.solve() {
-            Ok(solution) => (
-                Some(camera_of(&solution, width, height)),
-                Some(Arc::new(report_of(&solution))),
-            ),
-            Err(error) => (
+
+    // The solve: a finished one is given now; one asked for starts on the
+    // views kept by now, and is given on a later tick.
+    let finished = worker.poll();
+    if solve_now {
+        worker.request();
+    }
+    let started = worker.start_pending(session, (width, height), *generation);
+    let (calibration, report) = match finished.or(started) {
+        None => (None, None),
+        Some(Finished {
+            result,
+            size: (w, h),
+            generation: started_on,
+        }) => match result {
+            _ if started_on != *generation => (
                 None,
-                Some(Arc::new(CalibrationReport {
-                    error: Some(error),
-                    lens: String::new(),
-                    lens_source: String::new(),
-                    coverage: coverage.clone(),
-                    ..CalibrationReport::default()
-                })),
+                Some(error_report(
+                    "the kept views changed while the solve ran (reset, new target or frame size)"
+                        .to_owned(),
+                    coverage.clone(),
+                    w,
+                    h,
+                )),
             ),
-        }
+            Ok(solution) => (
+                Some(camera_of(&solution, w, h)),
+                Some(report_of(&solution, w, h)),
+            ),
+            Err(error) => (None, Some(error_report(error, coverage.clone(), w, h))),
+        },
+    };
+    let solving = worker.busy();
+
+    let preview = if config.preview {
+        Some(preview::draw_boards(
+            preview_pool,
+            pyramid.frame(),
+            &boards,
+        )?)
     } else {
-        (None, None)
+        None
+    };
+    let frame_json = json(&FrameJson {
+        timestamp_ns,
+        width,
+        height,
+        capture_mode: config.capture_mode.name(),
+        view: &view,
+        views,
+        coverage: &coverage,
+        tilt_spread_deg,
+        solving,
+        boards: &boards,
+    })?;
+    let result_json = match &report {
+        Some(report) => Some(json(&ResultJson {
+            report,
+            calibration: calibration.as_ref(),
+        })?),
+        None => None,
     };
     Ok((
         Arc::new(view),
         Arc::new(coverage),
         views,
-        tilt.spread_deg,
+        tilt_spread_deg,
+        solving,
         calibration,
-        report,
+        report.map(Arc::new),
+        preview,
+        frame_json,
+        result_json,
     ))
 }
 
@@ -813,6 +1194,7 @@ impl Typed for CalibrationFrameView {
         field_def!("targets", INT_TYPE),
         field_def!("corner_count", INT_TYPE),
         field_def!("accepted", BOOL_TYPE),
+        field_def!("acceptable", BOOL_TYPE),
         field_def!("accepted_count", INT_TYPE),
         field_def!("view_id", TypeExpr::Optional(&INT_TYPE)),
         field_def!("cells_added", INT_TYPE),
@@ -828,6 +1210,7 @@ impl CalibrationFrameView {
             field("targets", HostValue::Int(i64::from(self.targets))),
             field("corner_count", HostValue::Int(i64::from(self.corner_count))),
             field("accepted", HostValue::Bool(self.accepted)),
+            field("acceptable", HostValue::Bool(self.acceptable)),
             field(
                 "accepted_count",
                 HostValue::Int(i64::from(self.accepted_count)),
@@ -890,8 +1273,19 @@ impl Typed for CalibrationReport {
         field_def!("error", TypeExpr::Optional(&STRING_TYPE)),
         field_def!("lens", STRING_TYPE),
         field_def!("lens_source", STRING_TYPE),
+        field_def!("width", INT_TYPE),
+        field_def!("height", INT_TYPE),
+        field_def!("fx", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("fy", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("cx", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("cy", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("distortion", FLOAT_LIST_TYPE),
+        field_def!("fov_horizontal_deg", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("fov_vertical_deg", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("fov_diagonal_deg", TypeExpr::Optional(&FLOAT_TYPE)),
         field_def!("views", INT_TYPE),
         field_def!("rms_px", FLOAT_TYPE),
+        field_def!("mean_px", FLOAT_TYPE),
         field_def!("held_out_px", TypeExpr::Optional(&FLOAT_TYPE)),
         field_def!("focal_sigma", TypeExpr::Optional(&FLOAT_TYPE)),
         field_def!("principal_sigma_px", TypeExpr::Optional(&FLOAT_LIST_TYPE)),
@@ -907,7 +1301,11 @@ impl Typed for CalibrationReport {
 
 impl CalibrationReport {
     pub fn to_host_value(&self) -> HostValue {
-        let optional_float = |v: Option<f64>| v.map_or(HostValue::Unit, HostValue::Float);
+        // A non-finite float is no value (the report keeps none; this is the
+        // guard for a report built by hand).
+        let optional_float =
+            |v: Option<f64>| v.and_then(finite).map_or(HostValue::Unit, HostValue::Float);
+        let float = |v: f64| finite(v).map_or(HostValue::Unit, HostValue::Float);
         HostValue::Struct(vec![
             field("pass", HostValue::Bool(self.pass)),
             field(
@@ -922,17 +1320,34 @@ impl CalibrationReport {
             field("error", optional_text(&self.error)),
             field("lens", HostValue::Text(self.lens.clone())),
             field("lens_source", HostValue::Text(self.lens_source.clone())),
+            field("width", HostValue::Int(i64::from(self.width))),
+            field("height", HostValue::Int(i64::from(self.height))),
+            field("fx", optional_float(self.fx)),
+            field("fy", optional_float(self.fy)),
+            field("cx", optional_float(self.cx)),
+            field("cy", optional_float(self.cy)),
+            field(
+                "distortion",
+                HostValue::List(self.distortion.iter().map(|&c| float(c)).collect()),
+            ),
+            field(
+                "fov_horizontal_deg",
+                optional_float(self.fov_horizontal_deg),
+            ),
+            field("fov_vertical_deg", optional_float(self.fov_vertical_deg)),
+            field("fov_diagonal_deg", optional_float(self.fov_diagonal_deg)),
             field("views", HostValue::Int(i64::from(self.views))),
-            field("rms_px", HostValue::Float(self.rms_px)),
+            field("rms_px", float(self.rms_px)),
+            field("mean_px", float(self.mean_px)),
             field("held_out_px", optional_float(self.held_out_px)),
             field("focal_sigma", optional_float(self.focal_sigma)),
             field(
                 "principal_sigma_px",
                 self.principal_sigma_px.map_or(HostValue::Unit, |[cx, cy]| {
-                    HostValue::List(vec![HostValue::Float(cx), HostValue::Float(cy)])
+                    HostValue::List(vec![float(cx), float(cy)])
                 }),
             ),
-            field("focal_asymmetry", HostValue::Float(self.focal_asymmetry)),
+            field("focal_asymmetry", float(self.focal_asymmetry)),
             field("iterations", HostValue::Int(i64::from(self.iterations))),
             field("converged", HostValue::Bool(self.converged)),
             field(
@@ -944,7 +1359,7 @@ impl CalibrationReport {
                             HostValue::Struct(vec![
                                 field("view_id", HostValue::Int(i64::from(v.view_id))),
                                 field("tag", HostValue::Int(i64::from(v.tag))),
-                                field("rms_px", HostValue::Float(v.rms_px)),
+                                field("rms_px", float(v.rms_px)),
                             ])
                         })
                         .collect(),
@@ -958,8 +1373,8 @@ impl CalibrationReport {
                     field("counts", counts_value(&self.coverage.counts)),
                 ]),
             ),
-            field("tilt_max_deg", HostValue::Float(self.tilt_max_deg)),
-            field("tilt_spread_deg", HostValue::Float(self.tilt_spread_deg)),
+            field("tilt_max_deg", float(self.tilt_max_deg)),
+            field("tilt_spread_deg", float(self.tilt_spread_deg)),
         ])
     }
 }

@@ -285,18 +285,20 @@ fn calibration_on_every_kind(frames: &[FrameLease], target: CalibrationTarget) {
                 .iter()
                 .map(|frame| {
                     let pyramid = FramePyramid::from_frame(frame.clone());
-                    let (view, coverage, views, _tilt, calibration, _report) = calibration_camera(
-                        &ctx,
-                        &pyramid,
-                        Some(target.clone()),
-                        None,
-                        None,
-                        None,
-                        None,
-                        CalibrationConfig::default(),
-                        &mut state,
-                    )
-                    .unwrap_or_else(|fault| panic!("{name}: calibration.camera: {fault:?}"));
+                    let (view, coverage, views, _tilt, _solving, calibration, ..) =
+                        calibration_camera(
+                            &ctx,
+                            &pyramid,
+                            Some(target.clone()),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            CalibrationConfig::default(),
+                            &mut state,
+                        )
+                        .unwrap_or_else(|fault| panic!("{name}: calibration.camera: {fault:?}"));
                     ((*view).clone(), (*coverage).clone(), views, calibration)
                 })
                 .collect::<Vec<_>>()

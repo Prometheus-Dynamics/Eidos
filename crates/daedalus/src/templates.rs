@@ -115,7 +115,27 @@ pub mod ports {
     /// Output: the dense reconstruction's status (`eidos:dense_status`);
     /// only with the dense reconstruction.
     pub const DENSE_STATUS: &str = "dense_status";
+    /// Input: a calibration solve (`int`, held): a new value starts one.
+    pub const SOLVE: &str = "solve";
+    /// Input: a calibration capture (`int`, held): a new value keeps the
+    /// frame's keepable views.
+    pub const CAPTURE: &str = "capture";
+    /// Input: a calibration reset (`int`, held): a new value drops every view.
+    pub const RESET: &str = "reset";
+    /// Input: calibration views to drop (`eidos:calibration_view_ids`, held).
+    pub const DROP_VIEWS: &str = "drop_views";
+    /// Output: the calibration's per-frame state, JSON text (`str`).
+    pub const FRAME_JSON: &str = "frame_json";
+    /// Output: a finished calibration solve's report and calibration, JSON
+    /// text (`str`).
+    pub const RESULT_JSON: &str = "result_json";
+    /// Output: the calibration preview frame (`styx:frame`); only with
+    /// [`super::CalibrationTemplate::preview`].
+    pub const PREVIEW: &str = "preview";
 }
+
+mod calibration;
+pub use calibration::{CalibrationTemplate, calibration_document, calibration_graph};
 
 /// Why a template could not be built.
 #[derive(Debug, thiserror::Error)]

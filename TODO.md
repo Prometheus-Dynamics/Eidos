@@ -26,6 +26,7 @@ Round 2 of 2026-12-04 (PIN-PAIR-2): Styx b6296888 with Daedalus 826cbeca and Lem
 Round 3 of 2026-12-05: Styx 5412e898 (Lemnos 16b8e448), Daedalus 826cbeca unchanged; pins only, no Eidos source changed.
 
 Next, in order:
+- CALIB-SESSION (2026-12-05): real calibration from the board for the calibration page: `calibration.camera` with the solve off the frame path, counters for commands, manual capture, board corners and a same-frame preview, FOV and mean error in the report, no NaN; `templates::calibration_graph`; host calls in `docs/calibration-session.md`. Done on the Eidos side; the board calls are the host's. The detection rate on Raze is measured when a board slot is given.
 - LIVE-GRAPH: what the plugin needs for the live camera graph (Styx camera -> `daedalusd` -> the Eidos plugin, zero-copy `styx:frame`), as the consumer names it.
 
 Open from 2026-11-29, in order:

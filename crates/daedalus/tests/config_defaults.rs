@@ -624,7 +624,11 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         ids::CALIBRATION_CAMERA,
-        &[("lens_model", r#"{"type":"String","value":"auto"}"#)],
+        &[
+            ("capture_mode", r#"{"type":"String","value":"auto"}"#),
+            ("lens_model", r#"{"type":"String","value":"auto"}"#),
+            ("preview", r#"{"type":"Bool","value":false}"#),
+        ],
     ),
 ];
 

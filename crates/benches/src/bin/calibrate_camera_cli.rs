@@ -375,6 +375,7 @@ fn run() -> BoxResult<()> {
     let args = parse_args()?;
     let config = CalibrationConfig {
         lens_model: args.lens,
+        ..CalibrationConfig::default()
     };
     let spec = spec_of(&args.target).map_err(|e| format!("{e:?}"))?;
     let prior: Option<CameraPrior> = match &args.prior {
@@ -431,7 +432,7 @@ fn run() -> BoxResult<()> {
                     .map_err(|e| format!("{e:?}"))?
             }
         };
-        let view = judge_views(&mut session, &found);
+        let (view, _) = judge_views(&mut session, &found, true);
         seen += 1;
         if view.accepted {
             kept += 1;
@@ -463,7 +464,7 @@ fn run() -> BoxResult<()> {
     match session.solve() {
         Ok(solution) => {
             let camera = camera_of(&solution, args.width, args.height);
-            let report = report_of(&solution);
+            let report = report_of(&solution, args.width, args.height);
             let k = solution.calibration.intrinsics;
             let d = solution.calibration.distortion;
             println!(

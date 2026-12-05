@@ -279,6 +279,11 @@ mod copy_nodes {
         "eidos_copy:known_tag_poses",
         KnownTagPoses
     );
+    clone_copy_node!(
+        copy_calibration_view_ids,
+        "eidos_copy:calibration_view_ids",
+        crate::calibration::CalibrationViewIds
+    );
 }
 
 pub(crate) const COPY_NODES: &[&NodeRecord] = &[
@@ -298,4 +303,5 @@ pub(crate) const COPY_NODES: &[&NodeRecord] = &[
     &copy_nodes::COPY_CAMERA_CALIBRATION_NODE,
     &copy_nodes::COPY_CAMERA_EXTRINSICS_NODE,
     &copy_nodes::COPY_KNOWN_TAG_POSES_NODE,
+    &copy_nodes::COPY_CALIBRATION_VIEW_IDS_NODE,
 ];

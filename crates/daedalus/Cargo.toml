@@ -41,6 +41,9 @@ eidos-reconstruction = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true
 serde.workspace = true
+# The host-facing JSON outputs (`calibration.camera`'s `frame_json` and
+# `result_json`): non-finite floats are written as null.
+serde_json.workspace = true
 styx-daedalus = { workspace = true, features = ["daedalus"] }
 styx-format = { workspace = true, features = ["std"] }
 styx-frame = { workspace = true, features = ["std"] }
@@ -49,7 +52,6 @@ thiserror.workspace = true
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
-serde_json = { version = "1.0.151", default-features = false, features = ["alloc"] }
 daedalus = { workspace = true, features = ["std", "runner", "alloc-probe"] }
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 

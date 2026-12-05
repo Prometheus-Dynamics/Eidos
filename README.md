@@ -267,6 +267,7 @@ frames and the proven targets.
 
 - [Image operations competitive parity work board](docs/image-ops-roadmap.md): authoritative OpenCV 5/image-rs scope, remaining counts, execution order, and benchmark evidence
 - [docs/daedalus.md](docs/daedalus.md): Eidos as Daedalus graph nodes (optional `daedalus` feature): node catalog, type keys, parameters, templates
+- [docs/calibration-session.md](docs/calibration-session.md): a camera calibration session on a board: the host calls and payloads over the calibration graph
 - [docs/scope.md](docs/scope.md): what belongs in Eidos and what does not, with examples
 - [docs/depth.md](docs/depth.md): dense depth: plane-sweep stereo with SGM for a moving camera, depth consistency, and rectified SGBM and BM with OpenCV's semantics
 - [docs/mapping.md](docs/mapping.md), [docs/reconstruction.md](docs/reconstruction.md), [docs/pose.md](docs/pose.md), [docs/stereo.md](docs/stereo.md), [docs/rig.md](docs/rig.md), [docs/calibration-boards.md](docs/calibration-boards.md): the mapper, TSDF meshing, tag pose, stereo, rigs and calibration targets
