@@ -4,7 +4,7 @@
 //!   preview renderer (quads, corner indices `0..3`, `#<id>` badges, and
 //!   optional 3D XYZ RGB pose axes projected through full `CameraCalibration`).
 //! - [`APRILTAG_POSE_NODE`] (`eidos:detectors.apriltag_pose`): unified
-//!   fiducial detector, 6-DOF tag pose, optional multi-tag camera/robot pose,
+//!   fiducial detector, 6-DOF tag pose, optional multi-tag camera/rig pose,
 //!   and single-pass annotated preview frame, with a live-patchable `family`
 //!   dropdown enum (`apriltag_36h11`, `apriltag_16h5`, `apriltag_25h9`,
 //!   `apriltag_36h10`, `aruco_4x4_50`, ...).
@@ -315,7 +315,7 @@ pub struct AprilTagPoseConfig {
         unit = "m",
         label = "Tag size",
         group = "Pose",
-        description = "Physical black-square edge length of the tag, in metres (0.1651 m = 6.5 in FRC AprilTag)."
+        description = "Physical black-square edge length of the tag, in metres (the default, 0.1651 m, is a 6.5 in tag)."
     )]
     pub tag_size_m: f64,
     #[port(
@@ -693,7 +693,7 @@ fn quat_xyzw_from_rot_f32(m: &[[f32; 3]; 3]) -> [f32; 4] {
 }
 
 /// Unified AprilTag/ArUco detector + 6-DOF tag pose + optional multi-tag
-/// camera/robot pose + single-pass annotated preview node.
+/// camera/rig pose + single-pass annotated preview node.
 #[node(
     id = "eidos:detectors.apriltag_pose",
     summary = "Unified dropdown-ready AprilTag/ArUco detector, 6-DOF pose estimator, and single-pass annotated preview",
@@ -1086,7 +1086,7 @@ pub fn apriltag_pose(
         (pos, sol)
     };
 
-    // 4. Optional multi-tag camera/robot pose in Field/Tag space when `known_tags` is wired.
+    // 4. Optional multi-tag camera/rig pose in the known tags' reference frame when `known_tags` is wired.
     let camera_pose = if let Some(known) = known_tags
         && calibrated
         && !detections.detections.items.is_empty()

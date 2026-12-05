@@ -584,7 +584,7 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
         assert_eq!(plugin_r4, expected_r4, "live-patched blur r=4 mismatch");
     }
 
-    // 7. Cross-kind internal plugin interop (HeliOS Seam 5 overlay + pose):
+    // 7. Cross-kind internal plugin interop (overlay + pose, as a host pipeline wires them):
     //    `eidos:detectors.aruco` (detector group) fans out `eidos:detections`
     //    via zero-copy `hand_inside` to BOTH `eidos:draw.detections` (catalog
     //    op emitting burned-in `styx:frame`) AND `eidos:aruco.pose` (static
@@ -818,7 +818,7 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
     //     verifies single-pass annotated preview overlay (quads, corner indices
     //     0..3, `#id` badges, 3D axes), structured 6-DOF `TagPoses` (including
     //     `pose_3d`, `reprojection_error`, `decision_margin`, `family`, `corners`),
-    //     multi-tag Field/Robot `camera_pose`, live family switching, and
+    //     multi-tag `camera_pose` in the known tags' frame, live family switching, and
     //     `threads = 2` (`BandExecutor`) parity.
     {
         let scene_36h11 = Arc::new(common::marker_scene(
