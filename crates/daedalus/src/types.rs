@@ -13,11 +13,11 @@
 //! | `eidos:rejected_markers` | [`RejectedMarkers`] | structured |
 //! | `eidos:refined_corners` | [`RefinedCorners`] | structured |
 //! | `eidos:tag_poses` | [`TagPoses`] | structured |
-//! | `eidos:tag_pose_solutions` | [`TagPoseSolutions`] | structured; `status` is `calibrated`, `uncalibrated` or `image_size_mismatch` |
+//! | `eidos:tag_pose_solutions` | [`TagPoseSolutions`] | structured; `status` is the enum `uncalibrated`, `calibrated`, `image_size_mismatch` |
 //! | `eidos:known_tag_poses` | [`KnownTagPoses`] | structured; graph constants deserialize into it |
 //! | `eidos:camera_calibration` | [`CameraCalibration`] | structured; graph constants deserialize into it |
 //! | `eidos:camera_extrinsics` | [`CameraExtrinsics`] | structured; graph constants deserialize into it |
-//! | `eidos:multi_tag_pose` | [`MultiTagPose`] | structured; `status` is `calibrated`, `uncalibrated` or `image_size_mismatch` |
+//! | `eidos:multi_tag_pose` | [`MultiTagPose`] | structured; `status` is the enum `uncalibrated`, `calibrated`, `image_size_mismatch` |
 //! | `eidos:bytes` | [`Bytes`] | opaque; inspected as its length |
 //! | `eidos:lut` | [`LookupTable`] | opaque; inspected as its table |
 //! | `eidos:draw_primitives` | [`DrawPrimitives`] | opaque; inspected as its count |
@@ -29,9 +29,13 @@
 //! | `eidos:sim3_graph` | [`Sim3Graph`] | structured; keyframe similarities, edges and anchors |
 //! | `eidos:sim3_solution` | [`Sim3Solution`] | structured; the corrected similarities and the solve's report |
 //!
-//! Structured types describe their fields in their `TypeExpr`, and their
-//! `ToValue` matches it; host inspection (`HostGraph::inspect_payload`)
-//! shows them field by field. The opaque types get a value serializer that
+//! A structured type with a wire form (the types a plugin's boundary carries)
+//! has a `TypeExpr` that describes that form's bytes exactly, field for field
+//! (`u32`s as `u32`, fixed arrays as tuples, enums as their `u32` index): it
+//! is what a host's codec, daedalusd's among them, writes and reads. Host
+//! inspection (`to_host_value`, `HostGraph::inspect_payload`) is a separate,
+//! friendlier view of the same value (names for enums, derived angles). The
+//! opaque types get a value serializer that
 //! reports what they hold, never the pixels. The catalog nodes' other kinds
 //! are Eidos values registered under their own keys
 //! ([`crate::catalog::type_key`]).
@@ -267,6 +271,14 @@ pub(crate) const STRING_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::String);
 pub(crate) const FLOAT_LIST_TYPE: TypeExpr = TypeExpr::List(&FLOAT_TYPE);
 pub(crate) const INT_LIST_TYPE: TypeExpr = TypeExpr::List(&INT_TYPE);
 pub(crate) const STRING_LIST_TYPE: TypeExpr = TypeExpr::List(&STRING_TYPE);
+// The scalars a packed wire form writes as they are: a type expression names
+// the width its bytes have, so a host's codec reads what the plugin wrote.
+pub(crate) const U8_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::U8);
+pub(crate) const U32_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::U32);
+pub(crate) const I32_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::I32);
+pub(crate) const F32_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::F32);
+pub(crate) const USIZE_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::USize);
+pub(crate) const F32_LIST_TYPE: TypeExpr = TypeExpr::List(&F32_TYPE);
 
 macro_rules! field_def {
     ($name:expr, $ty:expr) => {
@@ -278,21 +290,8 @@ macro_rules! field_def {
 }
 pub(crate) use field_def;
 
-const INT_POINT_TYPE: TypeExpr =
-    TypeExpr::Struct(&[field_def!("x", INT_TYPE), field_def!("y", INT_TYPE)]);
 const FLOAT_POINT_TYPE: TypeExpr =
     TypeExpr::Struct(&[field_def!("x", FLOAT_TYPE), field_def!("y", FLOAT_TYPE)]);
-const INT_CORNERS_TYPE: TypeExpr = TypeExpr::List(&INT_POINT_TYPE);
-const FLOAT_CORNERS_TYPE: TypeExpr = TypeExpr::List(&FLOAT_POINT_TYPE);
-
-const DETECTION_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("id", INT_TYPE),
-    field_def!("family", STRING_TYPE),
-    field_def!("rotation", INT_TYPE),
-    field_def!("hamming_distance", INT_TYPE),
-    field_def!("decision_margin", FLOAT_TYPE),
-    field_def!("corners", INT_CORNERS_TYPE),
-]);
 
 fn int_corners(quad: &ArucoQuad) -> HostValue {
     HostValue::List(
@@ -359,12 +358,7 @@ fn detection_value_with(
 
 impl Typed for Quads {
     const KEY: TypeKey = TypeKey::new(QUADS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame_width", INT_TYPE),
-        field_def!("frame_height", INT_TYPE),
-        field_def!("quads", TypeExpr::List(&INT_CORNERS_TYPE)),
-        field_def!("subpixel", TypeExpr::List(&FLOAT_CORNERS_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::QUADS_EXPR;
 }
 
 impl Quads {
@@ -383,13 +377,7 @@ impl Quads {
 
 impl Typed for Detections {
     const KEY: TypeKey = TypeKey::new(DETECTIONS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("frame_width", INT_TYPE),
-        field_def!("frame_height", INT_TYPE),
-        field_def!("family", STRING_TYPE),
-        field_def!("detections", TypeExpr::List(&DETECTION_TYPE)),
-        field_def!("subpixel", TypeExpr::List(&FLOAT_CORNERS_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::DETECTIONS_EXPR;
 }
 
 impl Detections {
@@ -417,15 +405,9 @@ impl Detections {
     }
 }
 
-const REJECTED_MARKER_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("index", INT_TYPE),
-    field_def!("reason", STRING_TYPE),
-    field_def!("detection", DETECTION_TYPE),
-]);
-
 impl Typed for RejectedMarkers {
     const KEY: TypeKey = TypeKey::new(REJECTED_MARKERS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::List(&REJECTED_MARKER_TYPE);
+    const EXPR: TypeExpr = crate::wire_forms::REJECTED_MARKERS_EXPR;
 }
 
 impl RejectedMarkers {
@@ -445,14 +427,9 @@ impl RejectedMarkers {
     }
 }
 
-const REFINED_CORNER_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("refined", BOOL_TYPE),
-    field_def!("corners", FLOAT_CORNERS_TYPE),
-]);
-
 impl Typed for RefinedCorners {
     const KEY: TypeKey = TypeKey::new(REFINED_CORNERS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::List(&REFINED_CORNER_ITEM_TYPE);
+    const EXPR: TypeExpr = crate::wire_forms::REFINED_CORNERS_EXPR;
 }
 
 impl RefinedCorners {
@@ -485,33 +462,6 @@ impl RefinedCorners {
     }
 }
 
-const EULER_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("roll", FLOAT_TYPE),
-    field_def!("pitch", FLOAT_TYPE),
-    field_def!("yaw", FLOAT_TYPE),
-]);
-
-const POSE_3D_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("translation", VEC3_TYPE),
-    field_def!("quaternion", QUAT_TYPE),
-    field_def!("euler_rad", EULER_TYPE),
-    field_def!("euler_deg", EULER_TYPE),
-]);
-
-const TAG_POSE_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("id", INT_TYPE),
-    field_def!("family", STRING_TYPE),
-    field_def!("corners", FLOAT_CORNERS_TYPE),
-    field_def!("translation", FLOAT_LIST_TYPE),
-    field_def!("rotation", FLOAT_LIST_TYPE),
-    field_def!("pose_3d", POSE_3D_TYPE),
-    field_def!("reprojection_error", FLOAT_TYPE),
-    field_def!("ambiguity", FLOAT_TYPE),
-    field_def!("decision_margin", FLOAT_TYPE),
-    // Optional for older producers: empty when not given.
-    field_def!("covariance", FLOAT_LIST_TYPE),
-]);
-
 /// Intrinsic ZYX (roll-X, pitch-Y, yaw-Z) Euler angles in radians from a unit
 /// quaternion stored as `[x, y, z, w]`.
 pub fn euler_from_quat_xyzw(q: [f32; 4]) -> [f64; 3] {
@@ -529,7 +479,7 @@ pub fn euler_from_quat_xyzw(q: [f32; 4]) -> [f64; 3] {
 
 impl Typed for TagPoses {
     const KEY: TypeKey = TypeKey::new(TAG_POSES_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::List(&TAG_POSE_ITEM_TYPE);
+    const EXPR: TypeExpr = crate::wire_forms::TAG_POSES_EXPR;
 }
 
 impl TagPoses {
@@ -1452,23 +1402,8 @@ fn status_value(status: eidos_calibration::CalibrationStatus) -> HostValue {
     HostValue::Text(status.name().to_owned())
 }
 
-const CAMERA_SIGMA_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("fx", FLOAT_TYPE),
-    field_def!("fy", FLOAT_TYPE),
-    field_def!("cx", FLOAT_TYPE),
-    field_def!("cy", FLOAT_TYPE),
-    field_def!("distortion", FLOAT_LIST_TYPE),
-]);
-
-const CAMERA_UNCERTAINTY_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("kind", STRING_TYPE),
-    field_def!("rms_px", FLOAT_TYPE),
-    field_def!("views", INT_TYPE),
-    field_def!("sigma", CAMERA_SIGMA_TYPE),
-    field_def!("covariance", FLOAT_LIST_TYPE),
-]);
-
-/// The type of a [`CameraPrior`] (`prior`, and `eidos:camera_prior`).
+/// The type of a [`CameraPrior`] (`prior`, and `eidos:camera_prior`): its
+/// wire form's bytes, the sizes as the `u32`s they are.
 pub(crate) const CAMERA_PRIOR_TYPE: TypeExpr = TypeExpr::Struct(&[
     field_def!("fx", FLOAT_TYPE),
     field_def!("fy", FLOAT_TYPE),
@@ -1480,8 +1415,8 @@ pub(crate) const CAMERA_PRIOR_TYPE: TypeExpr = TypeExpr::Struct(&[
     field_def!("k4", FLOAT_TYPE),
     field_def!("p1", FLOAT_TYPE),
     field_def!("p2", FLOAT_TYPE),
-    field_def!("width", INT_TYPE),
-    field_def!("height", INT_TYPE),
+    field_def!("width", U32_TYPE),
+    field_def!("height", U32_TYPE),
     field_def!("sigma", FLOAT_TYPE),
     field_def!("sigma_principal", FLOAT_TYPE),
     field_def!("sigma_distortion", FLOAT_TYPE),
@@ -1489,26 +1424,7 @@ pub(crate) const CAMERA_PRIOR_TYPE: TypeExpr = TypeExpr::Struct(&[
 
 impl Typed for CameraCalibration {
     const KEY: TypeKey = TypeKey::new(CAMERA_CALIBRATION_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("lens", STRING_TYPE),
-        field_def!("fx", FLOAT_TYPE),
-        field_def!("fy", FLOAT_TYPE),
-        field_def!("cx", FLOAT_TYPE),
-        field_def!("cy", FLOAT_TYPE),
-        field_def!("skew", FLOAT_TYPE),
-        field_def!("k1", FLOAT_TYPE),
-        field_def!("k2", FLOAT_TYPE),
-        field_def!("k3", FLOAT_TYPE),
-        field_def!("k4", FLOAT_TYPE),
-        field_def!("k5", FLOAT_TYPE),
-        field_def!("k6", FLOAT_TYPE),
-        field_def!("p1", FLOAT_TYPE),
-        field_def!("p2", FLOAT_TYPE),
-        field_def!("width", INT_TYPE),
-        field_def!("height", INT_TYPE),
-        field_def!("uncertainty", CAMERA_UNCERTAINTY_TYPE),
-        field_def!("prior", CAMERA_PRIOR_TYPE),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::CAMERA_CALIBRATION_EXPR;
 }
 
 /// The prior as a value; an absent one has no focal lengths (the defaults
@@ -1618,24 +1534,9 @@ impl CameraExtrinsics {
     }
 }
 
-const TAG_POSE_SOLUTION_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("id", INT_TYPE),
-    field_def!("best", POSE_TYPE),
-    field_def!("best_error_px", FLOAT_TYPE),
-    field_def!("has_alternative", BOOL_TYPE),
-    field_def!("alternative", POSE_TYPE),
-    field_def!("alternative_error_px", FLOAT_TYPE),
-    field_def!("ambiguity", FLOAT_TYPE),
-    field_def!("covariance", FLOAT_LIST_TYPE),
-    field_def!("alternative_covariance", FLOAT_LIST_TYPE),
-]);
-
 impl Typed for TagPoseSolutions {
     const KEY: TypeKey = TypeKey::new(TAG_POSE_SOLUTIONS_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("status", STRING_TYPE),
-        field_def!("tags", TypeExpr::List(&TAG_POSE_SOLUTION_ITEM_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::TAG_POSE_SOLUTIONS_EXPR;
 }
 
 /// A covariance as 36 row-major values, empty when there is none.
@@ -1694,8 +1595,9 @@ impl TagPoseSolutions {
     }
 }
 
+/// A known tag as its wire form writes it: the id is the `u32` it is.
 const KNOWN_TAG_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("id", INT_TYPE),
+    field_def!("id", U32_TYPE),
     field_def!("side", FLOAT_TYPE),
     field_def!("reference_from_tag", POSE_TYPE),
     field_def!("placement_covariance", TypeExpr::Optional(&FLOAT_LIST_TYPE)),
@@ -1745,33 +1647,9 @@ impl KnownTagPoses {
     }
 }
 
-const MULTI_TAG_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("id", INT_TYPE),
-    field_def!("inlier", BOOL_TYPE),
-    field_def!("rms_px", FLOAT_TYPE),
-    field_def!("camera_from_tag", POSE_TYPE),
-    field_def!("single", POSE_TYPE),
-    field_def!("single_error_px", FLOAT_TYPE),
-    field_def!("single_ambiguity", FLOAT_TYPE),
-]);
-
 impl Typed for MultiTagPose {
     const KEY: TypeKey = TypeKey::new(MULTI_TAG_POSE_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("status", STRING_TYPE),
-        field_def!("valid", BOOL_TYPE),
-        field_def!("camera_from_reference", POSE_TYPE),
-        field_def!("reference_from_camera", POSE_TYPE),
-        field_def!("has_rig", BOOL_TYPE),
-        field_def!("reference_from_rig", POSE_TYPE),
-        field_def!("rms_px", FLOAT_TYPE),
-        field_def!("inlier_tags", INT_TYPE),
-        field_def!("ambiguity", FLOAT_TYPE),
-        field_def!("unknown_tags", INT_TYPE),
-        field_def!("unsolved_tags", INT_TYPE),
-        field_def!("tags", TypeExpr::List(&MULTI_TAG_ITEM_TYPE)),
-        field_def!("covariance", FLOAT_LIST_TYPE),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::MULTI_TAG_POSE_EXPR;
 }
 
 impl MultiTagPose {

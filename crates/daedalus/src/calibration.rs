@@ -60,9 +60,9 @@ use crate::mapping::LensSetting;
 use crate::pyramid::FramePyramid;
 use crate::support::{frame_size, node_error};
 use crate::types::{
-    BOOL_TYPE, CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty,
-    FLOAT_LIST_TYPE, FLOAT_TYPE, INT_LIST_TYPE, INT_TYPE, KnownTagPoses, STRING_LIST_TYPE,
-    STRING_TYPE, UncertaintyKind, field, field_def, literal_opt_field, prior_value,
+    CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty, FLOAT_TYPE,
+    INT_LIST_TYPE, INT_TYPE, KnownTagPoses, STRING_TYPE, UncertaintyKind, field, field_def,
+    literal_opt_field, prior_value,
 };
 use worker::{Finished, SolveWorker};
 
@@ -1189,18 +1189,7 @@ fn optional_text(value: &Option<String>) -> HostValue {
 
 impl Typed for CalibrationFrameView {
     const KEY: TypeKey = TypeKey::new(CALIBRATION_VIEW_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("detected", BOOL_TYPE),
-        field_def!("targets", INT_TYPE),
-        field_def!("corner_count", INT_TYPE),
-        field_def!("accepted", BOOL_TYPE),
-        field_def!("acceptable", BOOL_TYPE),
-        field_def!("accepted_count", INT_TYPE),
-        field_def!("view_id", TypeExpr::Optional(&INT_TYPE)),
-        field_def!("cells_added", INT_TYPE),
-        field_def!("sharpness", FLOAT_TYPE),
-        field_def!("reason", TypeExpr::Optional(&STRING_TYPE)),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::CALIBRATION_FRAME_VIEW_EXPR;
 }
 
 impl CalibrationFrameView {
@@ -1236,17 +1225,9 @@ fn counts_value(counts: &[Vec<u32>]) -> HostValue {
     )
 }
 
-const INT_GRID_TYPE: TypeExpr = TypeExpr::List(&INT_LIST_TYPE);
-
-const CALIBRATION_COVERAGE_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("grid", INT_TYPE),
-    field_def!("cells", INT_TYPE),
-    field_def!("counts", INT_GRID_TYPE),
-]);
-
 impl Typed for CalibrationCoverage {
     const KEY: TypeKey = TypeKey::new(CALIBRATION_COVERAGE_TYPE_KEY);
-    const EXPR: TypeExpr = CALIBRATION_COVERAGE_TYPE;
+    const EXPR: TypeExpr = crate::wire_forms::CALIBRATION_COVERAGE_EXPR;
 }
 
 impl CalibrationCoverage {
@@ -1259,44 +1240,9 @@ impl CalibrationCoverage {
     }
 }
 
-const VIEW_RMS_TYPE: TypeExpr = TypeExpr::Struct(&[
-    field_def!("view_id", INT_TYPE),
-    field_def!("tag", INT_TYPE),
-    field_def!("rms_px", FLOAT_TYPE),
-]);
-
 impl Typed for CalibrationReport {
     const KEY: TypeKey = TypeKey::new(CALIBRATION_REPORT_TYPE_KEY);
-    const EXPR: TypeExpr = TypeExpr::Struct(&[
-        field_def!("pass", BOOL_TYPE),
-        field_def!("reasons", STRING_LIST_TYPE),
-        field_def!("error", TypeExpr::Optional(&STRING_TYPE)),
-        field_def!("lens", STRING_TYPE),
-        field_def!("lens_source", STRING_TYPE),
-        field_def!("width", INT_TYPE),
-        field_def!("height", INT_TYPE),
-        field_def!("fx", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("fy", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("cx", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("cy", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("distortion", FLOAT_LIST_TYPE),
-        field_def!("fov_horizontal_deg", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("fov_vertical_deg", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("fov_diagonal_deg", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("views", INT_TYPE),
-        field_def!("rms_px", FLOAT_TYPE),
-        field_def!("mean_px", FLOAT_TYPE),
-        field_def!("held_out_px", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("focal_sigma", TypeExpr::Optional(&FLOAT_TYPE)),
-        field_def!("principal_sigma_px", TypeExpr::Optional(&FLOAT_LIST_TYPE)),
-        field_def!("focal_asymmetry", FLOAT_TYPE),
-        field_def!("iterations", INT_TYPE),
-        field_def!("converged", BOOL_TYPE),
-        field_def!("per_view", TypeExpr::List(&VIEW_RMS_TYPE)),
-        field_def!("coverage", CALIBRATION_COVERAGE_TYPE),
-        field_def!("tilt_max_deg", FLOAT_TYPE),
-        field_def!("tilt_spread_deg", FLOAT_TYPE),
-    ]);
+    const EXPR: TypeExpr = crate::wire_forms::CALIBRATION_REPORT_EXPR;
 }
 
 impl CalibrationReport {

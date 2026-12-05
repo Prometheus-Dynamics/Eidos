@@ -1,13 +1,29 @@
 //! Packed little-endian [`daedalus_types::WireForm`] implementations for Eidos
 //! boundary types crossing the `daedalus-loader` plugin boundary (`A7`).
 //!
+//! A keyed type's form and its type expression (`Typed::EXPR`) are one
+//! description of the same bytes: the expression of each type with a form is
+//! declared here, beside the form, and a host's codec built from it
+//! (daedalusd's `WireCodec::structured`) writes and reads exactly what the
+//! form does. The `expression_codec` test walks every keyed type the plugin
+//! declares and holds it to that.
+//!
 //! Every decoder is total: malformed, truncated, or out-of-range tags return
 //! `None` without panicking or over-allocating.
 
 mod calibration;
+#[cfg(test)]
+mod expression_codec;
 mod pose;
 
-use daedalus_types::WireForm;
+pub(crate) use calibration::{
+    CALIBRATION_COVERAGE_EXPR, CALIBRATION_FRAME_VIEW_EXPR, CALIBRATION_REPORT_EXPR,
+};
+pub(crate) use pose::{
+    CAMERA_CALIBRATION_EXPR, MULTI_TAG_POSE_EXPR, TAG_POSE_SOLUTIONS_EXPR, TAG_POSES_EXPR,
+};
+
+use daedalus_types::{TypeExpr, Variant, WireForm};
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, MarkerRejectReason, PointF, PointI,
     RefinedCorners as InnerRefinedCorners, RefinedQuad, RejectedMarker,
@@ -16,7 +32,9 @@ use eidos_core::FrameLeaseCompat;
 
 use crate::support::frame_size;
 use crate::types::{
-    Bytes, Detections, LookupTable, Mask, PyramidPlacement, Quads, RefinedCorners, RejectedMarkers,
+    BOOL_TYPE, Bytes, Detections, F32_LIST_TYPE, F32_TYPE, I32_TYPE, LookupTable, Mask,
+    PyramidPlacement, Quads, RefinedCorners, RejectedMarkers, STRING_TYPE, U8_TYPE, U32_TYPE,
+    USIZE_TYPE, field_def,
 };
 
 pub(super) struct Writer<'a> {
@@ -149,9 +167,83 @@ pub(super) fn read_vec_capped<T>(
     Some(out)
 }
 
+// The type expressions of the forms below. Each describes its form's bytes
+// exactly, field for field, so a host that builds a codec from the expression
+// (daedalusd) reads what the plugin wrote and writes what it reads: a number
+// is its own width, a fixed array a tuple, a `Vec` a list (a `u32` count),
+// an `Option` an optional (a presence byte), an enum its `u32` index.
+// `expression_codec`'s test holds every keyed type to that.
+
+const POINT_I32: TypeExpr =
+    TypeExpr::Struct(&[field_def!("x", I32_TYPE), field_def!("y", I32_TYPE)]);
+const POINT_F32: TypeExpr =
+    TypeExpr::Struct(&[field_def!("x", F32_TYPE), field_def!("y", F32_TYPE)]);
+const CORNERS_I32: [TypeExpr; 4] = [POINT_I32; 4];
+const CORNERS_F32: [TypeExpr; 4] = [POINT_F32; 4];
+/// An [`ArucoQuad`]: its four integer corners.
+const QUAD: TypeExpr = TypeExpr::Struct(&[field_def!("corners", TypeExpr::Tuple(&CORNERS_I32))]);
+/// A [`RefinedQuad`]: its four sub-pixel corners and whether they were refined.
+const REFINED_QUAD: TypeExpr = TypeExpr::Struct(&[
+    field_def!("corners", TypeExpr::Tuple(&CORNERS_F32)),
+    field_def!("refined", BOOL_TYPE),
+]);
+/// An [`ArucoDetection2d`].
+const DETECTION: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", U32_TYPE),
+    field_def!("rotation", U8_TYPE),
+    field_def!("hamming_distance", U8_TYPE),
+    field_def!("quad", QUAD),
+]);
+const fn unit(name: &'static str) -> Variant {
+    Variant {
+        name,
+        payload: None,
+    }
+}
+/// A [`MarkerRejectReason`], by its index in [`reason_index`]'s order.
+const REJECT_REASON: TypeExpr = TypeExpr::Enum(&[
+    unit("NotConvex"),
+    unit("PerimeterTooSmall"),
+    unit("CornersTooClose"),
+    unit("TooManyOffFrameCells"),
+    unit("TooManyCorrections"),
+    unit("UnknownMarker"),
+    unit("LowContrast"),
+    unit("BorderNotDark"),
+    unit("PayloadMismatch"),
+]);
+
+/// `eidos:quads`.
+pub(crate) const QUADS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("frame_width", U32_TYPE),
+    field_def!("frame_height", U32_TYPE),
+    field_def!("quads", TypeExpr::List(&QUAD)),
+    field_def!("subpixel", TypeExpr::List(&REFINED_QUAD)),
+]);
+/// `eidos:detections`.
+pub(crate) const DETECTIONS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("frame_width", U32_TYPE),
+    field_def!("frame_height", U32_TYPE),
+    field_def!("marker_cells", U8_TYPE),
+    field_def!("detections", TypeExpr::List(&DETECTION)),
+    field_def!("subpixel", TypeExpr::List(&REFINED_QUAD)),
+    field_def!("family", STRING_TYPE),
+    field_def!("decision_margins", F32_LIST_TYPE),
+]);
+const REJECTED_MARKER: TypeExpr = TypeExpr::Struct(&[
+    field_def!("index", USIZE_TYPE),
+    field_def!("reason", REJECT_REASON),
+    field_def!("detection", DETECTION),
+]);
+/// `eidos:rejected_markers`.
+pub(crate) const REJECTED_MARKERS_EXPR: TypeExpr = TypeExpr::List(&REJECTED_MARKER);
+/// `eidos:refined_corners`.
+pub(crate) const REFINED_CORNERS_EXPR: TypeExpr = TypeExpr::List(&REFINED_QUAD);
+
 const QUAD_BYTES: usize = 4 * 8;
 const DETECTION_BYTES: usize = 4 + 1 + 1 + QUAD_BYTES;
 const REFINED_QUAD_BYTES: usize = 4 * 8 + 1;
+const REJECTED_MARKER_BYTES: usize = 8 + 4 + DETECTION_BYTES;
 
 fn write_quad(w: &mut Writer<'_>, q: &ArucoQuad) {
     for c in q.corners {
@@ -207,7 +299,7 @@ fn read_detection(r: &mut Reader<'_>) -> Option<ArucoDetection2d> {
     })
 }
 
-fn reason_to_u8(reason: MarkerRejectReason) -> u8 {
+fn reason_index(reason: MarkerRejectReason) -> u32 {
     match reason {
         MarkerRejectReason::NotConvex => 0,
         MarkerRejectReason::PerimeterTooSmall => 1,
@@ -221,8 +313,8 @@ fn reason_to_u8(reason: MarkerRejectReason) -> u8 {
     }
 }
 
-fn reason_from_u8(tag: u8) -> Option<MarkerRejectReason> {
-    match tag {
+fn reason_from_index(index: u32) -> Option<MarkerRejectReason> {
+    match index {
         0 => Some(MarkerRejectReason::NotConvex),
         1 => Some(MarkerRejectReason::PerimeterTooSmall),
         2 => Some(MarkerRejectReason::CornersTooClose),
@@ -364,7 +456,7 @@ impl WireForm for Detections {
 
 impl WireForm for RejectedMarkers {
     fn wire_len(&self) -> usize {
-        4 + self.items.len() * (8 + 1 + DETECTION_BYTES)
+        4 + self.items.len() * REJECTED_MARKER_BYTES
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
@@ -372,7 +464,7 @@ impl WireForm for RejectedMarkers {
         w.write_len(self.items.len());
         for item in &self.items {
             w.write(&item.index);
-            w.write_u8(reason_to_u8(item.reason));
+            w.write_u32(reason_index(item.reason));
             write_detection(&mut w, &item.detection);
         }
         w.finish()
@@ -380,9 +472,9 @@ impl WireForm for RejectedMarkers {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
-        let items = read_vec_capped(&mut r, 8 + 1 + DETECTION_BYTES, |r| {
+        let items = read_vec_capped(&mut r, REJECTED_MARKER_BYTES, |r| {
             let index: usize = r.read()?;
-            let reason = reason_from_u8(r.read_u8()?)?;
+            let reason = reason_from_index(r.read_u32()?)?;
             let detection = read_detection(r)?;
             Some(RejectedMarker {
                 index,

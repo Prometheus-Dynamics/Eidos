@@ -290,6 +290,26 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
     plugin
         .join(&mut joined_registry)
         .expect("join full plugin catalog into empty registry");
+    // The loaded plugin declares the types the in-process registry does, each
+    // with the same expression: `wire_forms::expression_codec` walks the
+    // in-process ones, so it walks what a host learns its codecs from.
+    let declared = |registry: &Registry| -> Vec<(String, u64)> {
+        registry
+            .types()
+            .records()
+            .map(|record| {
+                (
+                    record.key.as_str().to_owned(),
+                    record.expr.structural_hash(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        declared(&joined_registry),
+        declared(&static_registry),
+        "the loaded plugin's type declarations are the in-process registry's"
+    );
     let blur = joined_registry
         .entry("eidos:filter.gaussian_blur")
         .expect("eidos:filter.gaussian_blur in loaded plugin");

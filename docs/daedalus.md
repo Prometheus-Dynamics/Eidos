@@ -1621,8 +1621,8 @@ converting.
 | `eidos:detections` | `types::Detections` | structured | `ArucoDetections` (id, rotation, Hamming distance, corners in marker order), their sub-pixel corners (or none) in the same order, and the frame size |
 | `eidos:rejected_markers` | `types::RejectedMarkers` | structured | Each rejected detection, its input index and gate |
 | `eidos:refined_corners` | `types::RefinedCorners` | structured | `RefinedCorners`, parallel to the detections |
-| `eidos:tag_poses` | `types::TagPoses` | structured | Id, translation and rotation quaternion per tag |
-| `eidos:tag_pose_solutions` | `types::TagPoseSolutions` | structured | `status` (`calibrated`, `uncalibrated` or `image_size_mismatch`), and per tag the better pose and the alternative (`{translation: {x, y, z}, rotation: {w, x, y, z}}`), their reprojection errors in pixels, and the ambiguity |
+| `eidos:tag_poses` | `types::TagPoses` | structured | Per tag: id, translation `[x, y, z]` and rotation quaternion `[x, y, z, w]` (`f32`), the optional 6x6 covariance, corners, reprojection error, ambiguity and decision margin; the family |
+| `eidos:tag_pose_solutions` | `types::TagPoseSolutions` | structured | `status` (enum `uncalibrated`, `calibrated`, `image_size_mismatch`), and per tag its corners, the better pose and the optional alternative (`{rotation: 3 rows of 3, translation: {x, y, z}}`) with their reprojection errors in pixels, the ambiguity, and the optional covariances |
 | `eidos:camera_calibration` | `types::CameraCalibration` | structured | Lens model, intrinsics, distortion and image size; graph constants and host pushes |
 | `eidos:camera_extrinsics` | `types::CameraExtrinsics` | structured | `rig_from_camera`, the camera's pose on its rig; graph constants and host pushes |
 | `eidos:camera_prior` | `types::CameraPrior` | structured | The prior of an uncalibrated camera (`prior`, `calibration.camera`'s `prior` input) |
@@ -1632,7 +1632,7 @@ converting.
 | `eidos:calibration_coverage` | `calibration::CalibrationCoverage` | structured | The kept views' corners on the 8 by 8 grid (`counts[row][column]`), and the cells touched |
 | `eidos:calibration_report` | `calibration::CalibrationReport` | structured | A solve's checks (`pass`, `reasons`), the fit's errors and sigmas, per-view errors, the coverage and tilt, or `error` |
 | `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}` with the optional `placement_covariance` (36 values) or `placement_sigma_m` and `placement_sigma_rad`; graph constants deserialize into it |
-| `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status`, whether a pose was found, `camera_from_reference`, `reference_from_camera`, `reference_from_rig` (with `has_rig`), inlier error and count, ambiguity, and each seen tag's own and joint pose |
+| `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status` (enum), whether a pose was found, `camera_from_reference`, `reference_from_camera`, the optional `reference_from_rig`, inlier error and count, ambiguity, each seen tag's own and joint pose, and the optional covariance |
 | `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), the `summary` counts (`count`, `tracked`, `new`, `lost`) and the frame's `image` size |
 | `eidos:image_points` | `types::ImagePoints` | structured | `points` (`{x, y}`) and `image` (`{width, height}`, optional on input; a plain list constant still parses) |
 | `eidos:feature_detector` | `feature_tracks::FeatureDetector` | enum | `shi_tomasi`, `harris` or `fast` |
@@ -1656,9 +1656,16 @@ The Eidos values (`eidos:contours` and the others without a wrapper) are
 registered as foreign types under their keys, each with an inspection
 serializer that summarizes it.
 
-Structured types describe their fields in their `TypeExpr`, and host
-inspection (`HostGraph::inspect_payload`, `inspect_outputs`) shows them field
-by field. The opaque pixel types inspect as their placement plus the
+A structured type that crosses a plugin's boundary has a `TypeExpr` that
+describes its wire form's bytes exactly, field for field: numbers at their own
+width (`u32`, `f32`, ...), fixed arrays as tuples, `Option`s as optionals and
+enums (lens, status, reject reason, uncertainty kind) as their `u32` index
+with named variants. That is what a host's codec built from the expression
+(daedalusd's) writes and reads, so a value a host feeds or takes is the
+plugin's own bytes. `wire_forms::expression_codec`'s test checks it for every
+keyed type the plugin declares. Host inspection (`HostGraph::inspect_payload`,
+`inspect_outputs`) is a separate view of the same value, field by field, with
+names for enums and derived angles. The opaque pixel types inspect as their placement plus the
 foreground pixel count (`eidos:mask`) or run count (`eidos:runs`), never the
 pixels.
 

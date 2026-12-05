@@ -21,7 +21,7 @@
 //! optional is a presence byte and then the value, a list a `u32` count and
 //! then the items).
 
-use daedalus_types::WireForm;
+use daedalus_types::{TypeExpr, WireForm};
 
 use super::{Reader, Writer};
 use crate::aruco::Dictionary;
@@ -29,7 +29,77 @@ use crate::calibration::{
     CalibrationCoverage, CalibrationFrameView, CalibrationReport, CalibrationTarget,
     CalibrationViewIds, TargetKind, ViewRms,
 };
-use crate::types::KnownTagPoses;
+use crate::types::{
+    BOOL_TYPE, FLOAT_LIST_TYPE, FLOAT_TYPE, KnownTagPoses, STRING_LIST_TYPE, STRING_TYPE, U32_TYPE,
+    field_def,
+};
+
+// The outputs' type expressions, byte for byte (see the parent module): the
+// counts and ids are the `u32`s they are. The inputs' expressions
+// (`CalibrationTarget`, `CalibrationViewIds`) stay with their types: their
+// forms are written to those.
+
+const U32_LIST: TypeExpr = TypeExpr::List(&U32_TYPE);
+const OPTIONAL_FLOAT: TypeExpr = TypeExpr::Optional(&FLOAT_TYPE);
+const SIGMA_PAIR: [TypeExpr; 2] = [FLOAT_TYPE; 2];
+/// The principal point's two sigmas, `[x, y]` pixels.
+const SIGMA_PAIR_TYPE: TypeExpr = TypeExpr::Tuple(&SIGMA_PAIR);
+const VIEW_RMS: TypeExpr = TypeExpr::Struct(&[
+    field_def!("view_id", U32_TYPE),
+    field_def!("tag", U32_TYPE),
+    field_def!("rms_px", FLOAT_TYPE),
+]);
+
+/// `eidos:calibration_view`.
+pub(crate) const CALIBRATION_FRAME_VIEW_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("detected", BOOL_TYPE),
+    field_def!("targets", U32_TYPE),
+    field_def!("corner_count", U32_TYPE),
+    field_def!("accepted", BOOL_TYPE),
+    field_def!("acceptable", BOOL_TYPE),
+    field_def!("accepted_count", U32_TYPE),
+    field_def!("view_id", TypeExpr::Optional(&U32_TYPE)),
+    field_def!("cells_added", U32_TYPE),
+    field_def!("sharpness", FLOAT_TYPE),
+    field_def!("reason", TypeExpr::Optional(&STRING_TYPE)),
+]);
+/// `eidos:calibration_coverage`.
+pub(crate) const CALIBRATION_COVERAGE_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("grid", U32_TYPE),
+    field_def!("cells", U32_TYPE),
+    field_def!("counts", TypeExpr::List(&U32_LIST)),
+]);
+/// `eidos:calibration_report`.
+pub(crate) const CALIBRATION_REPORT_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("pass", BOOL_TYPE),
+    field_def!("reasons", STRING_LIST_TYPE),
+    field_def!("error", TypeExpr::Optional(&STRING_TYPE)),
+    field_def!("lens", STRING_TYPE),
+    field_def!("lens_source", STRING_TYPE),
+    field_def!("width", U32_TYPE),
+    field_def!("height", U32_TYPE),
+    field_def!("fx", OPTIONAL_FLOAT),
+    field_def!("fy", OPTIONAL_FLOAT),
+    field_def!("cx", OPTIONAL_FLOAT),
+    field_def!("cy", OPTIONAL_FLOAT),
+    field_def!("distortion", FLOAT_LIST_TYPE),
+    field_def!("fov_horizontal_deg", OPTIONAL_FLOAT),
+    field_def!("fov_vertical_deg", OPTIONAL_FLOAT),
+    field_def!("fov_diagonal_deg", OPTIONAL_FLOAT),
+    field_def!("views", U32_TYPE),
+    field_def!("rms_px", FLOAT_TYPE),
+    field_def!("mean_px", FLOAT_TYPE),
+    field_def!("held_out_px", OPTIONAL_FLOAT),
+    field_def!("focal_sigma", OPTIONAL_FLOAT),
+    field_def!("principal_sigma_px", TypeExpr::Optional(&SIGMA_PAIR_TYPE)),
+    field_def!("focal_asymmetry", FLOAT_TYPE),
+    field_def!("iterations", U32_TYPE),
+    field_def!("converged", BOOL_TYPE),
+    field_def!("per_view", TypeExpr::List(&VIEW_RMS)),
+    field_def!("coverage", CALIBRATION_COVERAGE_EXPR),
+    field_def!("tilt_max_deg", FLOAT_TYPE),
+    field_def!("tilt_spread_deg", FLOAT_TYPE),
+]);
 
 /// Bytes of one id on the wire: an `int` is an `i64`.
 const ID_BYTES: usize = 8;

@@ -2,7 +2,7 @@
 //! calibration and pose boundary types (`TagPoses`, `TagPoseSolutions`,
 //! `MultiTagPose`, `CameraCalibration`, `CameraExtrinsics`, `KnownTagPoses`).
 
-use daedalus_types::WireForm;
+use daedalus_types::{TypeExpr, Typed, Variant, WireForm};
 use eidos_aruco::{
     PoseCovarianceMatrix, TagPose, TagPoseSolution, TagPoseSolutions as InnerTagPoseSolutions,
     TagPoses as InnerTagPoses,
@@ -15,15 +15,168 @@ use eidos_calibration::{
 use super::{Reader, Writer, read_vec_capped};
 use crate::aruco::Lens;
 use crate::types::{
-    CameraCalibration, CameraExtrinsics, CameraPrior, CameraUncertainty, KnownTagPoses,
-    KnownTagValue, MAX_DISTORTION_SIGMAS, MultiTagPose, Pose3, TagPoseSolutions, TagPoses,
-    UncertaintyKind, UnitQuaternion, Vector3,
+    BOOL_TYPE, CAMERA_PRIOR_TYPE, CameraCalibration, CameraExtrinsics, CameraPrior,
+    CameraUncertainty, F32_LIST_TYPE, F32_TYPE, FLOAT_TYPE, KnownTagPoses, KnownTagValue,
+    MAX_DISTORTION_SIGMAS, MultiTagPose, Pose3, STRING_TYPE, TagPoseSolutions, TagPoses, U8_TYPE,
+    U32_TYPE, UncertaintyKind, UnitQuaternion, Vector3, field_def,
 };
 
+// The type expressions of the forms below, byte for byte (see the parent
+// module).
+
+const fn unit(name: &'static str) -> Variant {
+    Variant {
+        name,
+        payload: None,
+    }
+}
+/// A [`CalibrationStatus`], by its index in [`status_index`]'s order.
+const STATUS: TypeExpr = TypeExpr::Enum(&[
+    unit("uncalibrated"),
+    unit("calibrated"),
+    unit("image_size_mismatch"),
+]);
+const ROW3: [TypeExpr; 3] = [FLOAT_TYPE; 3];
+const ROW3_TYPE: TypeExpr = TypeExpr::Tuple(&ROW3);
+const MATRIX3: [TypeExpr; 3] = [ROW3_TYPE; 3];
+const TRANSLATION: TypeExpr = TypeExpr::Struct(&[
+    field_def!("x", FLOAT_TYPE),
+    field_def!("y", FLOAT_TYPE),
+    field_def!("z", FLOAT_TYPE),
+]);
+/// An [`Se3Transform`]: its rotation's rows, then its translation.
+const SE3: TypeExpr = TypeExpr::Struct(&[
+    field_def!("rotation", TypeExpr::Tuple(&MATRIX3)),
+    field_def!("translation", TRANSLATION),
+]);
+const ROW6: [TypeExpr; 6] = [FLOAT_TYPE; 6];
+const ROW6_TYPE: TypeExpr = TypeExpr::Tuple(&ROW6);
+const MATRIX6: [TypeExpr; 6] = [ROW6_TYPE; 6];
+const COVARIANCE: TypeExpr = TypeExpr::Tuple(&MATRIX6);
+/// A [`PoseCovarianceMatrix`] when there is one: 6 rows of 6.
+const OPTIONAL_COVARIANCE: TypeExpr = TypeExpr::Optional(&COVARIANCE);
+const CANDIDATE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("camera_from_object", SE3),
+    field_def!("rms_px", FLOAT_TYPE),
+]);
+/// A [`SquarePoseSolution`].
+const SQUARE_SOLUTION: TypeExpr = TypeExpr::Struct(&[
+    field_def!("best", CANDIDATE),
+    field_def!("alternative", TypeExpr::Optional(&CANDIDATE)),
+    field_def!("ambiguity", FLOAT_TYPE),
+]);
+const XYZ_F32: [TypeExpr; 3] = [F32_TYPE; 3];
+const XYZW_F32: [TypeExpr; 4] = [F32_TYPE; 4];
+/// An [`eidos_aruco::TagPose`]: `translation` is `[x, y, z]` in metres,
+/// `rotation` the quaternion `[x, y, z, w]`.
+const TAG_POSE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", U32_TYPE),
+    field_def!("translation", TypeExpr::Tuple(&XYZ_F32)),
+    field_def!("rotation", TypeExpr::Tuple(&XYZW_F32)),
+]);
+const PIXEL_F32: [TypeExpr; 2] = [F32_TYPE; 2];
+const PIXEL_F32_TYPE: TypeExpr = TypeExpr::Tuple(&PIXEL_F32);
+const CORNERS_F32: [TypeExpr; 4] = [PIXEL_F32_TYPE; 4];
+/// A tag's four corners, `[x, y]` pixels each.
+const TAG_CORNERS: TypeExpr = TypeExpr::Tuple(&CORNERS_F32);
+const PIXEL: TypeExpr =
+    TypeExpr::Struct(&[field_def!("u", FLOAT_TYPE), field_def!("v", FLOAT_TYPE)]);
+const PIXEL_CORNERS: [TypeExpr; 4] = [PIXEL; 4];
+const TAG_POSE_SOLUTION: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", U32_TYPE),
+    field_def!("corners", TypeExpr::Tuple(&PIXEL_CORNERS)),
+    field_def!("solution", SQUARE_SOLUTION),
+]);
+const MULTI_TAG_TAG: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", U32_TYPE),
+    field_def!("single", SQUARE_SOLUTION),
+    field_def!("camera_from_tag", SE3),
+    field_def!("rms_px", FLOAT_TYPE),
+    field_def!("inlier", BOOL_TYPE),
+]);
+const DISTORTION_SIGMAS: [TypeExpr; MAX_DISTORTION_SIGMAS] = [FLOAT_TYPE; MAX_DISTORTION_SIGMAS];
+const INTRINSICS_COVARIANCE: [TypeExpr; COVARIANCE_VALUES] = [FLOAT_TYPE; COVARIANCE_VALUES];
+/// A [`CameraUncertainty`]: the fixed arrays whole, with the counts of their
+/// values in use.
+const UNCERTAINTY: TypeExpr = TypeExpr::Struct(&[
+    field_def!(
+        "kind",
+        TypeExpr::Enum(&[unit("estimated"), unit("known"), unit("solved")])
+    ),
+    field_def!("rms_px", FLOAT_TYPE),
+    field_def!("views", U32_TYPE),
+    field_def!("sigma_fx", FLOAT_TYPE),
+    field_def!("sigma_fy", FLOAT_TYPE),
+    field_def!("sigma_cx", FLOAT_TYPE),
+    field_def!("sigma_cy", FLOAT_TYPE),
+    field_def!("sigma_distortion", TypeExpr::Tuple(&DISTORTION_SIGMAS)),
+    field_def!("distortion_count", U8_TYPE),
+    field_def!("covariance", TypeExpr::Tuple(&INTRINSICS_COVARIANCE)),
+    field_def!("covariance_count", U8_TYPE),
+]);
+
+/// `eidos:tag_poses`.
+pub(crate) const TAG_POSES_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("poses", TypeExpr::List(&TAG_POSE)),
+    field_def!("covariances", TypeExpr::List(&OPTIONAL_COVARIANCE)),
+    field_def!("family", STRING_TYPE),
+    field_def!("corners", TypeExpr::List(&TAG_CORNERS)),
+    field_def!("reprojection_errors", F32_LIST_TYPE),
+    field_def!("ambiguities", F32_LIST_TYPE),
+    field_def!("decision_margins", F32_LIST_TYPE),
+]);
+/// `eidos:tag_pose_solutions`.
+pub(crate) const TAG_POSE_SOLUTIONS_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("status", STATUS),
+    field_def!("items", TypeExpr::List(&TAG_POSE_SOLUTION)),
+    field_def!("covariances", TypeExpr::List(&OPTIONAL_COVARIANCE)),
+    field_def!(
+        "alternative_covariances",
+        TypeExpr::List(&OPTIONAL_COVARIANCE)
+    ),
+]);
+/// `eidos:multi_tag_pose`.
+pub(crate) const MULTI_TAG_POSE_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("status", STATUS),
+    field_def!("valid", BOOL_TYPE),
+    field_def!("camera_from_reference", SE3),
+    field_def!("reference_from_camera", SE3),
+    field_def!("reference_from_rig", TypeExpr::Optional(&SE3)),
+    field_def!("rms_px", FLOAT_TYPE),
+    field_def!("inlier_tags", U32_TYPE),
+    field_def!("ambiguity", FLOAT_TYPE),
+    field_def!("unknown_tags", U32_TYPE),
+    field_def!("unsolved_tags", U32_TYPE),
+    field_def!("tags", TypeExpr::List(&MULTI_TAG_TAG)),
+    field_def!("covariance", OPTIONAL_COVARIANCE),
+]);
+/// `eidos:camera_calibration`.
+pub(crate) const CAMERA_CALIBRATION_EXPR: TypeExpr = TypeExpr::Struct(&[
+    field_def!("lens", <Lens as Typed>::EXPR),
+    field_def!("fx", FLOAT_TYPE),
+    field_def!("fy", FLOAT_TYPE),
+    field_def!("cx", FLOAT_TYPE),
+    field_def!("cy", FLOAT_TYPE),
+    field_def!("skew", FLOAT_TYPE),
+    field_def!("k1", FLOAT_TYPE),
+    field_def!("k2", FLOAT_TYPE),
+    field_def!("k3", FLOAT_TYPE),
+    field_def!("k4", FLOAT_TYPE),
+    field_def!("k5", FLOAT_TYPE),
+    field_def!("k6", FLOAT_TYPE),
+    field_def!("p1", FLOAT_TYPE),
+    field_def!("p2", FLOAT_TYPE),
+    field_def!("width", U32_TYPE),
+    field_def!("height", U32_TYPE),
+    field_def!("uncertainty", TypeExpr::Optional(&UNCERTAINTY)),
+    field_def!("prior", TypeExpr::Optional(&CAMERA_PRIOR_TYPE)),
+]);
+
+const COVARIANCE_VALUES: usize = (4 + MAX_DISTORTION_SIGMAS) * (4 + MAX_DISTORTION_SIGMAS);
 const SE3_BYTES: usize = 12 * 8;
 const COV_BYTES: usize = 36 * 8;
 const POSE3_BYTES: usize = 7 * 8;
-const UNCERTAINTY_BYTES: usize = 1
+const UNCERTAINTY_BYTES: usize = 4
     + 8
     + 4
     + 4 * 8
@@ -33,7 +186,7 @@ const UNCERTAINTY_BYTES: usize = 1
     + 1;
 const PRIOR_BYTES: usize = 10 * 8 + 2 * 4 + 3 * 8;
 
-fn status_to_u8(status: CalibrationStatus) -> u8 {
+fn status_index(status: CalibrationStatus) -> u32 {
     match status {
         CalibrationStatus::Uncalibrated => 0,
         CalibrationStatus::Calibrated => 1,
@@ -41,8 +194,8 @@ fn status_to_u8(status: CalibrationStatus) -> u8 {
     }
 }
 
-fn status_from_u8(tag: u8) -> Option<CalibrationStatus> {
-    match tag {
+fn status_from_index(index: u32) -> Option<CalibrationStatus> {
+    match index {
         0 => Some(CalibrationStatus::Uncalibrated),
         1 => Some(CalibrationStatus::Calibrated),
         2 => Some(CalibrationStatus::ImageSizeMismatch),
@@ -284,7 +437,7 @@ impl WireForm for TagPoses {
 
 impl WireForm for TagPoseSolutions {
     fn wire_len(&self) -> usize {
-        1 + 4
+        4 + 4
             + self
                 .solutions
                 .items
@@ -303,7 +456,7 @@ impl WireForm for TagPoseSolutions {
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
-        w.write_u8(status_to_u8(self.solutions.status));
+        w.write_u32(status_index(self.solutions.status));
         w.write_len(self.solutions.items.len());
         for s in &self.solutions.items {
             w.write_u32(s.id);
@@ -326,7 +479,7 @@ impl WireForm for TagPoseSolutions {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
-        let status = status_from_u8(r.read_u8()?)?;
+        let status = status_from_index(r.read_u32()?)?;
         let items = read_vec_capped(&mut r, 4 + 64 + SE3_BYTES + 17, |r| {
             let id = r.read_u32()?;
             let mut corners = [PixelCoordinate { u: 0.0, v: 0.0 }; 4];
@@ -356,7 +509,7 @@ impl WireForm for TagPoseSolutions {
 
 impl WireForm for MultiTagPose {
     fn wire_len(&self) -> usize {
-        1 + 1
+        4 + 1
             + SE3_BYTES
             + SE3_BYTES
             + 1
@@ -382,7 +535,7 @@ impl WireForm for MultiTagPose {
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
-        w.write_u8(status_to_u8(self.pose.status));
+        w.write_u32(status_index(self.pose.status));
         w.write_bool(self.pose.valid);
         write_se3(&mut w, &self.pose.camera_from_reference);
         write_se3(&mut w, &self.pose.reference_from_camera);
@@ -412,7 +565,7 @@ impl WireForm for MultiTagPose {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
-        let status = status_from_u8(r.read_u8()?)?;
+        let status = status_from_index(r.read_u32()?)?;
         let valid = r.read_bool()?;
         let camera_from_reference = read_se3(&mut r)?;
         let reference_from_camera = read_se3(&mut r)?;
@@ -511,7 +664,7 @@ impl WireForm for CameraPrior {
 
 impl WireForm for CameraCalibration {
     fn wire_len(&self) -> usize {
-        1 + 13 * 8
+        4 + 13 * 8
             + 8
             + 1
             + if self.uncertainty.is_some() {
@@ -526,11 +679,11 @@ impl WireForm for CameraCalibration {
     fn write_wire(&self, out: &mut [u8]) -> usize {
         let mut w = Writer::new(out);
         let lens = match self.lens {
-            Lens::Pinhole => 0u8,
-            Lens::Fisheye => 1u8,
-            Lens::Unknown => 2u8,
+            Lens::Pinhole => 0u32,
+            Lens::Fisheye => 1u32,
+            Lens::Unknown => 2u32,
         };
-        w.write_u8(lens);
+        w.write_u32(lens);
         for v in [
             self.fx, self.fy, self.cx, self.cy, self.skew, self.k1, self.k2, self.k3, self.k4,
             self.k5, self.k6, self.p1, self.p2,
@@ -544,11 +697,11 @@ impl WireForm for CameraCalibration {
             Some(u) => {
                 w.write_u8(1);
                 let kind = match u.kind {
-                    UncertaintyKind::Estimated => 0u8,
-                    UncertaintyKind::Known => 1u8,
-                    UncertaintyKind::Solved => 2u8,
+                    UncertaintyKind::Estimated => 0u32,
+                    UncertaintyKind::Known => 1u32,
+                    UncertaintyKind::Solved => 2u32,
                 };
-                w.write_u8(kind);
+                w.write_u32(kind);
                 w.write_f64(u.rms_px);
                 w.write_u32(u.views);
                 w.write_f64(u.sigma_fx);
@@ -577,7 +730,7 @@ impl WireForm for CameraCalibration {
 
     fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
         let mut r = Reader::new(bytes);
-        let lens = match r.read_u8()? {
+        let lens = match r.read_u32()? {
             0 => Lens::Pinhole,
             1 => Lens::Fisheye,
             2 => Lens::Unknown,
@@ -601,7 +754,7 @@ impl WireForm for CameraCalibration {
         let uncertainty = match r.read_u8()? {
             0 => None,
             1 => {
-                let kind = match r.read_u8()? {
+                let kind = match r.read_u32()? {
                     0 => UncertaintyKind::Estimated,
                     1 => UncertaintyKind::Known,
                     2 => UncertaintyKind::Solved,
