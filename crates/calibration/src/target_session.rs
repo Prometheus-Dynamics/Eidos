@@ -364,20 +364,30 @@ impl TargetSession {
         before - self.kept.len()
     }
 
-    /// Judges one view and keeps it or says why not.
-    pub fn observe(&mut self, view: &TargetView) -> Outcome {
+    /// Judges one view without keeping it: `Ok` when [`Self::observe`] would
+    /// keep it now, else why not. The session is not changed.
+    pub fn judge(&self, view: &TargetView) -> Result<(), Rejection> {
+        self.decide(view).map(|_| ())
+    }
+
+    /// The decision on one view: its geometry and pose feature, and the kept
+    /// view (by index) it would replace when the store is full.
+    fn decide(
+        &self,
+        view: &TargetView,
+    ) -> Result<(ViewGeometry, [f64; 6], Option<usize>), Rejection> {
         let (w, h) = (f64::from(self.config.width), f64::from(self.config.height));
         if view.points.len() < self.config.min_points {
-            return Outcome::Refused(Rejection::TooFewCorners);
+            return Err(Rejection::TooFewCorners);
         }
         let Some(geometry) = view_geometry(&view.points) else {
-            return Outcome::Refused(Rejection::Degenerate);
+            return Err(Rejection::Degenerate);
         };
         if geometry.cell_px < self.config.min_cell_px {
-            return Outcome::Refused(Rejection::TooSmall);
+            return Err(Rejection::TooSmall);
         }
         if view.sharpness < self.config.min_sharpness {
-            return Outcome::Refused(Rejection::Blurry);
+            return Err(Rejection::Blurry);
         }
         let feature = pose_feature(&geometry, w, h);
         if self
@@ -385,30 +395,43 @@ impl TargetSession {
             .iter()
             .any(|k| feature_distance(&k.feature, &feature) < DUPLICATE_DISTANCE)
         {
-            return Outcome::Refused(Rejection::DuplicatePose);
+            return Err(Rejection::DuplicatePose);
         }
-        let mut replaced = None;
-        if self.kept.len() >= self.config.max_views.max(1) {
-            // The kept view nearest another kept view is the most redundant.
-            let (victim, victim_gap) = (0..self.kept.len()).map(|i| (i, self.nearest_gap(i))).fold(
-                (0, f64::INFINITY),
-                |best, (i, gap)| {
-                    if gap < best.1 { (i, gap) } else { best }
-                },
-            );
-            let new_gap = self
-                .kept
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != victim)
-                .map(|(_, k)| feature_distance(&k.feature, &feature))
-                .fold(f64::INFINITY, f64::min);
-            if new_gap <= victim_gap {
-                return Outcome::Refused(Rejection::Redundant);
-            }
-            replaced = Some(self.kept[victim].id);
+        if self.kept.len() < self.config.max_views.max(1) {
+            return Ok((geometry, feature, None));
+        }
+        // The kept view nearest another kept view is the most redundant.
+        let (victim, victim_gap) = (0..self.kept.len()).map(|i| (i, self.nearest_gap(i))).fold(
+            (0, f64::INFINITY),
+            |best, (i, gap)| {
+                if gap < best.1 { (i, gap) } else { best }
+            },
+        );
+        let new_gap = self
+            .kept
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != victim)
+            .map(|(_, k)| feature_distance(&k.feature, &feature))
+            .fold(f64::INFINITY, f64::min);
+        if new_gap <= victim_gap {
+            return Err(Rejection::Redundant);
+        }
+        Ok((geometry, feature, Some(victim)))
+    }
+
+    /// Judges one view and keeps it or says why not.
+    pub fn observe(&mut self, view: &TargetView) -> Outcome {
+        let (w, h) = (f64::from(self.config.width), f64::from(self.config.height));
+        let (geometry, feature, victim) = match self.decide(view) {
+            Ok(decision) => decision,
+            Err(rejection) => return Outcome::Refused(rejection),
+        };
+        let replaced = victim.map(|victim| {
+            let id = self.kept[victim].id;
             self.kept.swap_remove(victim);
-        }
+            id
+        });
         // The coverage the kept views leave, without the view replaced.
         let before = self.coverage();
         let id = self.next_id;

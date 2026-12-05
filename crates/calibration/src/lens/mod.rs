@@ -25,6 +25,9 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+mod fov;
+pub use fov::{FieldOfView, field_of_view, ray_angle_rad};
+
 /// A 2x2 Jacobian, `m[row][col]`: d(output row) / d(input col).
 pub type Jacobian2 = [[f64; 2]; 2];
 
