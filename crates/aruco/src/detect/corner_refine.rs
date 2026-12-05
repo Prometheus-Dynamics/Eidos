@@ -1036,9 +1036,10 @@ fn edge_offset_tight3_interior(
     }
     let left = q22[best + 1] - q22[best - 1];
     let right = q22[best + 3] - q22[best + 1];
-    let denom = (left - 2 * peak + right) as f32;
+    // In i64: a full-contrast edge's second difference (up to 4 * (255 << 22)) does not fit an i32.
+    let denom = (i64::from(left) - 2 * i64::from(peak) + i64::from(right)) as f32;
     let shift = if denom.abs() > 1.0 {
-        (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5)
+        (0.5 * (i64::from(left) - i64::from(right)) as f32 / denom).clamp(-0.5, 0.5)
     } else {
         0.0
     };
@@ -1381,9 +1382,10 @@ fn peak_from_q22(
     {
         let left = l1 - l0;
         let right = r1 - r0;
-        let denom = (left - 2 * peak + right) as f32;
+        // In i64: a full-contrast edge's second difference (up to 4 * (255 << 22)) does not fit an i32.
+        let denom = (i64::from(left) - 2 * i64::from(peak) + i64::from(right)) as f32;
         if denom.abs() > 1.0 {
-            shift = (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5);
+            shift = (0.5 * (i64::from(left) - i64::from(right)) as f32 / denom).clamp(-0.5, 0.5);
         }
     }
     Some((
