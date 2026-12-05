@@ -14,7 +14,7 @@ scripts/release-check.sh. Lanes and their variants:
 A lane name alone means all its variants; `all` means every variant.
 
 Selection. The default comes from the change: every file changed since
-`git merge-base origin/dev HEAD` (committed, staged, unstaged, untracked)
+`git merge-base origin/next HEAD` (committed, staged, unstaged, untracked)
 selects lanes by scripts/gate-lanes.map (first matching pattern), else, for
 Rust files, by the architectures the file names (its cfgs, its path, and the
 cfg of the `mod` declaration that includes it): host always, plus every arch
@@ -23,10 +23,14 @@ selects host only and its edited lines select armv7 when they are width-,
 float- or libm-sensitive (WIDTH_FLOAT). Other files: documentation no tracked
 code or script names selects host:checks, the rest host:main. The default
 also includes every variant that is more than DRIFT_COMMITS commits or
-DRIFT_DAYS days behind on origin/dev, and every blocked variant (a red
+DRIFT_DAYS days behind on origin/next, and every blocked variant (a red
 catch-up). `--lanes` adds lanes; `--drop LANE:REASON` removes a default lane
 and records it as not run with the reason (a blocked or drifted lane cannot be
-dropped). Unknown lane names fail.
+dropped). Unknown lane names fail. `--only LANES` runs exactly those lanes
+and nothing else: no drift catch-up, no compile-only cross check; every other
+variant is recorded not-run(behind) and stays behind for its catch-up. A
+manifest change that edits only `license` lines selects the text checks, as
+the licence texts do.
 
 Compile-only cross check. Every variant not selected (when crate code
 changed) gets `cargo check --tests` with its lane's target, features and flags
@@ -60,7 +64,7 @@ that has them.
 Behind. `lanes-behind.sh [REV]` reads the trailers of REV's first-parent
 history and the catch-up records: per variant, the last commit it passed at
 and how far REV is past it. `gate.sh --catch-up` runs the behind variants on
-origin/dev (a clean checkout of it) when no landing is running; a red variant
+origin/next (a clean checkout of it) when no landing is running; a red variant
 is bisected over its behind range and blocked (blocks/) until a gate passes it.
 
 Release. `release-check.sh COMMIT` refuses unless every variant passed (or was
@@ -94,7 +98,8 @@ ALL = [f"{l}:{v}" for l, vs in LANES.items() for v in vs]
 BARE_SECTION = {"thumbv7em": "thumbv7em-none-eabihf", "aarch64-none": "aarch64-unknown-none",
                 "riscv32imc": "riscv32imc-unknown-none-elf"}
 # The branch landings go to (EIDOS_GATE_UPSTREAM names another, e.g. for proofs).
-UPSTREAM = os.environ.get("EIDOS_GATE_UPSTREAM", "origin/dev")
+DEFAULT_UPSTREAM = "origin/next"
+UPSTREAM = os.environ.get("EIDOS_GATE_UPSTREAM", DEFAULT_UPSTREAM)
 DRIFT_COMMITS = 10
 DRIFT_DAYS = 3
 VK_ICD = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
@@ -195,6 +200,18 @@ def diff_lines(base, path):
     return [l[1:] for l in out.splitlines() if l[:1] in "+-" and not l.startswith(("+++", "---"))]
 
 
+LICENCE_LINE = re.compile(r"\s*license(-file)?(\.workspace)?\s*=")
+
+
+def licence_only(base, path):
+    """A manifest whose only changed lines are `license` lines: no build, test or
+    lane reads them, so the change is text, like the licence files themselves."""
+    if os.path.basename(path) != "Cargo.toml":
+        return False
+    lines = [l for l in diff_lines(base, path) if l.strip()]
+    return bool(lines) and all(LICENCE_LINE.match(l) for l in lines)
+
+
 def text_of(path):
     try:
         with open(os.path.join(ROOT, path), errors="replace") as f:
@@ -265,6 +282,9 @@ def select_default(base):
             picks.setdefault(v, set()).add(why)
 
     for path in changed_files(base):
+        if licence_only(base, path):
+            add(["host:checks"], path + " (licence line)")
+            continue
         m = re.match(r"crates/([^/]+)/", path)
         if m:
             touched_crates.add(m.group(1))
@@ -1078,7 +1098,7 @@ def select_since(bases):
 
 
 def cmd_run(a):
-    if UPSTREAM == "origin/dev":
+    if UPSTREAM == DEFAULT_UPSTREAM:
         git("fetch", "-q", "origin", check=False)
     base = git("merge-base", UPSTREAM, "HEAD").strip()
     bases = variant_bases(base) if not a.catch_up else {v: base for v in ALL}
@@ -1120,6 +1140,12 @@ def cmd_run(a):
                 dropped[v] = reason
     added = expand(a.lanes.replace(",", " ").split()) if a.lanes else []
     selected = ordered([v for v in default if v not in dropped] + added)
+    if a.only:
+        # Exactly these lanes: the rest stay behind for their catch-up, whatever drifted.
+        if a.catch_up or a.lanes or a.drop:
+            sys.exit("gate: --only goes alone (not with --lanes, --drop or --catch-up)")
+        selected = ordered(expand(a.only.replace(",", " ").split()))
+        default = {v: {"--only"} for v in selected}
     print("gate: base", base[:12], "| per-lane bases:",
           " ".join(sorted({f"{bases[v][:9]}" for v in ALL})))
     for v in ALL:
@@ -1134,18 +1160,20 @@ def cmd_run(a):
     partial = len(selected) < len(ALL)
     # Variants that do not run get the compile-only cross check when crate code changed
     # (a caller or a dependent can break a lane the files do not name).
-    check = [] if a.catch_up or not crates else [v for v in ALL if v not in selected and v not in dropped]
+    check = [] if a.catch_up or a.only or not crates else [
+        v for v in ALL if v not in selected and v not in dropped]
     if check:
         print(f"  compile-only cross check (status `not-run(compiled-only)`): {' '.join(check)}")
     if "aarch64:a76" in selected:
         print(f"  op-icount counts the ops of: {' '.join(icount_crates(crates))}")
-    shipped = None if a.catch_up else shipped_paths_reason(changed_files(base), set(selected) >= set(ALL))
+    changed = [f for f in changed_files(base) if not licence_only(base, f)]
+    shipped = None if a.catch_up else shipped_paths_reason(changed, set(selected) >= set(ALL))
     if shipped and "host:main" not in selected:
         selected = ordered(selected + ["host:main"])
     print(f"  step:shipped-paths   {'run      ' + shipped if shipped else 'not run  (no shipped-build input changed)'}")
     full = set(selected) >= set(ALL)
     dylib = None if a.catch_up else dylib_load_reason(
-        changed_files(base), full, [] if full or not crates else workspace_rdeps(crates))
+        changed, full, [] if full or not crates else workspace_rdeps(crates))
     print(f"  step:dylib-load      {'run      ' + dylib if dylib else 'not run  (the loader plugin builds from nothing changed)'}")
     if a.dry_run:
         return 0
@@ -1309,11 +1337,11 @@ def cmd_verify_push(a):
             print(f"gate: tested tree {tested[:12]}; the pushed tree differs only in docs and notes")
         else:
             if moved & mine:
-                sys.exit(f"REFUSED: dev changed files the change also changes ({' '.join(sorted(moved & mine)[:5])}); rerun the gate")
+                sys.exit(f"REFUSED: the upstream branch changed files the change also changes ({' '.join(sorted(moved & mine)[:5])}); rerun the gate")
             if not differs <= moved:
-                sys.exit(f"REFUSED: the pushed tree differs from the tested one in files dev did not move "
+                sys.exit(f"REFUSED: the pushed tree differs from the tested one in files the upstream branch did not move "
                          f"({' '.join(sorted(differs - moved)[:5])}); rerun the gate")
-            print(f"gate: tested tree {tested[:12]}, pushed after a rebase over {len(differs)} files dev moved")
+            print(f"gate: tested tree {tested[:12]}, pushed after a rebase over {len(differs)} files the upstream branch moved")
     bl = blocks()
     for v in bl:
         if rec[5].find(f"{v}=passed") < 0 and rec[5].find(f"{v}=reused") < 0:
@@ -1397,6 +1425,8 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--lanes", default="")
     r.add_argument("--drop", action="append", default=[])
+    r.add_argument("--only", default="", metavar="LANES",
+                   help="Run exactly these lanes; every other variant is recorded not-run(behind)")
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--catch-up", action="store_true")
     r.add_argument("--check-only", nargs="?", const="", default=None, metavar="LANES",

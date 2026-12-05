@@ -18,7 +18,7 @@ A lane name alone means all its variants; `all` means every variant.
 
 ## What runs by default
 
-The files changed since `git merge-base origin/dev HEAD` (committed or not,
+The files changed since `git merge-base origin/next HEAD` (committed or not,
 untracked included) pick the lanes:
 
 - `scripts/gate-lanes.map` first: build files, toolchain, CI scripts and test
@@ -31,7 +31,7 @@ untracked included) pick the lanes:
   math, ...) it also selects `armv7`, the 32-bit soft-libm target.
 - Documentation no code or script names selects `host:checks`; any other file
   `host:main`.
-- A variant more than 10 commits or 3 days behind on `origin/dev`, and a
+- A variant more than 10 commits or 3 days behind on `origin/next`, and a
   blocked variant the change touches, are always included and cannot be
   dropped.
 
@@ -77,6 +77,13 @@ turns the gate red; only `DYLIB_LOAD_DONE` as the last line counts as passed.
 
 `--lanes LIST` adds lanes; `--drop LANE:REASON` drops a default lane and
 records it as not run with the reason; `--dry-run` prints the selection.
+`--only LANES` runs exactly those lanes and nothing else (no drift catch-up,
+no compile-only cross check): every other variant is recorded
+`not-run(behind)` and stays behind for its catch-up. Use it when the change
+touches one architecture only, e.g. `scripts/gate.sh --only host`.
+
+A manifest change that edits only `license` lines selects `host:checks`, as
+the licence texts do: no build or test reads them.
 
 ## Two rules
 
@@ -220,13 +227,13 @@ Gate-Tree: <tree id>
 
 The push check (`python3 scripts/gate.py verify-push`) refuses a tip without
 them, with trailers that differ from the green record of their tree, or with
-a tree that differs from the tested one other than by files `origin/dev`
+a tree that differs from the tested one other than by files `origin/next`
 moved and the change did not touch.
 
 ## Behind, catch-up, release
 
 `scripts/lanes-behind.sh` prints, per variant, the last commit it passed at.
-`scripts/gate.sh --catch-up` (on a clean checkout of `origin/dev`, when no
+`scripts/gate.sh --catch-up` (on a clean checkout of `origin/next`, when no
 landing runs) runs the behind variants there; a red one is bisected over its
 behind range and blocked until a gate passes it.
 
