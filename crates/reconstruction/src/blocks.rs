@@ -79,7 +79,8 @@ pub(crate) fn min_weight_code(weight_scale: f32, min_weight: f32, max_code: u32)
     if !(weight_scale > 0.0 && weight_scale.is_finite()) || min_weight.is_nan() {
         return max_code + 1;
     }
-    if !((max_code as f32) / weight_scale >= min_weight) {
+    // Neither side is NaN here (checked above), so `<` is the negated `>=`.
+    if (max_code as f32) / weight_scale < min_weight {
         return max_code + 1;
     }
     let mut lo = 1u32;
