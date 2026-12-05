@@ -9,7 +9,10 @@
 //!
 //! Host inputs: [`ports::FRAME`]; the held commands [`ports::SOLVE`],
 //! [`ports::CAPTURE`] and [`ports::RESET`] (counters: a command is a new
-//! value) and [`ports::DROP_VIEWS`]. Host outputs: [`ports::FRAME_JSON`]
+//! value, read in place every tick); and [`ports::DROP_VIEWS`], a `consume`
+//! input: a feed wakes the node, which reads the ids once. A held input wakes
+//! nothing, and a value the node does not read in place (the ids) would reach
+//! it through a copy step that only ever ran once. Host outputs: [`ports::FRAME_JSON`]
 //! every tick, [`ports::RESULT_JSON`] when a solve ends, and
 //! [`ports::PREVIEW`] with [`CalibrationTemplate::preview`].
 
@@ -65,7 +68,7 @@ pub fn calibration_graph(template: &CalibrationTemplate) -> Result<GraphBody, Te
     b.host_input(
         ports::DROP_VIEWS,
         <CalibrationViewIds as Typed>::KEY.as_str(),
-        true,
+        false,
     );
     b.add_node(ids::CALIBRATION_CAMERA, "calibration");
     b.from_host(ports::FRAME, "calibration", "frame");

@@ -99,7 +99,10 @@ next `calibration.frames` message: `accepted` with its `view_id`, or `reason`.
 {"session": "<id>", "views": [3, 7]}
 ```
 
-Host side: set the held `drop_views` input to `{"views": [3, 7]}`.
+Host side: feed the `drop_views` input `{"views": [3, 7]}`. It is a
+`consume` input, not held: each feed wakes the node, which drops those ids on
+its next frame. (A held input wakes nothing, and the ids would reach the node
+only on its first run.)
 
 ### `calibration.reset`
 

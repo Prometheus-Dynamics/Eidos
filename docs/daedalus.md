@@ -1303,8 +1303,10 @@ graphs (their `camera` / `calibration` input), for the image size it names.
 graph document) is the node between a host and its camera:
 `CalibrationTemplate::new(target)` is the interactive setting (`lens_model`
 `auto`, `capture_mode` `manual`, `preview` on). Host inputs: `frame` (the
-camera's `styx:frame`), the held counters `solve`, `capture`, `reset` and the
-held `drop_views`. Host outputs: `frame_json` every tick, `result_json` when a
+camera's `styx:frame`), the held counters `solve`, `capture`, `reset` (read
+in place every tick) and `drop_views`, a `consume` input that each feed wakes
+and the node reads once (held, the ids would go through a copy step that a
+held input never wakes again). Host outputs: `frame_json` every tick, `result_json` when a
 solve ends, `preview` with `preview` on. The graph is the one node: the
 planner adds the pyramid conversion, and no converter node is wired. Every
 edge is `LatestOnly`, so the node always takes the newest frame; frames that

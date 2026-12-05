@@ -122,7 +122,8 @@ pub mod ports {
     pub const CAPTURE: &str = "capture";
     /// Input: a calibration reset (`int`, held): a new value drops every view.
     pub const RESET: &str = "reset";
-    /// Input: calibration views to drop (`eidos:calibration_view_ids`, held).
+    /// Input: calibration views to drop (`eidos:calibration_view_ids`,
+    /// consume: each feed is read once).
     pub const DROP_VIEWS: &str = "drop_views";
     /// Output: the calibration's per-frame state, JSON text (`str`).
     pub const FRAME_JSON: &str = "frame_json";
