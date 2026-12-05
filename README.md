@@ -1,35 +1,55 @@
 # Eidos
 
-Rust workspace for Eidos.
+Eidos is a computer-vision library in Rust: it turns images into geometry and
+estimates geometry from observations ([docs/scope.md](docs/scope.md)).
+
+- **Image operations:** filter, colour, geometry, mask, contour, draw,
+  sampling, motion and features, with scalar code by default and opt-in
+  SSE2/AVX2, NEON (AArch64 and ARMv7) and RVV kernels.
+- **Tags and calibration targets:** the staged ArUco/AprilTag detector and
+  its tracked form, ChArUco and chessboard detection, tag pose and multi-tag
+  camera pose.
+- **Estimation:** camera and rig calibration, PnP, least-squares solvers, a
+  live tag-and-feature mapper, dense depth and TSDF meshing.
+- **Daedalus nodes:** every operation as a
+  [Daedalus](https://github.com/Prometheus-Dynamics/Daedalus) graph node,
+  linked in process (`eidos-daedalus`) or loaded as a plugin
+  (`eidos-daedalus-plugin`, a `cdylib`).
+- **Without `std`:** the op crates, the tag detector and the `eidos` facade
+  build as `no_std` + `alloc` for microcontrollers.
 
 ## Workspace Layout
 
 - `crates/eidos`: facade crate for end users
 - `crates/core`: shared core types and errors (`eidos-core`)
 - `crates/<area>`: implementation crates keep their `eidos-*` package names while using short folder names
+- `crates/daedalus`, `crates/daedalus-plugin`: the Daedalus nodes and the loader plugin
+- `crates/accel*`: the acceleration inventory (which op has which backend)
+- `crates/benches`, `benches/`: benchmarks, replay tools and the mapper gate
 - `examples/`: top-level examples package
-- `docs/`: repository-level guides
-- `scripts/`: local validation helpers
-- `testing/`: validation notes and CI-facing test surfaces
-- `.github/workflows/`: GitHub Actions pipelines
-
-## Setup Checklist
-
-1. Update `repository`, `homepage`, and authors in `Cargo.toml`.
-2. Adjust feature flags and optional dependencies to fit the domain.
-3. Expand `docs/README.md`, `docs/development.md`, `docs/testing.md`, and `testing/README.md`.
+- `docs/`: guides, one page per area (see the index below)
+- `scripts/`: the landing gate and local validation helpers
+- `testing/`: test images and CI data
 
 ## Development
 
-Common workspace commands:
+`scripts/setup-workarea.sh` sets up the working area (build output, caches
+and logs outside the checkout). The landing gate runs the checks a change
+needs and records what ran ([docs/gate.md](docs/gate.md)):
 
 ```bash
-./scripts/repo-clean.sh
+scripts/gate.sh --dry-run        # which lanes this change selects
+scripts/nice-run.sh scripts/gate.sh
+scripts/gate.sh --only host      # the host lanes only; the rest are recorded as behind
+```
+
+The single commands behind it:
+
+```bash
 cargo fmt --check
-./scripts/check-file-sizes.sh
-cargo test --workspace
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo doc --workspace --no-deps
+./scripts/ci.sh checks           # text checks: formatting, file sizes, names, inventory
+./scripts/ci.sh                  # all host checks: clippy, tests
+./scripts/check-nostd.sh         # the no_std builds
 ```
 
 ## Embedding Eidos
@@ -81,13 +101,16 @@ cargo doc --workspace --no-deps
     Rust-ABI plugin path and no plugin fingerprints: a Rust host that wants
     Eidos's nodes links the crate and registers them (Daedalus
     `docs/migration-from-dev.md`, "Plugins that were built with their host").
-  - **Loader plugin.** `eidos-daedalus-plugin` is a `cdylib` written with
-    `daedalus_loader::export_plugin!` (C-ABI entry points
-    `daedalus_plugin_shapes`, `daedalus_plugin_describe`), opened with
-    `daedalus_loader::Loader` and joined into a registry. Its node table is
-    empty today (TODO A7): values cross a plugin boundary only in their
-    crossing form or as foreign values (Daedalus `docs/plugins.md`,
-    `docs/foreign-values.md`), and the frame has no such form yet (TODO B9).
+  - **Loader plugin.** `eidos-daedalus-plugin` is a `cdylib`
+    (`libeidos_daedalus_plugin.so`) with the C-ABI entry points
+    `daedalus_plugin_shapes` and `daedalus_plugin_describe`, opened with
+    `daedalus_loader::Loader` (or by `daedalusd`) and joined into a registry.
+    It exports the full node set: every hand-written node, the copy
+    conversions, the four detector groups and every catalog operation. A
+    frame crosses the boundary as Styx's `styx:frame` foreign value with no
+    pixel copy (wrap the plugin's backend with
+    `styx_daedalus::with_plugin_frames`); the other host-facing types cross
+    in their packed `WireForm`.
 - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
     `.refine`, `.pose` (tag pose through the camera's pinhole or fisheye
@@ -109,6 +132,11 @@ cargo doc --workspace --no-deps
     tracked group as its own graph: Daedalus schedules repeated node ids by
     index, not along the edges, so it does not mix with other groups in one
     graph ([docs/daedalus.md](docs/daedalus.md#tracked-detector-groups));
+    One-node forms for a live pipeline: `eidos:detectors.apriltag_pose`
+    (detection, tag poses, optional multi-tag camera pose and an annotated
+    preview frame in one pass, with a live `family` choice),
+    `eidos:draw.tag_overlay` (the preview drawing alone) and
+    `eidos:export.apriltag_json` (detections and poses as one JSON string);
     and a node for every other operation
     (`eidos:filter.*`, `eidos:mask.*`, `eidos:color.*`, `eidos:contour.*`,
     `eidos:draw.*`, ...), generated from the op crates' catalogs
@@ -241,14 +269,15 @@ frames and the proven targets.
 - [docs/daedalus.md](docs/daedalus.md): Eidos as Daedalus graph nodes (optional `daedalus` feature): node catalog, type keys, parameters, templates
 - [docs/scope.md](docs/scope.md): what belongs in Eidos and what does not, with examples
 - [docs/depth.md](docs/depth.md): dense depth: plane-sweep stereo with SGM for a moving camera, depth consistency, and rectified SGBM and BM with OpenCV's semantics
-- [docs/README.md](docs/README.md): repository documentation index
-- [docs/development.md](docs/development.md): repo layout, commands, and validation conventions
-- [docs/testing.md](docs/testing.md): default and extended validation surfaces
+- [docs/mapping.md](docs/mapping.md), [docs/reconstruction.md](docs/reconstruction.md), [docs/pose.md](docs/pose.md), [docs/stereo.md](docs/stereo.md), [docs/rig.md](docs/rig.md), [docs/calibration-boards.md](docs/calibration-boards.md): the mapper, TSDF meshing, tag pose, stereo, rigs and calibration targets
+- [docs/backend-matrix.md](docs/backend-matrix.md), [docs/backend-coverage.md](docs/backend-coverage.md): which operation has which backend
+- [docs/cm5-backlog.md](docs/cm5-backlog.md): board timings on one Cortex-A76 core
+- [TODO.md](TODO.md): the work list
 - [CHANGELOG.md](CHANGELOG.md): release history and notable workspace changes
-- [testing/README.md](testing/README.md): local and CI validation entry points
 - [scripts/ci.sh](scripts/ci.sh): shared local CI entry point
 - [docs/gate.md](docs/gate.md): the landing gate (`scripts/gate.sh`): lanes, default selection, reuse, records
 - [scripts/repo-clean.sh](scripts/repo-clean.sh): pre-commit cleanup and verification entry point
+- [docs/api-review.md](docs/api-review.md): the public surface after the port to Styx and Daedalus `next`
 
 ## Licence
 

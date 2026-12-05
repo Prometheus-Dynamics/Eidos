@@ -63,7 +63,7 @@ node's frame output is refilled in place once the graph lets it go
 | --- | --- |
 | `register(&mut registry)` | Registers every hand-written `#[node]` record, the detector node groups, the copy nodes and every op-catalog node into a `daedalus_registry::Registry`. Node ids are `eidos:<name>`; `PLUGIN_ID` is `"eidos"`. |
 | `register_serializers(&mut serializers)` | Host inspection serializers for every Eidos hand-off type and catalog kind, into a `daedalus::host::ValueSerializers`. |
-| `eidos-daedalus-plugin` | A `cdylib` (`libeidos_daedalus_plugin.so`) for `daedalus_loader` exporting all 29 hand-written Eidos `#[node]` records (see [The loader plugin](#the-loader-plugin)). |
+| `eidos-daedalus-plugin` | A `cdylib` (`libeidos_daedalus_plugin.so`) for `daedalus_loader` (and `daedalusd`) exporting the full node set: every hand-written node, the copy conversions, the four detector groups and every catalog op (see [The loader plugin](#the-loader-plugin)). |
 
 ```rust
 use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
@@ -97,8 +97,10 @@ node tests (`crates/daedalus/tests/dylib_load.rs`, `scripts/check-dylib-load.sh`
 - **Shared (loader plugin `cdylib`) form:** build `eidos-daedalus-plugin`
   (`cargo build -p eidos-daedalus-plugin --release [--features simd,x86|neon]`)
   to produce `libeidos_daedalus_plugin.so` (`.dylib`, `.dll`), exporting
-  `daedalus_plugin_shapes` and `daedalus_plugin_describe` for all 29
-  hand-written `#[node]` records via `daedalus_cpu_plugin::export_nodes!`.
+  `daedalus_plugin_shapes` and `daedalus_plugin_describe` for the full node
+  set (`eidos_daedalus::plugin::definition()`, exported with
+  `daedalus_loader::export_plugin_spec!`): the hand-written nodes, the copy
+  conversions, the four detector groups and every catalog op.
 
 ### The loader plugin
 
@@ -108,7 +110,7 @@ checks it at load (Daedalus `docs/migration-from-dev.md`, "What has no
 successor"; `docs/plugins.md`).
 
 A host opens `libeidos_daedalus_plugin.so` with `daedalus_loader::Loader::open`,
-joins its 29 exported node declarations and conversions (including
+joins its exported node declarations and conversions (including
 `eidos:pyramid.build`) into a `Registry` via `Plugin::join`, and wraps its
 `PluginBackend` with `styx_daedalus::with_plugin_frames`. A port on an edge
 that crosses the boundary is read and written in its type's crossing form
@@ -671,6 +673,54 @@ So:
 
 `docs/stage-timing.md` has the measurements against full search on the
 36h11 test recording (`aruco_video_staged --track`).
+
+### One-node tag pose with preview (`detectors.apriltag_pose`)
+
+`eidos:detectors.apriltag_pose` is the detector, tag pose and preview in one
+node, for a live pipeline that wants one box to drop in. Inputs: `frame`,
+`camera` (`eidos:camera_calibration`), and optionally `known_tags` and
+`extrinsics` for the multi-tag camera pose. Outputs: `annotated_frame` (the
+input frame itself when nothing is drawn), `detections`, `refined_corners`,
+`poses`, `solutions` and `camera_pose`. It runs the same stages as the
+detector groups (`tracked` picks the tracked or the full search) and the
+closed-form `f32` square pose, in one pass over the frame.
+
+| Config port | Default | Meaning |
+| --- | --- | --- |
+| `family` | `apriltag_36h11` | The tag family, a choice (`one_of`) a UI can show as a dropdown; short names (`36h11`, `16h5`, `25h9`, `36h10`, `4x4_50`, ...) are accepted. It can be patched while the graph runs. |
+| `tracked` | `true` | Tracked search (full search every `full_search_every` frames, windows in between) or a full search every frame. |
+| `pyramid_level` | `1` | The pyramid level the mask stage reads. |
+| `full_search_every` | `12` | Frames between full searches in tracked mode. |
+| `threads` | `1` | Band workers; 1 runs inline on the calling thread. |
+| `tag_size_m` | `0.1651` | Edge length of the tag's black square, in metres. |
+| `refine_iterations` | `0` | Levenberg-Marquardt iterations after the closed-form pose; 0 keeps the closed form. |
+| `compute_covariance` | `false` | Pose covariance per tag. |
+| `draw_overlay`, `draw_corner_indices`, `draw_tag_ids`, `draw_axes` | `true` | What the preview draws. |
+| `axis_length_m`, `label_scale` | `0.08`, `2` | Size of the drawn pose axes and of the labels. |
+
+`detections` and `poses` carry what a host shows per tag: `family`,
+`corners`, the pose as translation, quaternion and Euler angles,
+`reprojection_error`, `ambiguity` and `decision_margin`.
+
+`eidos:draw.tag_overlay` is the drawing alone: inputs `frame`, `detections`,
+`refined_corners`, `poses` and `camera`, output `frame`. It draws the tag
+quads (the edge from corner 0 to 1 highlighted), the corner indices, a
+`#<id>` label per tag and, with poses and a camera, the projected pose axes,
+in one pass with a built-in 5x7 font.
+
+`eidos:export.apriltag_json` turns `detections` and optional `poses` into one
+JSON string on its `json` output, for a host that reads scalar values (for
+example over the `daedalusd` peek):
+
+```json
+{"frame_width":1280,"frame_height":800,"family":"apriltag_36h11",
+ "detections":[{"id":3,"corners":[[x,y],[x,y],[x,y],[x,y]],"decision_margin":0.0,"hamming":0}],
+ "poses":[{"id":3,"translation":[x,y,z],"quat":[w,x,y,z],"reprojection_error":0.0,"ambiguity":0.0}]}
+```
+
+`crates/benches/src/bin/apriltag_pose_bench.rs` times the node, and
+`crates/daedalus/tests/dylib_load.rs` runs all three through the loaded
+plugin.
 
 ## Calibration, tracking and pose graph nodes
 

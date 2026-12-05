@@ -2,7 +2,7 @@
 
 One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. The port (A1 to A10, with the follow-up fixes) is committed and goes out with the gate-green push of 2026-11-23; the DO queue below is the order from there.
 
-**Targets.** Eidos builds on Styx `next` a3b6d256 and Daedalus `next` 4499db76, the pair Styx pins, with Lemnos 8ddd1693 as Styx/Daedalus pin them (moved 2026-12-03 from Styx 8a4155a2 / Daedalus 56aec232 / Lemnos e37e50c2). Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
+**Targets.** Eidos builds on Styx `next` 765fe56a and Daedalus `next` 842656fe, the pair Styx pins, with Lemnos as they pin it (moved 2026-12-03 from Styx a3b6d256 / Daedalus 4499db76, `PV-REPIN-CHAIN` step 1). The next move of the pair comes from the coordinator. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
 **Detail behind section A.** The scope note it cited was deleted with the scratch area in the 2026-11-23 cleanup; section A is done except the items still open below, and each open item carries its own detail.
 
@@ -19,19 +19,24 @@ One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. Th
 
 Done: A0 to A10 as committed (see each item's state), B2/B3 dead paths removed, the op-icount regressions of the port fixed, the backend matrix regenerated without the GPU column (E1).
 
-Next (coordinator 2026-11-29), in order:
+Round 1 of 2026-12-04 (finish what was in flight, onto `next`): the dense_map test fix, the bench pool fix and the staged-mask coarse skip landed; the names check covers the library crates; `scripts/gate.sh --only LANES` and the gate's upstream is `origin/next`; licence GPL-2.0-or-later; the docs follow the code. The emulated lanes are recorded as behind (last full gate record: 88e8cbc1, 2026-12-01) and catch up when a change touches their architecture.
+
+Next, in order:
+- PIN-PAIR-2: move to the Styx and Daedalus revs the coordinator sends (the two pins move together).
+- LIVE-GRAPH: what the plugin needs for the live camera graph (Styx camera -> `daedalusd` -> the Eidos plugin, zero-copy `styx:frame`), as the consumer names it.
+
+Open from 2026-11-29, in order:
 - DAEDALUS-ICOUNT (coordinator 2026-11-30, from DAEDALUS-PIN-4A49204A; filed, not started): step:op-icount counts only the image ops of the op crates (`docs/op-icount-baseline.csv`), so eidos-daedalus is always not-run(no-baseline-op) and no gate counts the per-tick overhead of a catalog node (`CatalogStep` around its op) or of a graph tick; only the wall-clock benches see it (`crates/benches/src/bin/aruco_graph_overhead.rs`). Add counted rows for the catalog step tick and a small graph tick, so a Daedalus bump or a node change that adds work per tick moves a counted row.
 - [x] CONTOUR-RANK-KEY-CACHE (done 2026-12-02): `ContourRanker::apply`, `select_top_n_into`, and `select_top_n_by_into` precompute each contour's metric key once into reusable/inline scratch before sorting, preserving the exact stable `partial_cmp().unwrap_or(Ordering::Equal)` tie and NaN order (pinned by exhaustive tests in `crates/contour/src/analysis/rank/mod.rs`); `aarch64-a76` `contour.rank_contours` op-icount dropped `36159 -> 19793 (-45.26%)`.
 - MAPGATE-REAL-REBUILD (debt, coordinator 2026-11-30): the mapper gate's 1280x800 grey recording (2042 frames) and its reference map are lost from this machine, so verdicts are synth-only (`MAPGATE_SYNTH_ONLY=1`, 3 of 15 cells). Once the target firmware runs on the dev board, record a new 1280x800 grey sequence with the device's sensor data, build its offline reference with the documented tools (`tag_map_replay`), keep both with `SHA256SUMS` under `/mnt/ssd-samsung/eidos-mapgate/`, and write their paths and sums into `benches/mapper-gate/README.md`; then rebuild the nulls' and C1's verdicts on all 15 cells.
 - [x] LANE-CLIPPY-CHECK (done 2026-12-02): added `LANES_CHECK_ONLY=clippy` in `scripts/ci-backend-lanes.sh` (`cargo clippy --all-targets -D warnings` + `cargo test --no-run`, no qemu) and `scripts/gate.sh --check-only [LANES]` in `scripts/gate.py` (in-place pre-gate check, no gate record).
 - DAEDALUS-MUSL-LDL: eidos-daedalus test builds for aarch64-unknown-linux-musl and armv7-unknown-linux-musleabihf with rust-lld fail with `unable to find library -ldl` (wgpu). Pre-existing on f8f05879; eidos-daedalus is not a backend-lane crate, so no gate lane builds it.
 
-0. **SPEED, the only work now (user rule 2026-11-24, the one-minute rule):** every build, check, gate, simulation and emulation finishes in under 60 s wall, also at machine load 100. Cuts K0 to K9 from the time inventory (`/mnt/ssd-samsung/coordinator/time-inventory/eidos.md`), landed in batches, each gated once, measured (median wall and load) against the 2026-11-23 numbers: full gate 8,988 s, TODO re-gate 1,525 s, op-icount 1,275 s, host 712 s.
+0. **Gate speed (the push of 2026-11-24, ended 2026-11-29; what is left is C2 to C11):** every build, check, gate, simulation and emulation finishes in under 60 s wall, also at machine load 100. Cuts K0 to K9 from the time inventory (`/mnt/ssd-samsung/coordinator/time-inventory/eidos.md`), landed in batches, each gated once, measured (median wall and load) against the 2026-11-23 numbers: full gate 8,988 s, TODO re-gate 1,525 s, op-icount 1,275 s, host 712 s.
    - [x] Batch 1 (done: `e63574ba`, `8411e3d8`, `c314c08a`, `a653abac`, `6d4a6dab`): K0 docs/notes push without a gate; K1 per-lane selection bases; K2 op-icount content keys; C1 GATE-BOUNDS; the working area and its setup script (`scripts/setup-workarea.sh`, `scripts/nice-run.sh`).
    - Batch 2: K7 side-by-side tracks, K8 host nextest and split slow host tests.
    - Batch 3: K6 emulated opt-level 2, K3 qemu counting plugin, K9 CARGO_INCREMENTAL=0.
    - Batch 4: K4 pipeline tests per ISA (kernel conformance on all 7 variants with the exact inputs the pipelines produce; a change to a variant's code runs its full pipeline; the all-7 sweep nightly), K5 small fixtures that reach the same code paths (full size kept on the host).
-   The items below wait until speed is done.
 1. Push `next`: done 2026-11-23 (37fed761).
 2. Remaining follow-ups from the Daedalus/Styx `next` bump (the pin bump, `provider!()` / `patch` / `readers` / `self_check`, and Daedalus PR B enforcement in `88e8cbc1` are done):
    - `registry.config_faults()` replaces `config_defaults_match_their_port_defaults` (kept only for fields the helper skips, named);
@@ -127,7 +132,7 @@ Dependency order. The site counts come from the scope note.
     - What: row-slice detection reads partial rows (`frame.progress()`, dev 66b14d66 `crates/daedalus/src/aruco/sliced.rs`; removed on next, see B2).
     - Why: `next` frames are complete when acquired, so the sliced path loses its input.
     - Done when: the sliced path has a progress source again, from Styx (ask B2) or produced by Eidos beside the frame, and its tests pass.
-    - Blocked by: B2, or a decision to produce progress in Eidos.
+    - Blocked by: nothing. B2 landed (Styx `ae8f2699`); what is left is the sliced group's wiring.
   - [x] **A5.8 (D8) Clocks.**
     - What: `TimestampClock`, `PlatformClock` and `CaptureInstant` are gone; timestamps are monotonic ns. `eidos_core::time::Instant` without std needs a new clock hook.
     - Why: no_std timing and the `stage_timing` join keys depend on them.
@@ -152,7 +157,7 @@ Dependency order. The site counts come from the scope note.
   - Blocked by: A5, and B1 for frame plane access.
 
 - [x] **A7. MV-D10: the plugin on the loader (decision 3)**
-  - State: Done 2026-12-03: `crates/daedalus-plugin` exports all 29 hand-written Eidos `#[node]` records via `daedalus_cpu_plugin::export_nodes!`, `crates/daedalus/src/wire_forms/` implements packed little-endian `WireForm` for Eidos boundary types (`Bytes`, `Quads`, `Detections`, `RejectedMarkers`, `RefinedCorners`, `TagPoses`, `TagPoseSolutions`, `MultiTagPose`, `CameraCalibration`, `CameraExtrinsics`, `KnownTagPoses`), and `crates/daedalus/tests/dylib_load.rs` opens the `cdylib` with `daedalus_loader::Loader::open`, configures `styx_daedalus::with_plugin_frames`, verifies Daedalus `4499db76` automatically planner-inserts `eidos:pyramid.build` from `Plugin::join` (`Explain.added`), runs tag-detection, tag-pose, and Styx `P3` paired-frame ticks strictly through the loaded plugin, and verifies bit-identical outputs against in-process `CpuBackend`.
+  - State: Done 2026-12-03: `crates/daedalus-plugin` exports all 29 hand-written Eidos `#[node]` records via `daedalus_cpu_plugin::export_nodes!`, `crates/daedalus/src/wire_forms/` implements packed little-endian `WireForm` for Eidos boundary types (`Bytes`, `Quads`, `Detections`, `RejectedMarkers`, `RefinedCorners`, `TagPoses`, `TagPoseSolutions`, `MultiTagPose`, `CameraCalibration`, `CameraExtrinsics`, `KnownTagPoses`), and `crates/daedalus/tests/dylib_load.rs` opens the `cdylib` with `daedalus_loader::Loader::open`, configures `styx_daedalus::with_plugin_frames`, verifies Daedalus `4499db76` automatically planner-inserts `eidos:pyramid.build` from `Plugin::join` (`Explain.added`), runs tag-detection, tag-pose, and Styx `P3` paired-frame ticks strictly through the loaded plugin, and verifies bit-identical outputs against in-process `CpuBackend`. Since `0ec3b4a0` the plugin exports the full node set (the hand-written nodes, the copy conversions, the four detector groups and every catalog op) from `eidos_daedalus::plugin::definition()`.
   - What: rebuild `crates/daedalus-plugin` with `daedalus_loader::export_plugin!`, `PluginDef` and `NodeDef`, with only fixed-layout data across the boundary. Every value type that crosses gets a structural form. Rewrite `crates/daedalus/tests/dylib_load.rs`.
   - Why: `next` has no Rust-ABI dylibs and no plugin registry.
   - Done when: a host loads the plugin, runs a tag graph, and gets the same output as in-process.
@@ -228,7 +233,7 @@ Eidos doesn't copy dependency features; each gap is asked of its owner. Ask text
 
 ## C. Gate work
 
-The gate scripts are shared with dev. Items land on dev, and `next` takes them by merge.
+Gate work lands on `next`.
 
 - [x] **C1. GATE-BOUNDS (GS-BOUNDS-1 to 5)**
   - State: Done (`a653abac`, `66424647`).
@@ -243,7 +248,7 @@ The gate scripts are shared with dev. Items land on dev, and `next` takes them b
     - unchanged case lists;
     - peak use of 13 or fewer;
     - a planted failure in each track.
-  - Blocked by: C1. The code is on dev and off by default.
+  - Blocked by: C1. The code is in the tree and off by default.
 - [ ] **C3. GS-OPT: emulated-lane tests at opt-level 2**
   - What: emulated-lane tests build at opt-level 2 instead of 1, with debug asserts and overflow checks kept.
   - Why: less emulated CPU time.
@@ -295,7 +300,7 @@ The gate scripts are shared with dev. Items land on dev, and `next` takes them b
 The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timings are one A76 core at 1280x800 with an 8.33 ms frame.
 
 - [x] **D1. Tags + live_map + dense at 120 fps on one core**
-  - State: Done 2026-12-03: measured on CM5 Raze #2 (`whole_graph_bench --metrics off`, 1280x800, 300 frames, CPU 3 @ 2.4 GHz `performance`, 5 consecutive runs, `posed 282`, `dense keyframes 1` CPU): whole tick AVG `5.551–5.585` / P50 `5.738–5.784` / P90 `6.907–6.956` / **P99 `7.906–7.944`** / MAX `12.776–13.034` ms (`1/300` > 8.33 ms on 4/5 runs — cold-start frame 0 only, `0/299` warm frames > 8.33 ms; `2/300` on Run 5) vs CM5 baseline P50 `9.257` / P99 `21.705` / MAX `24.695` ms (`236/300` > 8.33 ms) — **-37.8% P50, -63.4% P99 (2.74x)**. Stage split (median run): tags P50 `0.753` / P99 `1.410` ms, live map P50 `3.371` / P99 `5.303` ms (vs `18.721` ms baseline, **-71.7%**), dense P50 `1.877` / P99 `2.075` ms (`DenseConfig::default().budget_ms = 2.0`). Key wins: wired `eidos-{mapping,calibration,estimation}` SIMD/NEON features in `eidos-daedalus`/`eidos-benches`; capped unconnected `delta_log_max_count = 1` in `templates::map_tails`; tightened `dense.rs` single-unit pacing (`OVERRUN = 0`, skip `halve` without pose); AArch64 NEON `size == 11` row-reusing LK kernels + fused single-pass `prepare_window_11` + `lazy_derivatives = true` across all 4 pyramid levels (`LK fwd build` max `0.12 ms`); `guided::neon` 4-corner affine bounds hoist + 9-byte `vextq_f32` shift; `eidos-estimation` `Solver::last_step_partial()`, bit-exact `!jacobians` projection + identity-extrinsic fast path + diagonal `whiten_reprojected` + cached `Reprojected::depth`; `eidos-features` window-sliced separable NEON `i16` Sobel + dual-mode 16-px unrolled `u16` prefilter + 9-`vmlal` non-saturated `eval4` + bit-exact NEON `exact_interior_sums` + lazy `values_clean` reset; `eidos-calibration` `finish_rig_into` dead camera-covariance skip when cameras are fixed; `eidos-mapping` `REPLENISH_PHASES = 6`, `TAG_WINDOW_BA_ITERATIONS = 6` (`BA_ITERATIONS = 8` on `feature_only`), deferred `solver.begin` + `1+2+3` balanced BA slice pacing, flat `seen_by`/`seen_points` scratch, `f=0` LK pyramid prime, partial top-K corner selection + upward `quality_level` floor update. Verified: AArch64 NEON bit-exact hardware tests (`eidos-features` 2/2, `eidos-motion` 15/15, `eidos-mapping` 5/5) on Cortex-A76; all 14 synthetic `eval_seeds.py` scenes zero regression vs `d5_final` (`room` 10 seeds `posed=[280,282,283x8]`, `pos_P50 med=0.52`, `pos_P90 med=1.12`, worst `1.30` cm; `backoff` 3/3 `300/300`; `turnaway_s1` `300/300`); `mapping_live_alloc` `0/240` warm allocs; `eidos-features` 44/44, `eidos-motion` 98/98, `eidos-calibration` rig 27/27, `eidos-estimation` 42/42, `eidos-mapping` 45/45, `eidos-daedalus` (`dense_map` 16/16, `aruco_graph` 24/24, `config_defaults` 4/4, `mapping_live` 13/13).
+  - State: Done 2026-12-03: measured on CM5 Raze #2 (`whole_graph_bench --metrics off`, 1280x800, 300 frames, CPU 3 @ 2.4 GHz `performance`, 5 consecutive runs, `posed 282`, `dense keyframes 1` CPU): whole tick AVG `5.551–5.585` / P50 `5.738–5.784` / P90 `6.907–6.956` / **P99 `7.906–7.944`** / MAX `12.776–13.034` ms (`1/300` > 8.33 ms on 4/5 runs — cold-start frame 0 only, `0/299` warm frames > 8.33 ms; `2/300` on Run 5) vs CM5 baseline P50 `9.257` / P99 `21.705` / MAX `24.695` ms (`236/300` > 8.33 ms) — **-37.8% P50, -63.4% P99 (2.74x)**. Stage split (median run): tags P50 `0.753` / P99 `1.410` ms, live map P50 `3.371` / P99 `5.303` ms (vs `18.721` ms baseline, **-71.7%**), dense P50 `1.877` / P99 `2.075` ms (`DenseConfig::default().budget_ms = 2.0`). Key wins: wired `eidos-{mapping,calibration,estimation}` SIMD/NEON features in `eidos-daedalus`/`eidos-benches`; capped unconnected `delta_log_max_count = 1` in `templates::map_tails`; tightened `dense.rs` single-unit pacing (`OVERRUN = 0`, skip `halve` without pose); AArch64 NEON `size == 11` row-reusing LK kernels + fused single-pass `prepare_window_11` + `lazy_derivatives = true` across all 4 pyramid levels (`LK fwd build` max `0.12 ms`); `guided::neon` 4-corner affine bounds hoist + 9-byte `vextq_f32` shift; `eidos-estimation` `Solver::last_step_partial()`, bit-exact `!jacobians` projection + identity-extrinsic fast path + diagonal `whiten_reprojected` + cached `Reprojected::depth`; `eidos-features` window-sliced separable NEON `i16` Sobel + dual-mode 16-px unrolled `u16` prefilter + 9-`vmlal` non-saturated `eval4` + bit-exact NEON `exact_interior_sums` + lazy `values_clean` reset; `eidos-calibration` `finish_rig_into` dead camera-covariance skip when cameras are fixed; `eidos-mapping` `REPLENISH_PHASES = 6`, `TAG_WINDOW_BA_ITERATIONS = 6` (`BA_ITERATIONS = 8` on `feature_only`), deferred `solver.begin` + `1+2+3` balanced BA slice pacing, flat `seen_by`/`seen_points` scratch, `f=0` LK pyramid prime, partial top-K corner selection + upward `quality_level` floor update. Verified: AArch64 NEON bit-exact hardware tests (`eidos-features` 2/2, `eidos-motion` 15/15, `eidos-mapping` 5/5) on Cortex-A76; all 14 synthetic seed scenes zero regression vs `d5_final` (`room` 10 seeds `posed=[280,282,283x8]`, `pos_P50 med=0.52`, `pos_P90 med=1.12`, worst `1.30` cm; `backoff` 3/3 `300/300`; `turnaway_s1` `300/300`); `mapping_live_alloc` `0/240` warm allocs; `eidos-features` 44/44, `eidos-motion` 98/98, `eidos-calibration` rig 27/27, `eidos-estimation` 42/42, `eidos-mapping` 45/45, `eidos-daedalus` (`dense_map` 16/16, `aruco_graph` 24/24, `config_defaults` 4/4, `mapping_live` 13/13).
   - What: the whole vision graph on one A76 core, every frame.
   - Why: the product runs 1280x800 at 120 fps on one core.
   - Done when: an interleaved CM5 run holds a per-frame p99 of 8.33 ms or less, and the mapper gate holds.
@@ -391,7 +396,7 @@ Deferred by the user on 2026-11-21 (decision 4): "the alpha runs vision on the C
 
 The code is written or not needed. Timing or conformance waits on the board.
 
-- [ ] **F1. Uncached frames on Rockchip: copy-once path.** Written; [board: Rockchip]; needs B3 on `next`.
+- [ ] **F1. Uncached frames on Rockchip: copy-once path.** Written and wired on `next` (B3, Styx `c03acbfb`); timing needs [board: Rockchip].
 - [ ] **F2. RVV kernels: what's left.** Written. Also Lab, median r2, HSV, luv_to_rgb RVV and the heat map. Timing needs [board: K230D].
 - [ ] **F3. armv7 NEON for LK and features.** All kernels written and verified bit-exact under `qemu-arm -cpu cortex-a7` with NEON ON and `EIDOS_ARMV7_NEON=0` OFF (2026-12-03: `eidos-motion` `sparse_lucas_kanade` + `lucas_kanade_driver` ported via `eidos_frame::armv7::neon` shims including `vqtbl4q_u8`, `vpadalq_s32`, `vmlal_s16`, `vrshrn_n_s32`; `eidos-features` already covered). Timing needs [board: Flame].
 - [ ] **F4. In-order A53 and A55 NEON variants.** Written; [board: Rockchip].
