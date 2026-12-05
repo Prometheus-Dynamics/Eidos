@@ -859,8 +859,13 @@ where
     Some(ValueRef::Owned(Box::new(carrier.into_inner())))
 }
 
+/// The carrier a value holds as it is (`Owner::Typed`, as [`Carrier::into_value`]
+/// makes it), borrowed: [`ValueRef::Borrowed`] outlives a [`Value::read`].
 fn read_value<'a, C: Carrier>(value: &'a Value, context: &mut Context) -> Option<ValueRef<'a>> {
-    let carrier = value.typed::<C>()?;
+    let Owner::Typed(payload) = &value.owner else {
+        return None;
+    };
+    let carrier = payload.downcast_ref::<C>()?;
     carrier.note(context);
     Some(ValueRef::Borrowed(carrier.inner()))
 }
@@ -871,7 +876,7 @@ fn wrap<C: Carrier>(value: AnyValue) -> Result<Value, AnyValue> {
 }
 
 fn share<C: Carrier>(value: &Value) -> Option<Value> {
-    value.typed::<C>()?;
+    value.read(|_: &C| ())?;
     Some(value.clone_inline())
 }
 
@@ -1007,7 +1012,7 @@ fn slot_wire<C: Carrier + WireForm>(mode: OutputMode) -> Box<dyn OutputSlot> {
 fn register_bare<C: Carrier + Inspect>(serializers: &mut ValueSerializers, key: &'static str) {
     serializers.insert_both_for_key(
         &TypeKey::new(key),
-        Box::new(|value: &Value| value.typed::<C>().map(C::inspect)),
+        Box::new(|value: &Value| value.read(C::inspect)),
         Box::new(|_| None),
     );
 }

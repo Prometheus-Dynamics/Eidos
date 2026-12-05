@@ -494,7 +494,7 @@ fn flat_detectors_share_mask_prep_and_quads() {
             .take(name, ports::DETECTIONS)
             .expect("take")
             .expect("domain detections");
-        let detections = payload.typed::<Detections>().expect("detections");
+        let detections = payload.read(Detections::clone).expect("detections");
         assert_eq!(detections.detections.items, expected.detections, "{name}");
     }
 }
@@ -542,7 +542,7 @@ fn tracked_and_full_groups_share_a_camera_as_domain_graphs() {
                 .take(name, ports::DETECTIONS)
                 .expect("take")
                 .expect("domain detections");
-            let detections = payload.typed::<Detections>().expect("detections");
+            let detections = payload.read(Detections::clone).expect("detections");
             assert_eq!(detections.detections.items, expected.detections, "{name}");
             for port in [ports::REJECTED, ports::REFINED_CORNERS] {
                 let _ = domain.take(name, port);

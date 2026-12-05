@@ -470,14 +470,14 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
         .take_value(ports::POSES)
         .expect("take poses")
         .expect("poses present");
-    let expected_poses = expected_poses.typed::<TagPoses>().expect("TagPoses");
+    let expected_poses = expected_poses.read(TagPoses::clone).expect("TagPoses");
     let expected_solutions = in_proc_pose
         .host()
         .take_value(ports::POSE_SOLUTIONS)
         .expect("take solutions")
         .expect("solutions present");
     let expected_solutions = expected_solutions
-        .typed::<TagPoseSolutions>()
+        .read(TagPoseSolutions::clone)
         .expect("TagPoseSolutions");
 
     let (det, rej, refined) = run_plugin_graph(&mut loaded_pose, &frame);
@@ -488,8 +488,8 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
     assert_eq!(rej.items, expected.rejected);
     assert_eq!(refined.corners, expected.refined);
     assert_eq!(plugin_poses.poses.items.len(), 3);
-    assert_eq!(&plugin_poses, expected_poses);
-    assert_eq!(&plugin_solutions, expected_solutions);
+    assert_eq!(plugin_poses, expected_poses);
+    assert_eq!(plugin_solutions, expected_solutions);
 
     // 3. Styx P3 paired hardware level 1 (`StyxFrame::from_lease_with_second`)
     //    crosses the cdylib plugin boundary via `SecondFrameInterface`, gets
@@ -612,11 +612,8 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
             .expect("take in-proc mask")
             .expect("in-proc mask present");
         let expected_mask = expected_mask
-            .typed::<Mask>()
+            .read(|mask: &Mask| mask.mask.as_frame().to_visible_vec())
             .expect("in-proc Mask")
-            .mask
-            .as_frame()
-            .to_visible_vec()
             .expect("in-proc mask bytes");
 
         // Step through loaded cdylib plugin.
@@ -720,7 +717,7 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
             .take_value("poses")
             .expect("take poses")
             .expect("poses present");
-        let expected_poses = expected_poses.typed::<TagPoses>().expect("TagPoses");
+        let expected_poses = expected_poses.read(TagPoses::clone).expect("TagPoses");
 
         let plug_styx = styx_frame(frame.share()).expect("plug styx");
         plugin_interop
@@ -733,7 +730,7 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
 
         assert_eq!(plugin_overlay, expected_overlay, "overlay frame mismatch");
         assert_eq!(plugin_poses.poses.items.len(), 3);
-        assert_eq!(&plugin_poses, expected_poses, "interop poses mismatch");
+        assert_eq!(plugin_poses, expected_poses, "interop poses mismatch");
     }
 
     // 8. Option A auto-declared ForeignTyped (`DDCL` tag 12) + unwired multi-output

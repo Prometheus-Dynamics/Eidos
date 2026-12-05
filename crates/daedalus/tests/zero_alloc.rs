@@ -655,9 +655,9 @@ fn round_trip(host: &mut LoadedHost, frame: &Arc<FrameLease>) -> usize {
     assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let mut detections = 0;
     if let Ok(Some(found)) = host.host().take_value(ports::DETECTIONS)
-        && let Some(det) = found.typed::<Detections>()
+        && let Some(found) = found.read(|det: &Detections| det.detections.items.len())
     {
-        detections = det.detections.items.len();
+        detections = found;
     }
     for port in [
         ports::REJECTED,

@@ -641,7 +641,7 @@ fn the_target_is_a_payload_of_its_key() {
         space: UNSTAMPED.1,
         owner: Owner::Typed(Arc::new(tags())),
     };
-    assert!(payload.typed::<CalibrationTarget>().is_some());
+    assert!(payload.read(|_: &CalibrationTarget| ()).is_some());
 }
 
 /// A frame from the `uncached` helper (on Styx `next`, a host copy: no

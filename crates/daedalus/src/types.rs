@@ -2786,7 +2786,7 @@ pub fn register_serializers(serializers: &mut ValueSerializers) {
     fn reg<T: Typed + 'static>(serializers: &mut ValueSerializers, f: fn(&T) -> HostValue) {
         serializers.insert_both_for_key(
             &T::KEY,
-            Box::new(move |value: &Value| value.typed::<T>().map(f)),
+            Box::new(move |value: &Value| value.read(f)),
             Box::new(|_| None),
         );
     }
