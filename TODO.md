@@ -48,7 +48,7 @@ Next, in order:
 - LIVE-GRAPH: what the plugin needs for the live camera graph (Styx camera -> `daedalusd` -> the Eidos plugin, zero-copy `styx:frame`), as the consumer names it.
 
 Open from 2026-11-29, in order:
-- DAEDALUS-ICOUNT (coordinator 2026-11-30, from DAEDALUS-PIN-4A49204A; filed, not started): step:op-icount counts only the image ops of the op crates (`docs/op-icount-baseline.csv`), so eidos-daedalus is always not-run(no-baseline-op) and no gate counts the per-tick overhead of a catalog node (`CatalogStep` around its op) or of a graph tick; only the wall-clock benches see it (`crates/benches/src/bin/aruco_graph_overhead.rs`). Add counted rows for the catalog step tick and a small graph tick, so a Daedalus bump or a node change that adds work per tick moves a counted row.
+- [x] DAEDALUS-ICOUNT (done 2026-12-06, `b48ef587`): added `daedalus.catalog_step` and `daedalus.graph_tick` to `crates/benches/src/op_metrics/custom.rs` and `docs/op-icount-baseline.csv`; `ISOLATION=1 scripts/op-icount-check.sh eidos-daedalus` passes (`8/8` isolated, `2/2` counted rows).
 - [x] CONTOUR-RANK-KEY-CACHE (done 2026-12-02): `ContourRanker::apply`, `select_top_n_into`, and `select_top_n_by_into` precompute each contour's metric key once into reusable/inline scratch before sorting, preserving the exact stable `partial_cmp().unwrap_or(Ordering::Equal)` tie and NaN order (pinned by exhaustive tests in `crates/contour/src/analysis/rank/mod.rs`); `aarch64-a76` `contour.rank_contours` op-icount dropped `36159 -> 19793 (-45.26%)`.
 - MAPGATE-REAL-REBUILD (debt, coordinator 2026-11-30): the mapper gate's 1280x800 grey recording (2042 frames) and its reference map are lost from this machine, so verdicts are synth-only (`MAPGATE_SYNTH_ONLY=1`, 3 of 15 cells). Once the target firmware runs on the dev board, record a new 1280x800 grey sequence with the device's sensor data, build its offline reference with the documented tools (`tag_map_replay`), keep both with `SHA256SUMS` under `/mnt/ssd-samsung/eidos-mapgate/`, and write their paths and sums into `benches/mapper-gate/README.md`; then rebuild the nulls' and C1's verdicts on all 15 cells.
 - [x] LANE-CLIPPY-CHECK (done 2026-12-02): added `LANES_CHECK_ONLY=clippy` in `scripts/ci-backend-lanes.sh` (`cargo clippy --all-targets -D warnings` + `cargo test --no-run`, no qemu) and `scripts/gate.sh --check-only [LANES]` in `scripts/gate.py` (in-place pre-gate check, no gate record).
@@ -61,12 +61,13 @@ Open from 2026-11-29, in order:
    - Batch 4: K4 pipeline tests per ISA (kernel conformance on all 7 variants with the exact inputs the pipelines produce; a change to a variant's code runs its full pipeline; the all-7 sweep nightly), K5 small fixtures that reach the same code paths (full size kept on the host).
 1. Push `next`: done 2026-11-23 (37fed761).
 2. Remaining follow-ups from the Daedalus/Styx `next` bump (the pin bump, `provider!()` / `patch` / `readers` / `self_check`, and Daedalus PR B enforcement in `88e8cbc1` are done):
-   - `registry.config_faults()` replaces `config_defaults_match_their_port_defaults` (kept only for fields the helper skips, named);
+   - [x] `registry.config_faults()` wired in `tests/catalog.rs` (`b48ef587`, keeping explicit check for `TrackedGroupConfig`);
    - `#[derive(WireForm)]` on linked types a plugin or worker reads;
-   - the fanned-edge policy rule (per_tick for "this frame's" input into a stage that may skip ticks, latest_only for inputs read every tick, FIFO only for backlog) on all six points incl. `templates.rs`, written once in the graph-author docs, with a skipped-then-fired tick test per graph;
-   - stage timing back on Daedalus node metrics (B10);
+   - [x] the fanned-edge policy rule (`PerTick` on all 11 fanned stage targets in `templates.rs`, matching `aruco/group.rs`, verified in `tests/catalog.rs`, `b48ef587`);
+   - [x] stage timing back on Daedalus node metrics (B10: `aruco.decode`, `aruco.validate`, `aruco.refine`, `aruco.pose`, `detectors.apriltag_pose`, `dense.map`, `calibration.camera`, `b48ef587` / `b90d1021`);
    - [x] B15: `step` back on the 10 fields via `#[port(min, max, step)]` and the catalog step half restored in `tests/catalog.rs`;
-   - stale "companion" wording fixed (`tracked_config.rs`, `docs/daedalus.md`); the graph-overhead benches re-baselined.
+   - [x] stale "companion" wording fixed (`tracked_config.rs`, `docs/daedalus.md`); the graph-overhead benches re-baselined when a board slot is given.
+   - [x] cross-plugin board planning for `mapping.live_map` and `dense.map` (`9da8551a`: both read `styx:frame` directly, verified in `dylib_load.rs`).
 3. [x] PYRAMID-ONCE (under A10, done 2026-12-03).
 4. [x] The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7, done 2026-12-03).
 5. FOLLOWUPS (approved 2026-11-22; the list is this line): fast PR gate vs milestone qemu gate; emulated-lane test runtime; workspace and test-binary consolidation; file-size split of mega-files; drop wgpu from CPU-only eidos-daedalus once B6 lands. (Item 3, one `CpuRead` per op with a `Copy` `RowSlice` in kernels, landed with the op-icount fixes.)

@@ -12,6 +12,7 @@
 //! Each view carries its edge sharpness, measured on the frame's luma under
 //! its corners, for the session's blur check.
 
+use super::image::ChessboardScratch;
 use super::view::{charuco_view, chessboard_view};
 use super::{CharucoBoard, CharucoDetector, ChessboardBoard, ChessboardDetector};
 use crate::EidosResult;
@@ -53,7 +54,7 @@ pub struct LayoutTag {
 /// Detects a [`TargetSpec`] frame by frame.
 pub struct TargetDetector {
     spec: TargetSpec,
-    chessboard: Option<ChessboardDetector>,
+    chessboard: Option<(ChessboardDetector, ChessboardScratch)>,
     charuco: Option<CharucoDetector>,
     tags: Option<(TrackedTagDetector, TrackedTagOutput)>,
 }
@@ -61,7 +62,14 @@ pub struct TargetDetector {
 impl TargetDetector {
     pub fn new(spec: TargetSpec) -> Self {
         let (chessboard, charuco, tags) = match &spec {
-            TargetSpec::Chessboard(board) => (Some(ChessboardDetector::new(*board)), None, None),
+            TargetSpec::Chessboard(board) => (
+                Some((
+                    ChessboardDetector::new(*board),
+                    ChessboardScratch::default(),
+                )),
+                None,
+                None,
+            ),
             TargetSpec::Charuco(board) => (None, Some(CharucoDetector::new(board.clone())), None),
             TargetSpec::Tags { dictionary, .. } => {
                 let mut params = TrackedDetectorParams::from_params(&[]);
@@ -112,10 +120,10 @@ impl TargetDetector {
     ) -> EidosResult<Vec<TargetView>> {
         match &self.spec {
             TargetSpec::Chessboard(board) => {
-                let Some(detector) = self.chessboard.as_ref() else {
+                let Some((detector, scratch)) = self.chessboard.as_mut() else {
                     return Ok(Vec::new());
                 };
-                let Some(found) = detector.detect_frame_ref(&frame)? else {
+                let Some(found) = detector.detect_frame_ref_with_scratch(&frame, scratch)? else {
                     return Ok(Vec::new());
                 };
                 let Some(view) = chessboard_view(*board, &found) else {

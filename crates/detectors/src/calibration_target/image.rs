@@ -8,37 +8,38 @@ use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 
 /// Float luma, row-major and tight.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Gray {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) pixels: Vec<f32>,
 }
 
+/// Reusable full-frame scratch buffers for [`super::ChessboardDetector`],
+/// avoiding per-frame multi-megabyte `mmap`/`munmap` allocations and page faults.
+#[derive(Default)]
+pub(crate) struct ChessboardScratch {
+    pub(crate) raw: Gray,
+    pub(crate) blurred: Gray,
+    pub(crate) horiz: Vec<f32>,
+    pub(crate) smooth: Vec<f32>,
+    pub(crate) response: Vec<f32>,
+    pub(crate) positive: Vec<f32>,
+}
+
 impl Gray {
-    pub(crate) fn from_luma(luma: BorrowedLuma<'_>) -> Self {
+    pub(crate) fn fill_from_luma(&mut self, luma: BorrowedLuma<'_>) {
         let width = luma.width();
         let height = luma.height();
-        let mut pixels = vec![0.0f32; width * height];
+        self.width = width;
+        self.height = height;
+        self.pixels.resize(width * height, 0.0);
         for y in 0..height {
             let src = &luma.line(y)[..width];
-            let dst = &mut pixels[y * width..(y + 1) * width];
+            let dst = &mut self.pixels[y * width..(y + 1) * width];
             for (d, &s) in dst.iter_mut().zip(src) {
                 *d = f32::from(s);
             }
-        }
-        Self {
-            width,
-            height,
-            pixels,
-        }
-    }
-
-    fn filled(width: usize, height: usize) -> Self {
-        Self {
-            width,
-            height,
-            pixels: vec![0.0; width * height],
         }
     }
 
@@ -63,7 +64,8 @@ impl Gray {
 
     /// Separable Gaussian blur with edge clamping, writing into reusable
     /// `horiz` and `out` scratch buffers.
-    fn blur_into(&self, sigma: f64, horiz: &mut Vec<f32>, out: &mut Vec<f32>) {
+    pub(crate) fn blur_into(&self, sigma: f64, horiz: &mut Vec<f32>, out: &mut Vec<f32>) {
+        const TILE: usize = 32;
         let w = self.width;
         let h = self.height;
         let len = w * h;
@@ -83,8 +85,8 @@ impl Gray {
         };
         let w_center = kernel[radius];
 
-        // Horizontal pass: border pixels clamp; interior pixels use direct
-        // row-slice symmetric tap pairing (no clamping, auto-vectorizable).
+        // Horizontal pass: border pixels clamp; interior pixels accumulate in
+        // 32-float register tiles across symmetric taps and write `dst` once.
         let x_left_end = radius.min(w);
         let x_right_start = w.saturating_sub(radius).max(x_left_end);
         for y in 0..h {
@@ -101,16 +103,34 @@ impl Gray {
                 }
                 dst[x] = acc;
             }
-            if x_left_end < x_right_start {
-                let interior = &mut dst[x_left_end..x_right_start];
-                let center = &src[x_left_end..x_right_start];
+            let mut x = x_left_end;
+            while x + TILE <= x_right_start {
+                let mut acc = [0.0f32; TILE];
+                let center = &src[x..x + TILE];
+                for i in 0..TILE {
+                    acc[i] = w_center * center[i];
+                }
+                for d_tap in 1..=radius {
+                    let wt = kernel[radius - d_tap];
+                    let left = &src[(x - d_tap)..(x - d_tap + TILE)];
+                    let right = &src[(x + d_tap)..(x + d_tap + TILE)];
+                    for i in 0..TILE {
+                        acc[i] += wt * (left[i] + right[i]);
+                    }
+                }
+                dst[x..x + TILE].copy_from_slice(&acc);
+                x += TILE;
+            }
+            if x < x_right_start {
+                let interior = &mut dst[x..x_right_start];
+                let center = &src[x..x_right_start];
                 for (d, &c) in interior.iter_mut().zip(center) {
                     *d = w_center * c;
                 }
                 for d_tap in 1..=radius {
                     let wt = kernel[radius - d_tap];
-                    let left = &src[(x_left_end - d_tap)..(x_right_start - d_tap)];
-                    let right = &src[(x_left_end + d_tap)..(x_right_start + d_tap)];
+                    let left = &src[(x - d_tap)..(x_right_start - d_tap)];
+                    let right = &src[(x + d_tap)..(x_right_start + d_tap)];
                     for ((d, &l), &r) in interior.iter_mut().zip(left).zip(right) {
                         *d += wt * (l + r);
                     }
@@ -129,91 +149,75 @@ impl Gray {
             }
         }
 
-        // Vertical pass: row-major symmetric tap accumulation over contiguous
-        // horizontal slices (cache-friendly and auto-vectorizes to NEON/SSE/AVX).
+        // Vertical pass: 32-float horizontal tiling keeps all (2*radius+1) row
+        // slices hot in L1D cache and writes each output pixel once.
         let max_y = (h - 1) as isize;
+        let mut row_pairs: Vec<(usize, usize, f32)> = Vec::with_capacity(radius);
         for y in 0..h {
             let yi = y as isize;
-            let dst = &mut out[y * w..(y + 1) * w];
-            let center = &horiz[y * w..(y + 1) * w];
-            for (d, &c) in dst.iter_mut().zip(center) {
-                *d = w_center * c;
-            }
+            row_pairs.clear();
             for d_tap in 1..=radius {
-                let wt = kernel[radius - d_tap];
                 let y_up = (yi - d_tap as isize).clamp(0, max_y) as usize;
                 let y_dn = (yi + d_tap as isize).clamp(0, max_y) as usize;
-                let up = &horiz[y_up * w..(y_up + 1) * w];
-                let dn = &horiz[y_dn * w..(y_dn + 1) * w];
-                for ((d, &u), &v) in dst.iter_mut().zip(up).zip(dn) {
-                    *d += wt * (u + v);
+                row_pairs.push((y_up * w, y_dn * w, kernel[radius - d_tap]));
+            }
+            let dst = &mut out[y * w..(y + 1) * w];
+            let center_off = y * w;
+            let mut x = 0usize;
+            while x + TILE <= w {
+                let mut acc = [0.0f32; TILE];
+                let center = &horiz[center_off + x..center_off + x + TILE];
+                for i in 0..TILE {
+                    acc[i] = w_center * center[i];
+                }
+                for &(up_off, dn_off, wt) in &row_pairs {
+                    let up = &horiz[up_off + x..up_off + x + TILE];
+                    let dn = &horiz[dn_off + x..dn_off + x + TILE];
+                    for i in 0..TILE {
+                        acc[i] += wt * (up[i] + dn[i]);
+                    }
+                }
+                dst[x..x + TILE].copy_from_slice(&acc);
+                x += TILE;
+            }
+            if x < w {
+                let rem = &mut dst[x..w];
+                let center = &horiz[center_off + x..center_off + w];
+                for (d, &c) in rem.iter_mut().zip(center) {
+                    *d = w_center * c;
+                }
+                for &(up_off, dn_off, wt) in &row_pairs {
+                    let up = &horiz[up_off + x..up_off + w];
+                    let dn = &horiz[dn_off + x..dn_off + w];
+                    for ((d, &u), &v) in rem.iter_mut().zip(up).zip(dn) {
+                        *d += wt * (u + v);
+                    }
                 }
             }
         }
-    }
-
-    /// Separable Gaussian blur with edge clamping.
-    pub(crate) fn blur(&self, sigma: f64) -> Self {
-        let mut horiz = Vec::new();
-        let mut out = Vec::new();
-        self.blur_into(sigma, &mut horiz, &mut out);
-        Self {
-            width: self.width,
-            height: self.height,
-            pixels: out,
-        }
-    }
-
-    /// Central-difference gradient images `(gx, gy)`.
-    pub(crate) fn gradients(&self) -> (Self, Self) {
-        let w = self.width;
-        let h = self.height;
-        let mut gx = Self::filled(w, h);
-        let mut gy = Self::filled(w, h);
-        if w == 0 || h == 0 {
-            return (gx, gy);
-        }
-        let max_x = w - 1;
-        let max_y = h - 1;
-        for y in 0..h {
-            let prev = &self.pixels[y.saturating_sub(1) * w..(y.saturating_sub(1) + 1) * w];
-            let curr = &self.pixels[y * w..(y + 1) * w];
-            let next = &self.pixels[(y + 1).min(max_y) * w..((y + 1).min(max_y) + 1) * w];
-            let gx_row = &mut gx.pixels[y * w..(y + 1) * w];
-            let gy_row = &mut gy.pixels[y * w..(y + 1) * w];
-            gx_row[0] = 0.5 * (curr[1.min(max_x)] - curr[0]);
-            gy_row[0] = 0.5 * (next[0] - prev[0]);
-            if w > 2 {
-                for x in 1..max_x {
-                    gx_row[x] = 0.5 * (curr[x + 1] - curr[x - 1]);
-                    gy_row[x] = 0.5 * (next[x] - prev[x]);
-                }
-            }
-            if max_x > 0 {
-                gx_row[max_x] = 0.5 * (curr[max_x] - curr[max_x - 1]);
-                gy_row[max_x] = 0.5 * (next[max_x] - prev[max_x]);
-            }
-        }
-        (gx, gy)
     }
 }
 
 /// Scale-normalised saddle response, `-det(Hessian)` of the smoothed image,
-/// maximised over `sigmas`. Saddles (chessboard corners) are positive; blobs
-/// and straight edges are not.
-pub(crate) fn saddle_response(gray: &Gray, sigmas: &[f64]) -> Vec<f32> {
+/// maximised over `sigmas`, reusing caller-provided scratch buffers.
+pub(crate) fn saddle_response_into(
+    gray: &Gray,
+    sigmas: &[f64],
+    horiz: &mut Vec<f32>,
+    smooth: &mut Vec<f32>,
+    best: &mut Vec<f32>,
+) {
     let w = gray.width;
     let h = gray.height;
-    let mut best = vec![f32::MIN; w * h];
+    best.clear();
+    best.resize(w * h, f32::MIN);
     if w == 0 || h == 0 {
-        return best;
+        return;
     }
-    let mut horiz = Vec::with_capacity(w * h);
-    let mut smooth = Vec::with_capacity(w * h);
     let max_x = w - 1;
     let max_y = h - 1;
     for &sigma in sigmas {
-        gray.blur_into(sigma, &mut horiz, &mut smooth);
+        gray.blur_into(sigma, horiz, smooth);
         let scale = (sigma * sigma * sigma * sigma) as f32;
         for y in 0..h {
             let y_prev = y.saturating_sub(1);
@@ -262,7 +266,6 @@ pub(crate) fn saddle_response(gray: &Gray, sigmas: &[f64]) -> Vec<f32> {
             }
         }
     }
-    best
 }
 
 /// Local maxima of `response` in a 5x5 window above `threshold`, as
@@ -641,23 +644,40 @@ pub(crate) fn refine_corner_luma(
 }
 
 /// Dominant grid-edge direction (radians, the edge family mod 90 degrees) of
-/// the corner at `(x, y)`, from the gradients inside a disc of `radius`.
+/// the corner at `(x, y)`, from central-difference gradients of `gray` inside
+/// a disc of `radius` (no full-frame `(gx, gy)` buffers needed).
 /// Doubled-angle averaging over `4 * theta` gives the mod-90 direction.
-pub(crate) fn grid_direction(gx: &Gray, gy: &Gray, x: f64, y: f64, radius: f64) -> Option<f64> {
+pub(crate) fn grid_direction_gray(gray: &Gray, x: f64, y: f64, radius: f64) -> Option<f64> {
+    let w = gray.width;
+    let h = gray.height;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let w_i = w as i64;
+    let h_i = h as i64;
+    let max_x = w - 1;
+    let max_y = h - 1;
     let r = radius.ceil() as i64;
+    let r2 = radius * radius;
     let (cx, cy) = (x.round() as i64, y.round() as i64);
     let (mut sum_c, mut sum_s, mut energy) = (0.0f64, 0.0f64, 0.0f64);
-    for dy in -r..=r {
-        for dx in -r..=r {
-            if ((dx * dx + dy * dy) as f64) > radius * radius {
+    let dy_lo = (-r).max(-cy);
+    let dy_hi = r.min(h_i - 1 - cy);
+    for dy in dy_lo..=dy_hi {
+        let py = (cy + dy) as usize;
+        let prev = &gray.pixels[py.saturating_sub(1) * w..(py.saturating_sub(1) + 1) * w];
+        let curr = &gray.pixels[py * w..(py + 1) * w];
+        let next = &gray.pixels[(py + 1).min(max_y) * w..((py + 1).min(max_y) + 1) * w];
+        let rem_x = ((r2 - (dy * dy) as f64).max(0.0)).sqrt().floor() as i64;
+        let dx_lo = (-rem_x).max(-cx);
+        let dx_hi = rem_x.min(w_i - 1 - cx);
+        for dx in dx_lo..=dx_hi {
+            if ((dx * dx + dy * dy) as f64) > r2 {
                 continue;
             }
-            let (px, py) = (cx + dx, cy + dy);
-            if px < 0 || py < 0 || px >= gx.width as i64 || py >= gx.height as i64 {
-                continue;
-            }
-            let ix = py as usize * gx.width + px as usize;
-            let (ux, uy) = (f64::from(gx.pixels[ix]), f64::from(gy.pixels[ix]));
+            let px = (cx + dx) as usize;
+            let ux = 0.5 * f64::from(curr[(px + 1).min(max_x)] - curr[px.saturating_sub(1)]);
+            let uy = 0.5 * f64::from(next[px] - prev[px]);
             let ux2 = ux * ux;
             let uy2 = uy * uy;
             let weight = ux2 + uy2;
@@ -682,9 +702,10 @@ pub(crate) fn grid_direction(gx: &Gray, gy: &Gray, x: f64, y: f64, radius: f64) 
     Some(sum_s.atan2(sum_c) / 4.0)
 }
 
-/// The `p`-th percentile (0..=1) of the positive values, or 0.
-pub(crate) fn positive_percentile(values: &[f32], p: f64) -> f32 {
-    let mut positive: Vec<f32> = values.iter().copied().filter(|v| *v > 0.0).collect();
+/// The `p`-th percentile (0..=1) of the positive values, or 0, reusing `positive`.
+pub(crate) fn positive_percentile_into(values: &[f32], p: f64, positive: &mut Vec<f32>) -> f32 {
+    positive.clear();
+    positive.extend(values.iter().copied().filter(|v| *v > 0.0));
     if positive.is_empty() {
         return 0.0;
     }

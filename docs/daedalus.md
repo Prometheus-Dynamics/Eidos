@@ -307,12 +307,12 @@ pose, its pose implied by the joint solution, its error under it and
 whether it was an inlier. The stage is rebuilt only when the known tags or
 the config change.
 
-**Pyramid levels.** The mask nodes threshold the frame's pyramid companion at
-`pyramid_level` (default 1, the half-size level a Styx producer or ISP
-attaches with `CompanionKind::Pyramid`). When the frame carries no companion
-at that level, `downscale_missing` (default true) box-downscales it in the
-node, exactly like `FrameLease::with_box_pyramid`; false thresholds the full
-frame instead. The mask and runs record where they sit (`PyramidPlacement`),
+**Pyramid levels.** The mask nodes threshold the frame's pyramid level at
+`pyramid_level` (default 1, the half-size level a Styx ISP producer attaches as
+`StyxFrame::second()`, or built in process by `eidos:pyramid.build`). When the
+frame carries no prebuilt level at `pyramid_level`, `downscale_missing`
+(default true) box-downscales it in the node; false thresholds the full frame
+instead. The mask and runs record where they sit (`PyramidPlacement`),
 and the quad nodes rescale their quads to the full frame with
 `scale_coord_between_levels`, where decode, validation and refinement read
 the pixels. They also hand on sub-pixel

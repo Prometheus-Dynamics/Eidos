@@ -999,7 +999,14 @@ pub fn calibration_camera(
     let stamp = FrameStamp::of(frame);
     let requested_view = view_id;
     let input_frame = frame;
-    let pyramid = if target.is_some() {
+    let needs_pyramid = matches!(
+        target.as_ref(),
+        Some(CalibrationTarget {
+            kind: TargetKind::Tags,
+            ..
+        })
+    );
+    let pyramid = if needs_pyramid {
         Some(state.pyramid.build(input_frame).map_err(node_error)?)
     } else {
         None
@@ -1061,23 +1068,29 @@ pub fn calibration_camera(
     };
     let (view_val, boards) =
         ctx.timed(CalibrationCameraMetric::DetectNs, || -> Result<_, Fault> {
-            Ok(match (detector.as_mut(), pyramid.as_ref()) {
-                (Some(detector), Some(pyramid)) => {
-                    let level1 = pyramid.read_level1().map_err(node_error)?;
-                    let (level, _) = source
-                        .select_pyramid(
-                            &frame,
-                            level1.as_ref(),
-                            pyramid.level1_source(),
-                            None,
-                            1,
-                            true,
-                        )
-                        .map_err(node_error)?;
-                    let found = detector.detect_ref(frame_ref, level).map_err(node_error)?;
+            Ok(match detector.as_mut() {
+                Some(detector) => {
+                    let found = if let Some(pyramid) = pyramid.as_ref() {
+                        let level1 = pyramid.read_level1().map_err(node_error)?;
+                        let (level, _) = source
+                            .select_pyramid(
+                                &frame,
+                                level1.as_ref(),
+                                pyramid.level1_source(),
+                                None,
+                                1,
+                                true,
+                            )
+                            .map_err(node_error)?;
+                        detector.detect_ref(frame_ref, level).map_err(node_error)?
+                    } else {
+                        detector
+                            .detect_ref(frame_ref, frame_ref)
+                            .map_err(node_error)?
+                    };
                     judge_views(session, &found, keep, stamp)
                 }
-                _ => (
+                None => (
                     CalibrationFrameView {
                         stamp,
                         reason: Some("no_target".to_owned()),

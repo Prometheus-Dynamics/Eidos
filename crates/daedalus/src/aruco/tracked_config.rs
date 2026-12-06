@@ -61,7 +61,7 @@ pub struct TrackedGroupConfig {
     pub pyramid_level: u8,
     #[port(
         default = true,
-        description = "When the frame carries no companion at `pyramid_level`: true box-downscales the frame in the node, false thresholds the full frame.",
+        description = "When the frame carries no hardware half-level (`StyxFrame::second`) at `pyramid_level`: true box-downscales the frame in the node, false thresholds the full frame.",
         label = "Build missing pyramid level",
         group = "Mask prep",
         advanced = true
