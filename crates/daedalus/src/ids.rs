@@ -37,6 +37,9 @@ pub const FEATURE_TRACK: &str = "eidos:features.track";
 pub const SIM3_POSE_GRAPH: &str = "eidos:estimation.sim3_pose_graph";
 pub const LIVE_MAP: &str = "eidos:mapping.live_map";
 pub const DENSE_MAP: &str = "eidos:dense.map";
+pub const DEPTH_STEREO: &str = "eidos:depth.stereo";
+pub const MAP_JSON: &str = "eidos:export.map_json";
+pub const DEPTH_JSON: &str = "eidos:export.depth_json";
 
 /// Every id above.
 pub const ALL: &[&str] = &[
@@ -72,4 +75,7 @@ pub const ALL: &[&str] = &[
     SIM3_POSE_GRAPH,
     LIVE_MAP,
     DENSE_MAP,
+    DEPTH_STEREO,
+    MAP_JSON,
+    DEPTH_JSON,
 ];

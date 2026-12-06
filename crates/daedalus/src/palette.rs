@@ -227,6 +227,9 @@ const ENTRIES: &[Entry] = &[
     // Mapping.
     node("mapping.live_map", "Live mapper", "mapping"),
     node("dense.map", "Dense map", "mapping"),
+    node("depth.stereo", "Stereo depth", "mapping"),
+    node("export.map_json", "Export map JSON", "mapping"),
+    node("export.depth_json", "Export depth JSON", "mapping"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),

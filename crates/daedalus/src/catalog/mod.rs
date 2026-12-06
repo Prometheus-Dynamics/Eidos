@@ -145,6 +145,9 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "detectors.track_update",
     "mapping.live_map",
     "dense.map",
+    "depth.stereo",
+    "export.map_json",
+    "export.depth_json",
 ];
 
 /// Registers a node (`eidos:<name>`) for every catalog operation not in

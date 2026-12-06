@@ -51,6 +51,7 @@ pub mod pnp;
 pub mod pyramid;
 mod retry;
 pub mod sim3;
+pub mod stereo_export;
 mod support;
 pub mod templates;
 pub mod types;
@@ -98,6 +99,9 @@ pub const STATIC_NODES: &[&NodeRecord] = &[
     &mapping::MAPPING_LIVE_MAP_NODE,
     &dense::DENSE_MAP_NODE,
     &calibration::CALIBRATION_CAMERA_NODE,
+    &stereo_export::DEPTH_STEREO_NODE,
+    &stereo_export::MAP_JSON_NODE,
+    &stereo_export::DEPTH_JSON_NODE,
 ];
 
 /// Registers the internal zero-cost copy-conversion nodes used when a value
@@ -206,6 +210,9 @@ impl_config_typed! {
     pnp::RansacPnpConfig => "eidos:pnp.ransac_config",
     pnp::PoseRefineConfig => "eidos:pnp.refine_config",
     sim3::Sim3SolveConfig => "eidos:sim3.solve_config",
+    stereo_export::StereoDepthConfig => "eidos:depth.stereo_config",
+    stereo_export::MapJsonConfig => "eidos:export.map_json_config",
+    stereo_export::DepthJsonConfig => "eidos:export.depth_json_config",
 }
 
 mod copy_nodes {
@@ -214,7 +221,8 @@ mod copy_nodes {
     use daedalus::prelude::node;
 
     use crate::aruco::{TrackState, TrackWindows};
-    use crate::mapping::MapPose;
+    use crate::dense::DenseDepth;
+    use crate::mapping::{MapDelta, MapPose, MapSnapshot};
     use crate::types::{
         Bytes, CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, Mask, MultiTagPose,
         Quads, RefinedCorners, RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
@@ -261,6 +269,9 @@ mod copy_nodes {
     );
     arc_copy_node!(copy_bytes, "eidos_copy:bytes", Bytes);
     arc_copy_node!(copy_map_pose, "eidos_copy:map_pose", MapPose);
+    arc_copy_node!(copy_map_snapshot, "eidos_copy:map_snapshot", MapSnapshot);
+    arc_copy_node!(copy_map_delta, "eidos_copy:map_delta", MapDelta);
+    arc_copy_node!(copy_dense_depth, "eidos_copy:dense_depth", DenseDepth);
     arc_copy_node!(copy_track_state, "eidos_copy:track_state", TrackState);
     arc_copy_node!(copy_track_windows, "eidos_copy:track_windows", TrackWindows);
 
@@ -298,6 +309,9 @@ pub(crate) const COPY_NODES: &[&NodeRecord] = &[
     &copy_nodes::COPY_MULTI_TAG_POSE_NODE,
     &copy_nodes::COPY_BYTES_NODE,
     &copy_nodes::COPY_MAP_POSE_NODE,
+    &copy_nodes::COPY_MAP_SNAPSHOT_NODE,
+    &copy_nodes::COPY_MAP_DELTA_NODE,
+    &copy_nodes::COPY_DENSE_DEPTH_NODE,
     &copy_nodes::COPY_TRACK_STATE_NODE,
     &copy_nodes::COPY_TRACK_WINDOWS_NODE,
     &copy_nodes::COPY_CAMERA_CALIBRATION_NODE,
