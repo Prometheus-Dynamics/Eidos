@@ -8,13 +8,86 @@ use alloc::vec::Vec;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+/// Rotates an `n x n` MSB-first packed marker grid 90 degrees counter-clockwise.
+#[inline]
+pub(crate) fn rotate_packed_ccw(bytes: [u8; 7], marker_size: u8) -> [u8; 7] {
+    let n = usize::from(marker_size);
+    let mut out = [0u8; 7];
+    for r in 0..n {
+        let src_c = n - 1 - r;
+        for c in 0..n {
+            let src_idx = c * n + src_c;
+            if ((bytes[src_idx >> 3] >> (7 - (src_idx & 7))) & 1) != 0 {
+                let dst_idx = r * n + c;
+                out[dst_idx >> 3] |= 1 << (7 - (dst_idx & 7));
+            }
+        }
+    }
+    out
+}
+
 impl ArucoDictionary {
-    pub(crate) fn marker_iter(&self) -> impl Iterator<Item = &ArucoMarker> {
-        self.marker_chunks.iter().flat_map(|chunk| chunk.iter())
+    #[inline]
+    pub(crate) fn marker_rot0(&self, id: u32) -> Option<[u8; 7]> {
+        let idx = id as usize;
+        let byte_count = packed_marker_bytes(self.marker_size);
+        let start = idx.checked_mul(byte_count)?;
+        let slice = self.packed_markers.get(start..start + byte_count)?;
+        let mut bytes = [0u8; 7];
+        bytes[..byte_count].copy_from_slice(slice);
+        Some(bytes)
+    }
+
+    #[inline]
+    pub(crate) fn marker_bytes(&self, id: u32, rotation: u8) -> Option<[u8; 7]> {
+        if rotation >= 4 {
+            return None;
+        }
+        let mut bytes = self.marker_rot0(id)?;
+        for _ in 0..rotation {
+            bytes = rotate_packed_ccw(bytes, self.marker_size);
+        }
+        Some(bytes)
+    }
+
+    #[inline]
+    pub(crate) fn marker(&self, id: u32) -> Option<ArucoMarker> {
+        let r0 = self.marker_rot0(id)?;
+        let r1 = rotate_packed_ccw(r0, self.marker_size);
+        let r2 = rotate_packed_ccw(r1, self.marker_size);
+        let r3 = rotate_packed_ccw(r2, self.marker_size);
+        Some(ArucoMarker {
+            id,
+            rotations: [r0, r1, r2, r3],
+        })
+    }
+
+    pub(crate) fn marker_iter(&self) -> impl Iterator<Item = ArucoMarker> + '_ {
+        let byte_count = packed_marker_bytes(self.marker_size);
+        let marker_size = self.marker_size;
+        self.packed_markers
+            .chunks_exact(byte_count)
+            .enumerate()
+            .map(move |(idx, chunk)| {
+                let mut r0 = [0u8; 7];
+                r0[..byte_count].copy_from_slice(chunk);
+                let r1 = rotate_packed_ccw(r0, marker_size);
+                let r2 = rotate_packed_ccw(r1, marker_size);
+                let r3 = rotate_packed_ccw(r2, marker_size);
+                ArucoMarker {
+                    id: idx as u32,
+                    rotations: [r0, r1, r2, r3],
+                }
+            })
     }
 
     pub(crate) fn marker_len(&self) -> usize {
-        self.marker_chunks.iter().map(|chunk| chunk.len()).sum()
+        let byte_count = packed_marker_bytes(self.marker_size);
+        if byte_count == 0 {
+            0
+        } else {
+            self.packed_markers.len() / byte_count
+        }
     }
 
     pub fn correction_policy(&self) -> CorrectionPolicy {
@@ -25,14 +98,12 @@ impl ArucoDictionary {
     }
 
     pub fn marker_metadata(&self, id: u32) -> Option<MarkerMetadata> {
-        self.marker_iter()
-            .any(|marker| marker.id == id)
-            .then_some(MarkerMetadata {
-                id,
-                marker_size: self.marker_size,
-                payload_bits: u16::from(self.marker_size) * u16::from(self.marker_size),
-                border_bits: 1,
-            })
+        ((id as usize) < self.marker_len()).then_some(MarkerMetadata {
+            id,
+            marker_size: self.marker_size,
+            payload_bits: u16::from(self.marker_size) * u16::from(self.marker_size),
+            border_bits: 1,
+        })
     }
 
     pub fn validate(&self) -> DictionaryValidationReport {

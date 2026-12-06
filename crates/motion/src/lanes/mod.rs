@@ -85,30 +85,24 @@ trait LumaLoad: Copy {
     fn load<W: U8x>(self, row: &[u8], x: usize) -> W;
 }
 
+/// Packed pixels of `BPP` bytes (`3` = RGB/BGR, `4` = RGBA/BGRA) with hoisted
+/// Rec.601 weights `(w0, 150, w2)` for channels `(0, 1, 2)`.
 #[derive(Clone, Copy)]
-struct NativeLoad;
-
-impl LumaLoad for NativeLoad {
-    #[inline(always)]
-    fn load<W: U8x>(self, row: &[u8], x: usize) -> W {
-        W::load(&row[x..])
-    }
+struct PackedLoad<const BPP: usize> {
+    w0: i16,
+    w2: i16,
 }
 
-/// Packed pixels of `BPP` bytes with red at byte `R` and blue at byte `B`.
-#[derive(Clone, Copy)]
-struct PackedLoad<const BPP: usize, const R: usize, const B: usize>;
-
-impl<const BPP: usize, const R: usize, const B: usize> LumaLoad for PackedLoad<BPP, R, B> {
+impl<const BPP: usize> LumaLoad for PackedLoad<BPP> {
     #[inline(always)]
     fn load<W: U8x>(self, row: &[u8], x: usize) -> W {
         let src = &row[x * BPP..];
         if BPP == 3 {
             let channels = W::load3(src);
-            packed_luma(channels[R], channels[1], channels[B])
+            packed_luma_weighted(channels[0], channels[1], channels[2], self.w0, self.w2)
         } else {
             let channels = W::load4(src);
-            packed_luma(channels[R], channels[1], channels[B])
+            packed_luma_weighted(channels[0], channels[1], channels[2], self.w0, self.w2)
         }
     }
 }
@@ -121,26 +115,6 @@ impl LumaLoad for YuyvLoad {
     #[inline(always)]
     fn load<W: U8x>(self, row: &[u8], x: usize) -> W {
         W::load2(&row[2 * x..])[0]
-    }
-}
-
-type RgbLoad = PackedLoad<3, 0, 2>;
-type BgrLoad = PackedLoad<3, 2, 0>;
-type RgbaLoad = PackedLoad<4, 0, 2>;
-type BgraLoad = PackedLoad<4, 2, 0>;
-
-/// Mixed-layout pairs branch on the layout per register.
-impl LumaLoad for LumaLayout {
-    #[inline(always)]
-    fn load<W: U8x>(self, row: &[u8], x: usize) -> W {
-        match self {
-            Self::Native => NativeLoad.load(row, x),
-            Self::Packed(PackedChannels::Rgb) => RgbLoad {}.load(row, x),
-            Self::Packed(PackedChannels::Bgr) => BgrLoad {}.load(row, x),
-            Self::Packed(PackedChannels::Rgba) => RgbaLoad {}.load(row, x),
-            Self::Packed(PackedChannels::Bgra) => BgraLoad {}.load(row, x),
-            Self::Yuyv => YuyvLoad.load(row, x),
-        }
     }
 }
 
@@ -207,26 +181,29 @@ impl<'a> LumaSlice<'a> {
     }
 }
 
-/// `(77r + 150g + 29b) >> 8`. The sum reaches 65280, so it wraps in the
-/// signed 16-bit lanes; the arithmetic shift then smears the sign bit, which
+/// `(w0 * c0 + 150 * c1 + w2 * c2) >> 8`. The sum reaches 65280, so it wraps in
+/// the signed 16-bit lanes; the arithmetic shift then smears the sign bit, which
 /// the mask clears.
 ///
 /// Kernel code avoids closures and `array::map`: they compile to separate
 /// functions without the backend's target features, and the intrinsics in
 /// them stop inlining.
 #[inline(always)]
-fn packed_luma<V: U8x>(r: V, g: V, b: V) -> V {
-    let [r0, r1] = r.widen();
-    let [g0, g1] = g.widen();
-    let [b0, b1] = b.widen();
-    V::narrow_sat([luma_half(r0, g0, b0), luma_half(r1, g1, b1)])
+fn packed_luma_weighted<V: U8x>(c0: V, c1: V, c2: V, w0: i16, w2: i16) -> V {
+    let [c0_0, c0_1] = c0.widen();
+    let [c1_0, c1_1] = c1.widen();
+    let [c2_0, c2_1] = c2.widen();
+    V::narrow_sat([
+        luma_half(c0_0, c1_0, c2_0, w0, w2),
+        luma_half(c0_1, c1_1, c2_1, w0, w2),
+    ])
 }
 
 #[inline(always)]
-fn luma_half<I: I16x>(r: I, g: I, b: I) -> I {
-    r.wrapping_mul(I::splat(77))
-        .wrapping_add(g.wrapping_mul(I::splat(150)))
-        .wrapping_add(b.wrapping_mul(I::splat(29)))
+fn luma_half<I: I16x>(c0: I, c1: I, c2: I, w0: i16, w2: i16) -> I {
+    c0.wrapping_mul(I::splat(w0))
+        .wrapping_add(c1.wrapping_mul(I::splat(150)))
+        .wrapping_add(c2.wrapping_mul(I::splat(w2)))
         .shr::<8>()
         .and(I::splat(0xFF))
 }
@@ -267,61 +244,90 @@ trait PairOp: Copy {
     }
 }
 
-/// A row kernel over a luma pair, written once for every lane type and
-/// loader.
-trait PairKernel {
-    type Output;
-    fn run<V: U8x, P: LumaLoad, C: LumaLoad>(
-        self,
-        prev: (P, &[u8]),
-        current: (C, &[u8]),
-    ) -> Self::Output;
-}
-
-/// Runs `kernel` on the best available backend and reports which one ran.
-///
-/// Both layouts are resolved before dispatch, so each dispatched kernel
-/// holds one loop; same-layout pairs, the common case, carry no
-/// per-register layout branch.
-fn dispatch_pair<K: PairKernel>(
-    kernel: K,
-    prev: LumaSlice<'_>,
-    current: LumaSlice<'_>,
-) -> (K::Output, CvBackendKind) {
-    struct Job<'a, K, P, C> {
-        kernel: K,
-        prev: (P, &'a [u8]),
-        current: (C, &'a [u8]),
+/// Extracts `width` derived luma pixels of `layout` into `dst` on the best
+/// available backend, returning that backend.
+fn extract_luma(layout: LumaLayout, src: &[u8], width: usize, dst: &mut [u8]) -> CvBackendKind {
+    struct Extract<'a, L> {
+        loader: L,
+        src: &'a [u8],
+        width: usize,
+        dst: &'a mut [u8],
     }
-    impl<K: PairKernel, P: LumaLoad, C: LumaLoad> U8Kernel for Job<'_, K, P, C> {
-        type Output = K::Output;
+    struct Blocks<'a, 'b, L> {
+        loader: L,
+        src: &'b [u8],
+        dst: &'a mut [u8],
+    }
+    impl<L: LumaLoad> Pixels for Blocks<'_, '_, L> {
         #[inline(always)]
-        fn run<V: U8x>(self) -> K::Output {
-            self.kernel.run::<V, P, C>(self.prev, self.current)
+        fn run<W: U8x>(&mut self, x: usize) {
+            self.loader.load::<W>(self.src, x).store(&mut self.dst[x..]);
         }
     }
-    macro_rules! run {
-        ($prev:expr, $current:expr) => {
-            dispatch(Job {
-                kernel,
-                prev: ($prev, prev.data),
-                current: ($current, current.data),
+    impl<L: LumaLoad> U8Kernel for Extract<'_, L> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            for_each_block::<V>(
+                self.width,
+                Blocks {
+                    loader: self.loader,
+                    src: self.src,
+                    dst: self.dst,
+                },
+            );
+        }
+    }
+    match layout {
+        LumaLayout::Native => {
+            dst[..width].copy_from_slice(&src[..width]);
+            selected_backend()
+        }
+        LumaLayout::Packed(PackedChannels::Rgb) => {
+            dispatch(Extract {
+                loader: PackedLoad::<3> { w0: 77, w2: 29 },
+                src,
+                width,
+                dst,
             })
-        };
-    }
-    use LumaLayout::{Native, Packed};
-    match (prev.layout, current.layout) {
-        (Native, Native) => run!(NativeLoad, NativeLoad),
-        (Packed(PackedChannels::Rgb), Packed(PackedChannels::Rgb)) => run!(RgbLoad {}, RgbLoad {}),
-        (Packed(PackedChannels::Bgr), Packed(PackedChannels::Bgr)) => run!(BgrLoad {}, BgrLoad {}),
-        (Packed(PackedChannels::Rgba), Packed(PackedChannels::Rgba)) => {
-            run!(RgbaLoad {}, RgbaLoad {})
+            .1
         }
-        (Packed(PackedChannels::Bgra), Packed(PackedChannels::Bgra)) => {
-            run!(BgraLoad {}, BgraLoad {})
+        LumaLayout::Packed(PackedChannels::Bgr) => {
+            dispatch(Extract {
+                loader: PackedLoad::<3> { w0: 29, w2: 77 },
+                src,
+                width,
+                dst,
+            })
+            .1
         }
-        (LumaLayout::Yuyv, LumaLayout::Yuyv) => run!(YuyvLoad, YuyvLoad),
-        (prev_layout, current_layout) => run!(prev_layout, current_layout),
+        LumaLayout::Packed(PackedChannels::Rgba) => {
+            dispatch(Extract {
+                loader: PackedLoad::<4> { w0: 77, w2: 29 },
+                src,
+                width,
+                dst,
+            })
+            .1
+        }
+        LumaLayout::Packed(PackedChannels::Bgra) => {
+            dispatch(Extract {
+                loader: PackedLoad::<4> { w0: 29, w2: 77 },
+                src,
+                width,
+                dst,
+            })
+            .1
+        }
+        LumaLayout::Yuyv => {
+            dispatch(Extract {
+                loader: YuyvLoad,
+                src,
+                width,
+                dst,
+            })
+            .1
+        }
     }
 }
 
@@ -334,45 +340,92 @@ fn pair_row<O: PairOp>(
     width: usize,
     dst: &mut [u8],
 ) -> CvBackendKind {
-    struct Row<'a, O> {
-        op: O,
-        width: usize,
-        dst: &'a mut [u8],
-    }
-    struct Blocks<'a, 'b, O, P, C> {
-        op: O,
-        prev: (P, &'b [u8]),
-        current: (C, &'b [u8]),
-        dst: &'a mut [u8],
-    }
-    impl<O: PairOp, P: LumaLoad, C: LumaLoad> Pixels for Blocks<'_, '_, O, P, C> {
-        #[inline(always)]
-        fn run<W: U8x>(&mut self, x: usize) {
-            let prev = self.prev.0.load::<W>(self.prev.1, x);
-            let current = self.current.0.load::<W>(self.current.1, x);
-            self.op.apply(prev, current).store(&mut self.dst[x..]);
-        }
-    }
-    impl<O: PairOp> PairKernel for Row<'_, O> {
-        type Output = ();
-        #[inline(always)]
-        fn run<V: U8x, P: LumaLoad, C: LumaLoad>(self, prev: (P, &[u8]), current: (C, &[u8])) {
-            let Self { op, width, dst } = self;
-            for_each_block::<V>(
-                width,
-                Blocks {
-                    op,
-                    prev,
-                    current,
-                    dst,
-                },
-            );
-        }
-    }
     if let (LumaLayout::Native, LumaLayout::Native) = (prev.layout, current.layout) {
         return native_pair_row(op, prev.data, current.data, width, dst);
     }
-    dispatch_pair(Row { op, width, dst }, prev, current).1
+    const TILE: usize = 256;
+    let prev_bpp = prev.layout.bytes_per_pixel();
+    let curr_bpp = current.layout.bytes_per_pixel();
+    let mut prev_tile = [0u8; TILE];
+    let mut curr_tile = [0u8; TILE];
+    let mut backend = None;
+    let mut offset = 0;
+    while offset < width {
+        let len = (width - offset).min(TILE);
+        let prev_luma = if matches!(prev.layout, LumaLayout::Native) {
+            &prev.data[offset..offset + len]
+        } else {
+            backend = Some(extract_luma(
+                prev.layout,
+                &prev.data[offset * prev_bpp..],
+                len,
+                &mut prev_tile[..len],
+            ));
+            &prev_tile[..len]
+        };
+        let curr_luma = if matches!(current.layout, LumaLayout::Native) {
+            &current.data[offset..offset + len]
+        } else {
+            backend = Some(extract_luma(
+                current.layout,
+                &current.data[offset * curr_bpp..],
+                len,
+                &mut curr_tile[..len],
+            ));
+            &curr_tile[..len]
+        };
+        let row_backend = native_pair_row(
+            op,
+            prev_luma,
+            curr_luma,
+            len,
+            &mut dst[offset..offset + len],
+        );
+        backend.get_or_insert(row_backend);
+        offset += len;
+    }
+    backend.unwrap_or_else(selected_backend)
+}
+
+/// Sums `|current - prev|` over `width` native luma pixels on the best
+/// available backend.
+fn sum_abs_diff_native(prev: &[u8], current: &[u8], width: usize) -> (u64, CvBackendKind) {
+    struct Sum<'a> {
+        prev: &'a [u8],
+        current: &'a [u8],
+        width: usize,
+    }
+    impl U8Kernel for Sum<'_> {
+        type Output = u64;
+        #[inline(always)]
+        fn run<V: U8x>(self) -> u64 {
+            let full = self.width / V::LANES * V::LANES;
+            let mut total = 0u64;
+            let mut x = 0;
+            while x < full {
+                let end = full.min(x + 128 * V::LANES);
+                let zero = <V::I16 as I16x>::splat(0);
+                let (mut first, mut second) = (zero, zero);
+                while x < end {
+                    let delta = V::load(&self.current[x..]).abs_diff(V::load(&self.prev[x..]));
+                    let [a, b] = delta.widen();
+                    first = first.wrapping_add(a);
+                    second = second.wrapping_add(b);
+                    x += V::LANES;
+                }
+                total += lane_sum::<V>(first, second);
+            }
+            for x in full..self.width {
+                total += u64::from(self.current[x].abs_diff(self.prev[x]));
+            }
+            total
+        }
+    }
+    dispatch(Sum {
+        prev,
+        current,
+        width,
+    })
 }
 
 /// Sums `|current - prev|` over `width` pixels on the best available backend
@@ -386,47 +439,47 @@ pub(crate) fn sum_abs_diff_row(
     current: LumaSlice<'_>,
     width: usize,
 ) -> (u64, CvBackendKind) {
-    struct Sum {
-        width: usize,
+    if let (LumaLayout::Native, LumaLayout::Native) = (prev.layout, current.layout) {
+        return sum_abs_diff_native(prev.data, current.data, width);
     }
-    impl PairKernel for Sum {
-        type Output = u64;
-        #[inline(always)]
-        fn run<V: U8x, P: LumaLoad, C: LumaLoad>(
-            self,
-            prev: (P, &[u8]),
-            current: (C, &[u8]),
-        ) -> u64 {
-            let full = self.width / V::LANES * V::LANES;
-            let mut total = 0u64;
-            let mut x = 0;
-            while x < full {
-                let end = full.min(x + 128 * V::LANES);
-                let zero = <V::I16 as I16x>::splat(0);
-                let (mut first, mut second) = (zero, zero);
-                while x < end {
-                    let delta = current
-                        .0
-                        .load::<V>(current.1, x)
-                        .abs_diff(prev.0.load(prev.1, x));
-                    let [a, b] = delta.widen();
-                    first = first.wrapping_add(a);
-                    second = second.wrapping_add(b);
-                    x += V::LANES;
-                }
-                total += lane_sum::<V>(first, second);
-            }
-            for x in full..self.width {
-                let delta = current
-                    .0
-                    .load::<Lane1>(current.1, x)
-                    .abs_diff(prev.0.load(prev.1, x));
-                total += u64::from(delta.0);
-            }
-            total
-        }
+    const TILE: usize = 256;
+    let prev_bpp = prev.layout.bytes_per_pixel();
+    let curr_bpp = current.layout.bytes_per_pixel();
+    let mut prev_tile = [0u8; TILE];
+    let mut curr_tile = [0u8; TILE];
+    let mut total = 0u64;
+    let mut backend = None;
+    let mut offset = 0;
+    while offset < width {
+        let len = (width - offset).min(TILE);
+        let prev_luma = if matches!(prev.layout, LumaLayout::Native) {
+            &prev.data[offset..offset + len]
+        } else {
+            backend = Some(extract_luma(
+                prev.layout,
+                &prev.data[offset * prev_bpp..],
+                len,
+                &mut prev_tile[..len],
+            ));
+            &prev_tile[..len]
+        };
+        let curr_luma = if matches!(current.layout, LumaLayout::Native) {
+            &current.data[offset..offset + len]
+        } else {
+            backend = Some(extract_luma(
+                current.layout,
+                &current.data[offset * curr_bpp..],
+                len,
+                &mut curr_tile[..len],
+            ));
+            &curr_tile[..len]
+        };
+        let (tile_sum, sum_backend) = sum_abs_diff_native(prev_luma, curr_luma, len);
+        total += tile_sum;
+        backend.get_or_insert(sum_backend);
+        offset += len;
     }
-    dispatch_pair(Sum { width }, prev, current)
+    (total, backend.unwrap_or_else(selected_backend))
 }
 
 /// Sum of every lane of two non-negative 16-bit registers, through their

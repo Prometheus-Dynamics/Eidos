@@ -19,9 +19,8 @@ impl BitGrid {
         id: u32,
         rotation: u8,
     ) -> Option<Self> {
-        let marker = dictionary.marker_iter().find(|marker| marker.id == id)?;
-        let bytes = marker.rotations.get(rotation as usize)?;
-        Some(Self::from_packed_bytes(dictionary.marker_size, bytes))
+        let bytes = dictionary.marker_bytes(id, rotation)?;
+        Some(Self::from_packed_bytes(dictionary.marker_size, &bytes))
     }
 
     pub fn size(&self) -> u8 {
@@ -161,20 +160,10 @@ impl QuadDecoder {
         let mut best_dist = u8::MAX;
         let mut tied = false;
 
-        // O(1) direct lookup of `expected_id`'s 4 rotated codes in the static
-        // dictionary chunks (note: `self.tables.exact_keys` is sorted by key,
+        // O(1) direct lookup of `expected_id`'s 4 rotated codes in the packed
+        // static dictionary (note: `self.tables.exact_keys` is sorted by key,
         // not by marker ID).
-        let mut remaining = expected_id as usize;
-        let mut marker = None;
-        for chunk in self.dictionary.marker_chunks {
-            if remaining < chunk.len() {
-                marker = chunk.get(remaining).filter(|m| m.id == expected_id);
-                break;
-            }
-            remaining -= chunk.len();
-        }
-        let marker = marker.or_else(|| self.dictionary.marker_iter().find(|m| m.id == expected_id));
-        if let Some(marker) = marker {
+        if let Some(marker) = self.dictionary.marker(expected_id) {
             let byte_count = packed_marker_bytes(self.dictionary.marker_size);
             let key_bits = self.tables.key_bits;
             for (rot, bytes) in marker.rotations.iter().enumerate() {

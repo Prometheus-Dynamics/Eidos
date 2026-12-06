@@ -992,20 +992,7 @@ pub(crate) fn expected_marker_key(
     id: u32,
     rotation: u8,
 ) -> Option<u64> {
-    let mut remaining = id as usize;
-    let mut marker = None;
-    for chunk in dictionary.marker_chunks {
-        if remaining < chunk.len() {
-            marker = chunk.get(remaining).filter(|marker| marker.id == id);
-            break;
-        }
-        remaining -= chunk.len();
-    }
-    let marker = match marker {
-        Some(marker) => marker,
-        None => dictionary.marker_iter().find(|marker| marker.id == id)?,
-    };
-    let bytes = marker.rotations.get(usize::from(rotation))?;
+    let bytes = dictionary.marker_bytes(id, rotation)?;
     let byte_count = packed_marker_bytes(dictionary.marker_size);
     let mut key = 0u64;
     for byte in bytes.iter().take(byte_count) {

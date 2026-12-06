@@ -141,7 +141,7 @@ pub struct ArucoDictionary {
     pub marker_size: u8,
     pub marker_count: usize,
     pub max_correction_bits: u8,
-    pub(crate) marker_chunks: &'static [&'static [ArucoMarker]],
+    pub(crate) packed_markers: &'static [u8],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

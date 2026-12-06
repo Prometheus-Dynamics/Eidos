@@ -1,24 +1,14 @@
 // Generated from OpenCV predefined ArUco dictionaries via cv2.aruco.
-// Marker bits are repacked into Eidos BitGrid MSB-first row-major bytes.
+// Marker bits are stored as packed canonical (rotation 0) MSB-first row-major
+// bytes (`(marker_size^2 + 7) / 8` bytes/marker); smaller 50/100/250 ArUco
+// dictionaries share exact prefixes of their 1000-marker parent tables.
 
 use super::{ArucoDictionary, ArucoDictionaryKind};
 
-mod dict_4x4_100;
 mod dict_4x4_1000;
-mod dict_4x4_250;
-mod dict_4x4_50;
-mod dict_5x5_100;
 mod dict_5x5_1000;
-mod dict_5x5_250;
-mod dict_5x5_50;
-mod dict_6x6_100;
 mod dict_6x6_1000;
-mod dict_6x6_250;
-mod dict_6x6_50;
-mod dict_7x7_100;
 mod dict_7x7_1000;
-mod dict_7x7_250;
-mod dict_7x7_50;
 mod dict_apriltag_16h5;
 mod dict_apriltag_25h9;
 mod dict_apriltag_36h10;
@@ -31,7 +21,7 @@ pub static DICT_4X4_50: ArucoDictionary = ArucoDictionary {
     marker_size: 4,
     marker_count: 50,
     max_correction_bits: 1,
-    marker_chunks: &[dict_4x4_50::MARKERS],
+    packed_markers: dict_4x4_1000::MARKERS.split_at(50 * 2).0,
 };
 
 pub static DICT_4X4_100: ArucoDictionary = ArucoDictionary {
@@ -39,7 +29,7 @@ pub static DICT_4X4_100: ArucoDictionary = ArucoDictionary {
     marker_size: 4,
     marker_count: 100,
     max_correction_bits: 1,
-    marker_chunks: &[dict_4x4_100::MARKERS],
+    packed_markers: dict_4x4_1000::MARKERS.split_at(100 * 2).0,
 };
 
 pub static DICT_4X4_250: ArucoDictionary = ArucoDictionary {
@@ -47,7 +37,7 @@ pub static DICT_4X4_250: ArucoDictionary = ArucoDictionary {
     marker_size: 4,
     marker_count: 250,
     max_correction_bits: 1,
-    marker_chunks: &[dict_4x4_250::MARKERS],
+    packed_markers: dict_4x4_1000::MARKERS.split_at(250 * 2).0,
 };
 
 pub static DICT_4X4_1000: ArucoDictionary = ArucoDictionary {
@@ -55,7 +45,7 @@ pub static DICT_4X4_1000: ArucoDictionary = ArucoDictionary {
     marker_size: 4,
     marker_count: 1000,
     max_correction_bits: 0,
-    marker_chunks: &[dict_4x4_1000::MARKERS],
+    packed_markers: dict_4x4_1000::MARKERS,
 };
 
 pub static DICT_5X5_50: ArucoDictionary = ArucoDictionary {
@@ -63,7 +53,7 @@ pub static DICT_5X5_50: ArucoDictionary = ArucoDictionary {
     marker_size: 5,
     marker_count: 50,
     max_correction_bits: 3,
-    marker_chunks: &[dict_5x5_50::MARKERS],
+    packed_markers: dict_5x5_1000::MARKERS.split_at(50 * 4).0,
 };
 
 pub static DICT_5X5_100: ArucoDictionary = ArucoDictionary {
@@ -71,7 +61,7 @@ pub static DICT_5X5_100: ArucoDictionary = ArucoDictionary {
     marker_size: 5,
     marker_count: 100,
     max_correction_bits: 3,
-    marker_chunks: &[dict_5x5_100::MARKERS],
+    packed_markers: dict_5x5_1000::MARKERS.split_at(100 * 4).0,
 };
 
 pub static DICT_5X5_250: ArucoDictionary = ArucoDictionary {
@@ -79,7 +69,7 @@ pub static DICT_5X5_250: ArucoDictionary = ArucoDictionary {
     marker_size: 5,
     marker_count: 250,
     max_correction_bits: 2,
-    marker_chunks: &[dict_5x5_250::MARKERS],
+    packed_markers: dict_5x5_1000::MARKERS.split_at(250 * 4).0,
 };
 
 pub static DICT_5X5_1000: ArucoDictionary = ArucoDictionary {
@@ -87,7 +77,7 @@ pub static DICT_5X5_1000: ArucoDictionary = ArucoDictionary {
     marker_size: 5,
     marker_count: 1000,
     max_correction_bits: 2,
-    marker_chunks: &[dict_5x5_1000::MARKERS],
+    packed_markers: dict_5x5_1000::MARKERS,
 };
 
 pub static DICT_6X6_50: ArucoDictionary = ArucoDictionary {
@@ -95,7 +85,7 @@ pub static DICT_6X6_50: ArucoDictionary = ArucoDictionary {
     marker_size: 6,
     marker_count: 50,
     max_correction_bits: 6,
-    marker_chunks: &[dict_6x6_50::MARKERS],
+    packed_markers: dict_6x6_1000::MARKERS.split_at(50 * 5).0,
 };
 
 pub static DICT_6X6_100: ArucoDictionary = ArucoDictionary {
@@ -103,7 +93,7 @@ pub static DICT_6X6_100: ArucoDictionary = ArucoDictionary {
     marker_size: 6,
     marker_count: 100,
     max_correction_bits: 5,
-    marker_chunks: &[dict_6x6_100::MARKERS],
+    packed_markers: dict_6x6_1000::MARKERS.split_at(100 * 5).0,
 };
 
 pub static DICT_6X6_250: ArucoDictionary = ArucoDictionary {
@@ -111,7 +101,7 @@ pub static DICT_6X6_250: ArucoDictionary = ArucoDictionary {
     marker_size: 6,
     marker_count: 250,
     max_correction_bits: 5,
-    marker_chunks: &[dict_6x6_250::MARKERS],
+    packed_markers: dict_6x6_1000::MARKERS.split_at(250 * 5).0,
 };
 
 pub static DICT_6X6_1000: ArucoDictionary = ArucoDictionary {
@@ -119,7 +109,7 @@ pub static DICT_6X6_1000: ArucoDictionary = ArucoDictionary {
     marker_size: 6,
     marker_count: 1000,
     max_correction_bits: 4,
-    marker_chunks: &[dict_6x6_1000::MARKERS],
+    packed_markers: dict_6x6_1000::MARKERS,
 };
 
 pub static DICT_7X7_50: ArucoDictionary = ArucoDictionary {
@@ -127,7 +117,7 @@ pub static DICT_7X7_50: ArucoDictionary = ArucoDictionary {
     marker_size: 7,
     marker_count: 50,
     max_correction_bits: 9,
-    marker_chunks: &[dict_7x7_50::MARKERS],
+    packed_markers: dict_7x7_1000::MARKERS.split_at(50 * 7).0,
 };
 
 pub static DICT_7X7_100: ArucoDictionary = ArucoDictionary {
@@ -135,7 +125,7 @@ pub static DICT_7X7_100: ArucoDictionary = ArucoDictionary {
     marker_size: 7,
     marker_count: 100,
     max_correction_bits: 8,
-    marker_chunks: &[dict_7x7_100::MARKERS],
+    packed_markers: dict_7x7_1000::MARKERS.split_at(100 * 7).0,
 };
 
 pub static DICT_7X7_250: ArucoDictionary = ArucoDictionary {
@@ -143,7 +133,7 @@ pub static DICT_7X7_250: ArucoDictionary = ArucoDictionary {
     marker_size: 7,
     marker_count: 250,
     max_correction_bits: 8,
-    marker_chunks: &[dict_7x7_250::MARKERS],
+    packed_markers: dict_7x7_1000::MARKERS.split_at(250 * 7).0,
 };
 
 pub static DICT_7X7_1000: ArucoDictionary = ArucoDictionary {
@@ -151,7 +141,7 @@ pub static DICT_7X7_1000: ArucoDictionary = ArucoDictionary {
     marker_size: 7,
     marker_count: 1000,
     max_correction_bits: 6,
-    marker_chunks: &[dict_7x7_1000::MARKERS],
+    packed_markers: dict_7x7_1000::MARKERS,
 };
 
 pub static DICT_ARUCO_ORIGINAL: ArucoDictionary = ArucoDictionary {
@@ -159,7 +149,7 @@ pub static DICT_ARUCO_ORIGINAL: ArucoDictionary = ArucoDictionary {
     marker_size: 5,
     marker_count: 1024,
     max_correction_bits: 0,
-    marker_chunks: &[dict_aruco_original::MARKERS],
+    packed_markers: dict_aruco_original::MARKERS,
 };
 
 pub static DICT_ARUCO_MIP_36H12: ArucoDictionary = ArucoDictionary {
@@ -167,7 +157,7 @@ pub static DICT_ARUCO_MIP_36H12: ArucoDictionary = ArucoDictionary {
     marker_size: 6,
     marker_count: 250,
     max_correction_bits: 12,
-    marker_chunks: &[dict_aruco_mip_36h12::MARKERS],
+    packed_markers: dict_aruco_mip_36h12::MARKERS,
 };
 
 pub static DICT_APRILTAG_16H5: ArucoDictionary = ArucoDictionary {
@@ -175,7 +165,7 @@ pub static DICT_APRILTAG_16H5: ArucoDictionary = ArucoDictionary {
     marker_size: 4,
     marker_count: 30,
     max_correction_bits: 0,
-    marker_chunks: &[dict_apriltag_16h5::MARKERS],
+    packed_markers: dict_apriltag_16h5::MARKERS,
 };
 
 pub static DICT_APRILTAG_25H9: ArucoDictionary = ArucoDictionary {
@@ -183,7 +173,7 @@ pub static DICT_APRILTAG_25H9: ArucoDictionary = ArucoDictionary {
     marker_size: 5,
     marker_count: 35,
     max_correction_bits: 0,
-    marker_chunks: &[dict_apriltag_25h9::MARKERS],
+    packed_markers: dict_apriltag_25h9::MARKERS,
 };
 
 pub static DICT_APRILTAG_36H10: ArucoDictionary = ArucoDictionary {
@@ -191,7 +181,7 @@ pub static DICT_APRILTAG_36H10: ArucoDictionary = ArucoDictionary {
     marker_size: 6,
     marker_count: 2320,
     max_correction_bits: 0,
-    marker_chunks: &[dict_apriltag_36h10::MARKERS],
+    packed_markers: dict_apriltag_36h10::MARKERS,
 };
 
 pub static DICT_APRILTAG_36H11: ArucoDictionary = ArucoDictionary {
@@ -199,5 +189,5 @@ pub static DICT_APRILTAG_36H11: ArucoDictionary = ArucoDictionary {
     marker_size: 6,
     marker_count: 587,
     max_correction_bits: 5,
-    marker_chunks: &[dict_apriltag_36h11::MARKERS],
+    packed_markers: dict_apriltag_36h11::MARKERS,
 };
