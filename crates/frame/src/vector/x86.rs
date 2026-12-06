@@ -844,6 +844,11 @@ impl I16x for Sse2I16 {
         Self(unsafe { _mm_loadu_si128(src.as_ptr().cast()) })
     }
     #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { _mm_loadu_si128(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
     fn store(self, dst: &mut [i16]) {
         assert!(dst.len() >= 8);
         unsafe { _mm_storeu_si128(dst.as_mut_ptr().cast(), self.0) }
@@ -1120,6 +1125,11 @@ impl I16x for Avx2I16 {
 
     #[inline(always)]
     fn load(src: &[i16]) -> Self {
+        assert!(src.len() >= 16);
+        Self(unsafe { _mm256_loadu_si256(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
         assert!(src.len() >= 16);
         Self(unsafe { _mm256_loadu_si256(src.as_ptr().cast()) })
     }

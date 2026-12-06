@@ -379,6 +379,11 @@ impl I16x for NeonI16 {
         Self(unsafe { vld1q_s16(src.as_ptr()) })
     }
     #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { vld1q_s16(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
     fn store(self, dst: &mut [i16]) {
         assert!(dst.len() >= 8);
         unsafe { vst1q_s16(dst.as_mut_ptr(), self.0) }

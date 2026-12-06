@@ -97,6 +97,7 @@ pub struct StereoSgbm {
     pixel_cost: Vec<u16>,
     prefiltered: [Vec<u8>; 4],
     bounds: [Vec<u8>; 2],
+    bounds_left: [Vec<u8>; 2],
     hsum: Vec<u16>,
     costs: Vec<u16>,
     sums: Vec<i16>,
@@ -439,8 +440,61 @@ impl StereoSgbm {
         let width = left.width();
         let labels = r.labels;
         let ftzero = r.ftzero;
-        let clip = |v: i32| (v.clamp(-ftzero, ftzero) + ftzero) as u8;
         // [left sobel, left raw, right sobel reversed, right raw reversed].
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if super::neon::available() {
+            for buffer in &mut self.prefiltered {
+                if buffer.len() != width {
+                    buffer.resize(width, ftzero as u8);
+                }
+            }
+            let [l_sobel, l_raw, r_sobel, r_raw] = &mut self.prefiltered;
+            let north_l = left.line(y.saturating_sub(1));
+            let row_l = left.line(y);
+            let south_l = left.line((y + 1).min(left.height() - 1));
+            super::neon::sgbm_prefilter_row(north_l, row_l, south_l, ftzero, false, l_sobel, l_raw);
+            let north_r = right.line(y.saturating_sub(1));
+            let row_r = right.line(y);
+            let south_r = right.line((y + 1).min(right.height() - 1));
+            super::neon::sgbm_prefilter_row(north_r, row_r, south_r, ftzero, true, r_sobel, r_raw);
+            let total = width1 * labels;
+            if self.pixel_cost.len() != total {
+                self.pixel_cost.resize(total, 0);
+            }
+            let [low2, high2] = &mut self.bounds;
+            let [low1, high1] = &mut self.bounds_left;
+            if low2.len() != width {
+                low2.resize(width, 0);
+                high2.resize(width, 0);
+                low1.resize(width, 0);
+                high1.resize(width, 0);
+            }
+            for channel in 0..2 {
+                let shift = if channel == 0 { 0 } else { 2 };
+                let p1 = &self.prefiltered[channel];
+                let p2 = &self.prefiltered[channel + 2];
+                super::neon::bt_bounds(p1, low1, high1);
+                super::neon::bt_bounds(p2, low2, high2);
+                super::neon::bt_row_costs(
+                    &mut self.pixel_cost,
+                    p1,
+                    low1,
+                    high1,
+                    p2,
+                    low2,
+                    high2,
+                    width,
+                    min_x1,
+                    width1,
+                    r.min_d,
+                    labels,
+                    shift,
+                    channel == 0,
+                );
+            }
+            return;
+        }
+        let clip = |v: i32| (v.clamp(-ftzero, ftzero) + ftzero) as u8;
         for buffer in &mut self.prefiltered {
             buffer.clear();
             buffer.resize(width, ftzero as u8);
@@ -463,33 +517,41 @@ impl StereoSgbm {
             let p1 = &self.prefiltered[channel];
             let p2 = &self.prefiltered[channel + 2];
             let [low, high] = &mut self.bounds;
-            low.clear();
-            high.clear();
-            for x in 0..width {
-                let v = i32::from(p2[x]);
-                let vl = if x > 0 {
-                    (v + i32::from(p2[x - 1])) / 2
-                } else {
-                    v
-                };
-                let vr = if x + 1 < width {
-                    (v + i32::from(p2[x + 1])) / 2
-                } else {
-                    v
-                };
-                low.push(vl.min(vr).min(v) as u8);
-                high.push(vl.max(vr).max(v) as u8);
+            if low.len() != width {
+                low.resize(width, 0);
+                high.resize(width, 0);
             }
+            if width == 1 {
+                low[0] = p2[0];
+                high[0] = p2[0];
+            } else if width >= 2 {
+                let v0 = i32::from(p2[0]);
+                let vr0 = (v0 + i32::from(p2[1])) >> 1;
+                low[0] = v0.min(vr0) as u8;
+                high[0] = v0.max(vr0) as u8;
+                for x in 1..width - 1 {
+                    let v = i32::from(p2[x]);
+                    let vl = (v + i32::from(p2[x - 1])) >> 1;
+                    let vr = (v + i32::from(p2[x + 1])) >> 1;
+                    low[x] = vl.min(vr).min(v) as u8;
+                    high[x] = vl.max(vr).max(v) as u8;
+                }
+                let vn = i32::from(p2[width - 1]);
+                let vln = (vn + i32::from(p2[width - 2])) >> 1;
+                low[width - 1] = vn.min(vln) as u8;
+                high[width - 1] = vn.max(vln) as u8;
+            }
+            let _ = &self.bounds_left;
             for i in 0..width1 {
                 let x = min_x1 + i;
                 let u = i32::from(p1[x]);
                 let ul = if x > 0 {
-                    (u + i32::from(p1[x - 1])) / 2
+                    (u + i32::from(p1[x - 1])) >> 1
                 } else {
                     u
                 };
                 let ur = if x + 1 < width {
-                    (u + i32::from(p1[x + 1])) / 2
+                    (u + i32::from(p1[x + 1])) >> 1
                 } else {
                     u
                 };
@@ -506,10 +568,6 @@ impl StereoSgbm {
                 let costs = &mut self.pixel_cost[i * labels..(i + 1) * labels];
                 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
                 if super::rvv::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
-                    continue;
-                }
-                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-                if super::neon::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
                     continue;
                 }
                 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
@@ -583,35 +641,75 @@ fn decide_row(
     disp2_cost.resize(width, MAX_COST);
     for x in (0..width1).rev() {
         let s = &sums[x * labels..(x + 1) * labels];
-        let mut min_s = i32::from(MAX_COST);
-        let mut best = 0usize;
-        for (d, &v) in s.iter().enumerate() {
-            if i32::from(v) < min_s {
-                min_s = i32::from(v);
-                best = d;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let (min_s, best) = if super::neon::available() {
+            match super::neon::sgbm_select_disparity(s, r.uniqueness, r.offset) {
+                Some(found) => found,
+                None => continue,
             }
-        }
-        // The test compares the paper's sums: the offset form plus P2 per
-        // path (this matches OpenCV 4 bit for bit).
-        if r.uniqueness > 0 {
-            let plain_min = min_s + r.offset;
-            let unique = if r.uniqueness < 100 {
-                let u = 100 - r.uniqueness;
-                let max_bad = (plain_min * 100 - 1).div_euclid(u) - r.offset;
-                let lo_end = best.saturating_sub(1);
-                let hi_start = (best + 2).min(labels);
-                !s[..lo_end].iter().any(|&v| i32::from(v) <= max_bad)
-                    && !s[hi_start..].iter().any(|&v| i32::from(v) <= max_bad)
-            } else {
-                s.iter().enumerate().all(|(d, &v)| {
-                    !((i32::from(v) + r.offset) * (100 - r.uniqueness) < plain_min * 100
-                        && d.abs_diff(best) > 1)
-                })
-            };
-            if !unique {
-                continue;
+        } else {
+            let mut min_s = i32::from(MAX_COST);
+            let mut best = 0usize;
+            for (d, &v) in s.iter().enumerate() {
+                if i32::from(v) < min_s {
+                    min_s = i32::from(v);
+                    best = d;
+                }
             }
-        }
+            if r.uniqueness > 0 {
+                let plain_min = min_s + r.offset;
+                let unique = if r.uniqueness < 100 {
+                    let u = 100 - r.uniqueness;
+                    let max_bad = (plain_min * 100 - 1).div_euclid(u) - r.offset;
+                    let lo_end = best.saturating_sub(1);
+                    let hi_start = (best + 2).min(labels);
+                    !s[..lo_end].iter().any(|&v| i32::from(v) <= max_bad)
+                        && !s[hi_start..].iter().any(|&v| i32::from(v) <= max_bad)
+                } else {
+                    s.iter().enumerate().all(|(d, &v)| {
+                        !((i32::from(v) + r.offset) * (100 - r.uniqueness) < plain_min * 100
+                            && d.abs_diff(best) > 1)
+                    })
+                };
+                if !unique {
+                    continue;
+                }
+            }
+            (min_s, best)
+        };
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        let (min_s, best) = {
+            let mut min_s = i32::from(MAX_COST);
+            let mut best = 0usize;
+            for (d, &v) in s.iter().enumerate() {
+                if i32::from(v) < min_s {
+                    min_s = i32::from(v);
+                    best = d;
+                }
+            }
+            // The test compares the paper's sums: the offset form plus P2 per
+            // path (this matches OpenCV 4 bit for bit).
+            if r.uniqueness > 0 {
+                let plain_min = min_s + r.offset;
+                let unique = if r.uniqueness < 100 {
+                    let u = 100 - r.uniqueness;
+                    let max_bad = (plain_min * 100 - 1).div_euclid(u) - r.offset;
+                    let lo_end = best.saturating_sub(1);
+                    let hi_start = (best + 2).min(labels);
+                    !s[..lo_end].iter().any(|&v| i32::from(v) <= max_bad)
+                        && !s[hi_start..].iter().any(|&v| i32::from(v) <= max_bad)
+                } else {
+                    s.iter().enumerate().all(|(d, &v)| {
+                        !((i32::from(v) + r.offset) * (100 - r.uniqueness) < plain_min * 100
+                            && d.abs_diff(best) > 1)
+                    })
+                };
+                if !unique {
+                    continue;
+                }
+            }
+            (min_s, best)
+        };
         let x2 = x as i32 + min_x1 as i32 - best as i32 - r.min_d;
         if (0..width as i32).contains(&x2) && i32::from(disp2_cost[x2 as usize]) > min_s {
             disp2_cost[x2 as usize] = min_s as i16;

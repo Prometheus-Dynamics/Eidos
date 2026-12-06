@@ -675,6 +675,11 @@ impl I16x for ArmI16 {
         Self(unsafe { load16(src.as_ptr().cast()) })
     }
     #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { load16(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
     fn store(self, dst: &mut [i16]) {
         assert!(dst.len() >= 8);
         unsafe { store16(dst.as_mut_ptr().cast(), self.0) }
@@ -686,6 +691,10 @@ impl I16x for ArmI16 {
     #[inline(always)]
     fn wrapping_add(self, other: Self) -> Self {
         Self(bin!("vadd.i16", self.0, other.0))
+    }
+    #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        Self(bin!("vqadd.s16", self.0, other.0))
     }
     #[inline(always)]
     fn wrapping_sub(self, other: Self) -> Self {

@@ -763,6 +763,16 @@ pub trait I16x: Copy + sealed::Sealed {
 
     /// Loads the first `LANES` values of `src`, in register order.
     fn load(src: &[i16]) -> Self;
+    /// Loads the first `LANES` `u16` values of `src`, reinterpreted as `i16` bit patterns.
+    #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
+        assert!(src.len() >= Self::LANES);
+        let mut lanes = [0i16; 32];
+        for (dst, &v) in lanes[..Self::LANES].iter_mut().zip(&src[..Self::LANES]) {
+            *dst = v as i16;
+        }
+        Self::load(&lanes)
+    }
     /// Stores to the first `LANES` values of `dst`, in register order.
     fn store(self, dst: &mut [i16]);
 

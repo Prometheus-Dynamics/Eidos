@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-use eidos_frame::vector::{I16x, I32x, U8Kernel, U8x, dispatch};
+use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
 
 /// The sentinel beyond the first and last label of a path row.
 pub(crate) const MAX_COST: i16 = i16::MAX;
@@ -313,6 +313,223 @@ fn min_lane_i16<V: I16x>(v: V) -> i16 {
     v.min_lane()
 }
 
+/// One vector step of the SGM path recurrence:
+/// `cv + min(prev[d + 1], min(prev[d], prev[d + 2]).saturating_add(p1), dv) - dv`.
+///
+/// Since `p1 >= 0`, `x.saturating_add(p1)` is monotone non-decreasing and equals
+/// `x.min(i16::MAX - p1) + p1` for every `x: i16`, so `min(f(a), f(b)) == f(min(a, b))`.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+fn sgm_step<V: I16x>(prev: &[i16], d: usize, cv: V, p1v: V, dv: V) -> V {
+    let best = V::load(&prev[d..])
+        .min(V::load(&prev[d + 2..]))
+        .saturating_add(p1v)
+        .min(V::load(&prev[d + 1..]))
+        .min(dv);
+    cv.wrapping_add(best).wrapping_sub(dv)
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn path_row_all_lanes<V: I16x, const ZERO_SUMS: bool>(
+    width: usize,
+    labels: usize,
+    stride: usize,
+    cost: &[u16],
+    sums: &mut [i16],
+    current: &mut [i16],
+    previous: &[i16],
+    minima: &mut [i16],
+    previous_minima: &[i16],
+    forward: bool,
+    p1: i16,
+    p2: i16,
+) {
+    let step: isize = if forward { 1 } else { -1 };
+    let p1v = V::splat(p1);
+    let lanes = V::LANES;
+
+    for i in 0..width {
+        let x = if forward { i } else { width - 1 - i };
+        let at = x + 1;
+        let c_src = &cost[x * labels..(x + 1) * labels];
+        let from0 = (at as isize - step) as usize;
+        let d0 = minima[from0 * 4] + p2;
+        let d1 = previous_minima[(at - 1) * 4 + 1] + p2;
+        let d2 = previous_minima[at * 4 + 2] + p2;
+        let d3 = previous_minima[(at + 1) * 4 + 3] + p2;
+        let (dv0, dv1, dv2, dv3) = (V::splat(d0), V::splat(d1), V::splat(d2), V::splat(d3));
+
+        let (prev0, out_all) = two_slots_span(
+            current,
+            (from0 * 4) * stride,
+            stride,
+            (at * 4) * stride,
+            4 * stride,
+        );
+        let (out0, rest) = out_all.split_at_mut(stride);
+        let (out1, rest) = rest.split_at_mut(stride);
+        let (out2, out3) = rest.split_at_mut(stride);
+        let prev1 = &previous[((at - 1) * 4 + 1) * stride..][..stride];
+        let prev2 = &previous[(at * 4 + 2) * stride..][..stride];
+        let prev3 = &previous[((at + 1) * 4 + 3) * stride..][..stride];
+        let s_row = &mut sums[x * labels..(x + 1) * labels];
+
+        let mut low0 = V::splat(i16::MAX);
+        let mut low1 = V::splat(i16::MAX);
+        let mut low2 = V::splat(i16::MAX);
+        let mut low3 = V::splat(i16::MAX);
+        let mut d = 0usize;
+        while d + lanes <= labels {
+            let cv = V::load_u16(&c_src[d..]);
+
+            let v0 = sgm_step(prev0, d, cv, p1v, dv0);
+            v0.store(&mut out0[d + 1..]);
+            low0 = low0.min(v0);
+
+            let v1 = sgm_step(prev1, d, cv, p1v, dv1);
+            v1.store(&mut out1[d + 1..]);
+            low1 = low1.min(v1);
+
+            let v2 = sgm_step(prev2, d, cv, p1v, dv2);
+            v2.store(&mut out2[d + 1..]);
+            low2 = low2.min(v2);
+
+            let v3 = sgm_step(prev3, d, cv, p1v, dv3);
+            v3.store(&mut out3[d + 1..]);
+            low3 = low3.min(v3);
+
+            let add = v0.wrapping_add(v1).wrapping_add(v2).wrapping_add(v3);
+            if ZERO_SUMS {
+                add.store(&mut s_row[d..]);
+            } else {
+                V::load(&s_row[d..])
+                    .saturating_add(add)
+                    .store(&mut s_row[d..]);
+            }
+            d += lanes;
+        }
+        let mut m0 = min_lane_i16(low0);
+        let mut m1 = min_lane_i16(low1);
+        let mut m2 = min_lane_i16(low2);
+        let mut m3 = min_lane_i16(low3);
+        for d in d..labels {
+            let cv = c_src[d] as i16;
+            let b0 = prev0[d]
+                .min(prev0[d + 2])
+                .saturating_add(p1)
+                .min(prev0[d + 1])
+                .min(d0);
+            let v0 = cv.wrapping_add(b0).wrapping_sub(d0);
+            out0[d + 1] = v0;
+            m0 = m0.min(v0);
+
+            let b1 = prev1[d]
+                .min(prev1[d + 2])
+                .saturating_add(p1)
+                .min(prev1[d + 1])
+                .min(d1);
+            let v1 = cv.wrapping_add(b1).wrapping_sub(d1);
+            out1[d + 1] = v1;
+            m1 = m1.min(v1);
+
+            let b2 = prev2[d]
+                .min(prev2[d + 2])
+                .saturating_add(p1)
+                .min(prev2[d + 1])
+                .min(d2);
+            let v2 = cv.wrapping_add(b2).wrapping_sub(d2);
+            out2[d + 1] = v2;
+            m2 = m2.min(v2);
+
+            let b3 = prev3[d]
+                .min(prev3[d + 2])
+                .saturating_add(p1)
+                .min(prev3[d + 1])
+                .min(d3);
+            let v3 = cv.wrapping_add(b3).wrapping_sub(d3);
+            out3[d + 1] = v3;
+            m3 = m3.min(v3);
+
+            let add = v0.wrapping_add(v1).wrapping_add(v2).wrapping_add(v3);
+            s_row[d] = if ZERO_SUMS {
+                add
+            } else {
+                s_row[d].saturating_add(add)
+            };
+        }
+        minima[at * 4] = m0;
+        minima[at * 4 + 1] = m1;
+        minima[at * 4 + 2] = m2;
+        minima[at * 4 + 3] = m3;
+    }
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn path_row_single_lanes<V: I16x, const ZERO_SUMS: bool>(
+    width: usize,
+    labels: usize,
+    stride: usize,
+    cost: &[u16],
+    sums: &mut [i16],
+    current: &mut [i16],
+    minima: &mut [i16],
+    forward: bool,
+    p1: i16,
+    p2: i16,
+) {
+    let step: isize = if forward { 1 } else { -1 };
+    let p1v = V::splat(p1);
+    let lanes = V::LANES;
+
+    for i in 0..width {
+        let x = if forward { i } else { width - 1 - i };
+        let at = x + 1;
+        let c_src = &cost[x * labels..(x + 1) * labels];
+        let from0 = (at as isize - step) as usize;
+        let d0 = minima[from0 * 4] + p2;
+        let dv0 = V::splat(d0);
+        let (prev0, out0) = two_slots(current, (from0 * 4) * stride, (at * 4) * stride, stride);
+        let s_row = &mut sums[x * labels..(x + 1) * labels];
+        let mut low0 = V::splat(i16::MAX);
+        let mut d = 0usize;
+        while d + lanes <= labels {
+            let cv = V::load_u16(&c_src[d..]);
+            let v0 = sgm_step(prev0, d, cv, p1v, dv0);
+            v0.store(&mut out0[d + 1..]);
+            low0 = low0.min(v0);
+            if ZERO_SUMS {
+                v0.store(&mut s_row[d..]);
+            } else {
+                V::load(&s_row[d..])
+                    .saturating_add(v0)
+                    .store(&mut s_row[d..]);
+            }
+            d += lanes;
+        }
+        let mut m0 = min_lane_i16(low0);
+        for d in d..labels {
+            let b0 = prev0[d]
+                .min(prev0[d + 2])
+                .saturating_add(p1)
+                .min(prev0[d + 1])
+                .min(d0);
+            let v0 = (c_src[d] as i16).wrapping_add(b0).wrapping_sub(d0);
+            out0[d + 1] = v0;
+            m0 = m0.min(v0);
+            s_row[d] = if ZERO_SUMS {
+                v0
+            } else {
+                s_row[d].saturating_add(v0)
+            };
+        }
+        minima[at * 4] = m0;
+    }
+}
+
 #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
 #[inline(always)]
 fn path_row_lanes<V: I16x>(k: PathRowKernel<'_>) {
@@ -342,196 +559,52 @@ fn path_row_lanes<V: I16x>(k: PathRowKernel<'_>) {
         minima[border * 4..border * 4 + 4].fill(0);
     }
     let step: isize = if forward { 1 } else { -1 };
-    let cap_i16 = i16::MAX - p1;
-    let cap = V::splat(cap_i16);
-    let p1v = V::splat(p1);
     let lanes = V::LANES;
 
     if directions == Directions::ALL {
-        for i in 0..width {
-            let x = if forward { i } else { width - 1 - i };
-            let at = x + 1;
-            let c_src = &cost[x * labels..(x + 1) * labels];
-            for (dst, &src) in lane_costs[..labels].iter_mut().zip(c_src) {
-                *dst = src as i16;
-            }
-            let from0 = (at as isize - step) as usize;
-            let d0 = minima[from0 * 4] + p2;
-            let d1 = previous_minima[(at - 1) * 4 + 1] + p2;
-            let d2 = previous_minima[at * 4 + 2] + p2;
-            let d3 = previous_minima[(at + 1) * 4 + 3] + p2;
-            let (dv0, dv1, dv2, dv3) = (V::splat(d0), V::splat(d1), V::splat(d2), V::splat(d3));
-
-            let (prev0, out_all) = two_slots_span(
-                current,
-                (from0 * 4) * stride,
+        if zero_sums {
+            path_row_all_lanes::<V, true>(
+                width,
+                labels,
                 stride,
-                (at * 4) * stride,
-                4 * stride,
+                cost,
+                sums,
+                current,
+                previous,
+                minima,
+                previous_minima,
+                forward,
+                p1,
+                p2,
             );
-            let (out0, rest) = out_all.split_at_mut(stride);
-            let (out1, rest) = rest.split_at_mut(stride);
-            let (out2, out3) = rest.split_at_mut(stride);
-            let prev1 = &previous[((at - 1) * 4 + 1) * stride..][..stride];
-            let prev2 = &previous[(at * 4 + 2) * stride..][..stride];
-            let prev3 = &previous[((at + 1) * 4 + 3) * stride..][..stride];
-            let s_row = &mut sums[x * labels..(x + 1) * labels];
-
-            let mut low0 = V::splat(i16::MAX);
-            let mut low1 = V::splat(i16::MAX);
-            let mut low2 = V::splat(i16::MAX);
-            let mut low3 = V::splat(i16::MAX);
-            let mut d = 0usize;
-            while d + lanes <= labels {
-                let cv = V::load(&lane_costs[d..]);
-
-                let b0 = V::load(&prev0[d + 1..])
-                    .min(V::load(&prev0[d..]).min(cap).wrapping_add(p1v))
-                    .min(V::load(&prev0[d + 2..]).min(cap).wrapping_add(p1v))
-                    .min(dv0);
-                let v0 = cv.wrapping_add(b0).wrapping_sub(dv0);
-                v0.store(&mut out0[d + 1..]);
-                low0 = low0.min(v0);
-
-                let b1 = V::load(&prev1[d + 1..])
-                    .min(V::load(&prev1[d..]).min(cap).wrapping_add(p1v))
-                    .min(V::load(&prev1[d + 2..]).min(cap).wrapping_add(p1v))
-                    .min(dv1);
-                let v1 = cv.wrapping_add(b1).wrapping_sub(dv1);
-                v1.store(&mut out1[d + 1..]);
-                low1 = low1.min(v1);
-
-                let b2 = V::load(&prev2[d + 1..])
-                    .min(V::load(&prev2[d..]).min(cap).wrapping_add(p1v))
-                    .min(V::load(&prev2[d + 2..]).min(cap).wrapping_add(p1v))
-                    .min(dv2);
-                let v2 = cv.wrapping_add(b2).wrapping_sub(dv2);
-                v2.store(&mut out2[d + 1..]);
-                low2 = low2.min(v2);
-
-                let b3 = V::load(&prev3[d + 1..])
-                    .min(V::load(&prev3[d..]).min(cap).wrapping_add(p1v))
-                    .min(V::load(&prev3[d + 2..]).min(cap).wrapping_add(p1v))
-                    .min(dv3);
-                let v3 = cv.wrapping_add(b3).wrapping_sub(dv3);
-                v3.store(&mut out3[d + 1..]);
-                low3 = low3.min(v3);
-
-                let add = v0.wrapping_add(v1).wrapping_add(v2).wrapping_add(v3);
-                if zero_sums {
-                    add.store(&mut s_row[d..]);
-                } else {
-                    V::load(&s_row[d..])
-                        .saturating_add(add)
-                        .store(&mut s_row[d..]);
-                }
-                d += lanes;
-            }
-            let mut m0 = min_lane_i16(low0);
-            let mut m1 = min_lane_i16(low1);
-            let mut m2 = min_lane_i16(low2);
-            let mut m3 = min_lane_i16(low3);
-            for d in d..labels {
-                let cv = lane_costs[d];
-                let b0 = prev0[d + 1]
-                    .min(prev0[d].min(cap_i16) + p1)
-                    .min(prev0[d + 2].min(cap_i16) + p1)
-                    .min(d0);
-                let v0 = cv.wrapping_add(b0).wrapping_sub(d0);
-                out0[d + 1] = v0;
-                m0 = m0.min(v0);
-
-                let b1 = prev1[d + 1]
-                    .min(prev1[d].min(cap_i16) + p1)
-                    .min(prev1[d + 2].min(cap_i16) + p1)
-                    .min(d1);
-                let v1 = cv.wrapping_add(b1).wrapping_sub(d1);
-                out1[d + 1] = v1;
-                m1 = m1.min(v1);
-
-                let b2 = prev2[d + 1]
-                    .min(prev2[d].min(cap_i16) + p1)
-                    .min(prev2[d + 2].min(cap_i16) + p1)
-                    .min(d2);
-                let v2 = cv.wrapping_add(b2).wrapping_sub(d2);
-                out2[d + 1] = v2;
-                m2 = m2.min(v2);
-
-                let b3 = prev3[d + 1]
-                    .min(prev3[d].min(cap_i16) + p1)
-                    .min(prev3[d + 2].min(cap_i16) + p1)
-                    .min(d3);
-                let v3 = cv.wrapping_add(b3).wrapping_sub(d3);
-                out3[d + 1] = v3;
-                m3 = m3.min(v3);
-
-                let add = i32::from(v0) + i32::from(v1) + i32::from(v2) + i32::from(v3);
-                s_row[d] = if zero_sums {
-                    add as i16
-                } else {
-                    (i32::from(s_row[d]) + add).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
-                        as i16
-                };
-            }
-            minima[at * 4] = m0;
-            minima[at * 4 + 1] = m1;
-            minima[at * 4 + 2] = m2;
-            minima[at * 4 + 3] = m3;
+        } else {
+            path_row_all_lanes::<V, false>(
+                width,
+                labels,
+                stride,
+                cost,
+                sums,
+                current,
+                previous,
+                minima,
+                previous_minima,
+                forward,
+                p1,
+                p2,
+            );
         }
         return;
     }
 
     if directions == Directions::ROW {
-        for i in 0..width {
-            let x = if forward { i } else { width - 1 - i };
-            let at = x + 1;
-            let c_src = &cost[x * labels..(x + 1) * labels];
-            for (dst, &src) in lane_costs[..labels].iter_mut().zip(c_src) {
-                *dst = src as i16;
-            }
-            let from0 = (at as isize - step) as usize;
-            let d0 = minima[from0 * 4] + p2;
-            let dv0 = V::splat(d0);
-            let (prev0, out0) = two_slots(current, (from0 * 4) * stride, (at * 4) * stride, stride);
-            let s_row = &mut sums[x * labels..(x + 1) * labels];
-            let mut low0 = V::splat(i16::MAX);
-            let mut d = 0usize;
-            while d + lanes <= labels {
-                let cv = V::load(&lane_costs[d..]);
-                let b0 = V::load(&prev0[d + 1..])
-                    .min(V::load(&prev0[d..]).min(cap).wrapping_add(p1v))
-                    .min(V::load(&prev0[d + 2..]).min(cap).wrapping_add(p1v))
-                    .min(dv0);
-                let v0 = cv.wrapping_add(b0).wrapping_sub(dv0);
-                v0.store(&mut out0[d + 1..]);
-                low0 = low0.min(v0);
-                if zero_sums {
-                    v0.store(&mut s_row[d..]);
-                } else {
-                    let [sa, sb] = V::load(&s_row[d..]).widen();
-                    let [aa, ab] = v0.widen();
-                    V::narrow_sat([sa.wrapping_add(aa), sb.wrapping_add(ab)])
-                        .store(&mut s_row[d..]);
-                }
-                d += lanes;
-            }
-            let mut m0 = min_lane_i16(low0);
-            for d in d..labels {
-                let b0 = prev0[d + 1]
-                    .min(prev0[d].min(cap_i16) + p1)
-                    .min(prev0[d + 2].min(cap_i16) + p1)
-                    .min(d0);
-                let v0 = lane_costs[d].wrapping_add(b0).wrapping_sub(d0);
-                out0[d + 1] = v0;
-                m0 = m0.min(v0);
-                s_row[d] = if zero_sums {
-                    v0
-                } else {
-                    (i32::from(s_row[d]) + i32::from(v0))
-                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
-                };
-            }
-            minima[at * 4] = m0;
+        if zero_sums {
+            path_row_single_lanes::<V, true>(
+                width, labels, stride, cost, sums, current, minima, forward, p1, p2,
+            );
+        } else {
+            path_row_single_lanes::<V, false>(
+                width, labels, stride, cost, sums, current, minima, forward, p1, p2,
+            );
         }
         return;
     }
@@ -587,9 +660,9 @@ fn path_row_lanes<V: I16x>(k: PathRowKernel<'_>) {
             if zero_sums {
                 add.store(&mut s_row[d..]);
             } else {
-                let [sa, sb] = V::load(&s_row[d..]).widen();
-                let [aa, ab] = add.widen();
-                V::narrow_sat([sa.wrapping_add(aa), sb.wrapping_add(ab)]).store(&mut s_row[d..]);
+                V::load(&s_row[d..])
+                    .saturating_add(add)
+                    .store(&mut s_row[d..]);
             }
             d += lanes;
         }
@@ -597,8 +670,7 @@ fn path_row_lanes<V: I16x>(k: PathRowKernel<'_>) {
             s_row[d] = if zero_sums {
                 lane_sums[d]
             } else {
-                (i32::from(s_row[d]) + i32::from(lane_sums[d]))
-                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+                s_row[d].saturating_add(lane_sums[d])
             };
         }
     }
@@ -670,16 +742,14 @@ fn path_step_lanes<V: I16x>(
     let (lower, same, upper) = (&prev[..n], &prev[1..n + 1], &prev[2..n + 2]);
     let out = &mut out[1..n + 1];
     let sums = &mut sums[..n];
-    // A sentinel `i16::MAX` plus `p1` would wrap: capping it first keeps the
-    // sum at `i16::MAX`, where the scalar code's larger value never wins.
-    let cap = V::splat(i16::MAX - p1);
     let (p1v, dv) = (V::splat(p1), V::splat(delta));
     let mut lowest = V::splat(i16::MAX);
     let mut d = 0;
     while d + V::LANES <= n {
-        let best = V::load(&same[d..])
-            .min(V::load(&lower[d..]).min(cap).wrapping_add(p1v))
-            .min(V::load(&upper[d..]).min(cap).wrapping_add(p1v))
+        let best = V::load(&lower[d..])
+            .min(V::load(&upper[d..]))
+            .saturating_add(p1v)
+            .min(V::load(&same[d..]))
             .min(dv);
         let value = V::load(&costs[d..]).wrapping_add(best).wrapping_sub(dv);
         value.store(&mut out[d..]);
@@ -691,9 +761,10 @@ fn path_step_lanes<V: I16x>(
     }
     let mut minimum = lowest.min_lane();
     for d in d..n {
-        let best = same[d]
-            .min((lower[d].min(i16::MAX - p1)) + p1)
-            .min((upper[d].min(i16::MAX - p1)) + p1)
+        let best = lower[d]
+            .min(upper[d])
+            .saturating_add(p1)
+            .min(same[d])
             .min(delta);
         let value = costs[d] + best - delta;
         out[d] = value;
@@ -1107,8 +1178,6 @@ impl BandRows {
             minima[border * 4..border * 4 + 4].fill(0);
         }
         let p1_lane = p1 as i16;
-        let cap_i16 = i16::MAX - p1_lane;
-        let cap = V::splat(cap_i16);
         let p1v = V::splat(p1_lane);
         let max_v = V::splat(MAX_COST);
         let lane_idx = V::load(&LANE_IDX_I16);
@@ -1207,19 +1276,11 @@ impl BandRows {
                 let mut d = 0usize;
                 while d + lanes <= n {
                     let cv = V::load_u8(&cost[o + d..]);
-                    let b0v = V::load(&prev0_slice[d + 1..])
-                        .min(V::load(&prev0_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev0_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv0);
-                    let v0 = cv.wrapping_add(b0v).wrapping_sub(dv0);
+                    let v0 = sgm_step(prev0_slice, d, cv, p1v, dv0);
                     v0.store(&mut out0[d + 1..]);
                     low0 = low0.min(v0);
 
-                    let b2v = V::load(&prev2_slice[d + 1..])
-                        .min(V::load(&prev2_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev2_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv2);
-                    let v2 = cv.wrapping_add(b2v).wrapping_sub(dv2);
+                    let v2 = sgm_step(prev2_slice, d, cv, p1v, dv2);
                     v2.store(&mut out2[d + 1..]);
                     low2 = low2.min(v2);
 
@@ -1242,18 +1303,10 @@ impl BandRows {
                         cbuf[..rem].copy_from_slice(&cost[o + d..o + n]);
                         V::load_u8(&cbuf)
                     };
-                    let b0v = V::load(&prev0_slice[d + 1..])
-                        .min(V::load(&prev0_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev0_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv0);
-                    let v0 = cv.wrapping_add(b0v).wrapping_sub(dv0);
+                    let v0 = sgm_step(prev0_slice, d, cv, p1v, dv0);
                     v0.store(&mut out0[d + 1..]);
 
-                    let b2v = V::load(&prev2_slice[d + 1..])
-                        .min(V::load(&prev2_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev2_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv2);
-                    let v2 = cv.wrapping_add(b2v).wrapping_sub(dv2);
+                    let v2 = sgm_step(prev2_slice, d, cv, p1v, dv2);
                     v2.store(&mut out2[d + 1..]);
 
                     let active = V::splat(rem as i16).gt_mask(lane_idx);
@@ -1381,35 +1434,19 @@ impl BandRows {
                 let mut d = 0usize;
                 while d + lanes <= n {
                     let cv = V::load_u8(&cost[o + d..]);
-                    let b0v = V::load(&prev0_slice[d + 1..])
-                        .min(V::load(&prev0_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev0_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv0);
-                    let v0 = cv.wrapping_add(b0v).wrapping_sub(dv0);
+                    let v0 = sgm_step(prev0_slice, d, cv, p1v, dv0);
                     v0.store(&mut out0[d + 1..]);
                     low0 = low0.min(v0);
 
-                    let b1v = V::load(&prev1_slice[d + 1..])
-                        .min(V::load(&prev1_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev1_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv1);
-                    let v1 = cv.wrapping_add(b1v).wrapping_sub(dv1);
+                    let v1 = sgm_step(prev1_slice, d, cv, p1v, dv1);
                     v1.store(&mut out1[d + 1..]);
                     low1 = low1.min(v1);
 
-                    let b2v = V::load(&prev2_slice[d + 1..])
-                        .min(V::load(&prev2_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev2_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv2);
-                    let v2 = cv.wrapping_add(b2v).wrapping_sub(dv2);
+                    let v2 = sgm_step(prev2_slice, d, cv, p1v, dv2);
                     v2.store(&mut out2[d + 1..]);
                     low2 = low2.min(v2);
 
-                    let b3v = V::load(&prev3_slice[d + 1..])
-                        .min(V::load(&prev3_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev3_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv3);
-                    let v3 = cv.wrapping_add(b3v).wrapping_sub(dv3);
+                    let v3 = sgm_step(prev3_slice, d, cv, p1v, dv3);
                     v3.store(&mut out3[d + 1..]);
                     low3 = low3.min(v3);
 
@@ -1432,32 +1469,16 @@ impl BandRows {
                         cbuf[..rem].copy_from_slice(&cost[o + d..o + n]);
                         V::load_u8(&cbuf)
                     };
-                    let b0v = V::load(&prev0_slice[d + 1..])
-                        .min(V::load(&prev0_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev0_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv0);
-                    let v0 = cv.wrapping_add(b0v).wrapping_sub(dv0);
+                    let v0 = sgm_step(prev0_slice, d, cv, p1v, dv0);
                     v0.store(&mut out0[d + 1..]);
 
-                    let b1v = V::load(&prev1_slice[d + 1..])
-                        .min(V::load(&prev1_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev1_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv1);
-                    let v1 = cv.wrapping_add(b1v).wrapping_sub(dv1);
+                    let v1 = sgm_step(prev1_slice, d, cv, p1v, dv1);
                     v1.store(&mut out1[d + 1..]);
 
-                    let b2v = V::load(&prev2_slice[d + 1..])
-                        .min(V::load(&prev2_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev2_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv2);
-                    let v2 = cv.wrapping_add(b2v).wrapping_sub(dv2);
+                    let v2 = sgm_step(prev2_slice, d, cv, p1v, dv2);
                     v2.store(&mut out2[d + 1..]);
 
-                    let b3v = V::load(&prev3_slice[d + 1..])
-                        .min(V::load(&prev3_slice[d..]).min(cap).wrapping_add(p1v))
-                        .min(V::load(&prev3_slice[d + 2..]).min(cap).wrapping_add(p1v))
-                        .min(dv3);
-                    let v3 = cv.wrapping_add(b3v).wrapping_sub(dv3);
+                    let v3 = sgm_step(prev3_slice, d, cv, p1v, dv3);
                     v3.store(&mut out3[d + 1..]);
 
                     let active = V::splat(rem as i16).gt_mask(lane_idx);

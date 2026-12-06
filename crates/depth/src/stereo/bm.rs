@@ -289,6 +289,8 @@ impl StereoBm {
             let mut texture = 0u32;
             for x in x_min..x_max {
                 let start = x - half - x0;
+                #[allow(unused_mut)]
+                let mut fused_min: Option<(u32, usize)> = None;
                 if x == x_min {
                     texture = self.texture_columns[start..start + c.block_size]
                         .iter()
@@ -305,10 +307,19 @@ impl StereoBm {
                     texture = texture + self.texture_columns[add] - self.texture_columns[sub];
                     let add = &self.columns[add * ndisp..(add + 1) * ndisp];
                     let sub = &self.columns[sub * ndisp..(sub + 1) * ndisp];
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    let slid = if (texture as i32) >= c.texture_threshold {
+                        fused_min = Some(super::neon::running_slide_and_min(
+                            &mut self.running,
+                            add,
+                            sub,
+                        ));
+                        true
+                    } else {
+                        super::neon::running_slide(&mut self.running, add, sub)
+                    };
                     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
                     let slid = super::x86::running_slide(&mut self.running, add, sub);
-                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-                    let slid = super::neon::running_slide(&mut self.running, add, sub);
                     #[cfg(not(any(
                         all(feature = "x86", target_arch = "x86_64"),
                         all(feature = "neon", target_arch = "aarch64")
@@ -324,21 +335,38 @@ impl StereoBm {
                     continue;
                 }
                 let running = &self.running;
-                let mut best_k = 0usize;
-                let mut min_sad = u32::MAX;
-                for (k, &v) in running.iter().enumerate() {
-                    if v <= min_sad {
-                        min_sad = v;
-                        best_k = k;
+                let (min_sad, best_k) = if let Some(found) = fused_min {
+                    found
+                } else {
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    {
+                        super::neon::bm_argmin_u32(running)
                     }
-                }
+                    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                    {
+                        let mut best_k = 0usize;
+                        let mut min_sad = u32::MAX;
+                        for (k, &v) in running.iter().enumerate() {
+                            if v <= min_sad {
+                                min_sad = v;
+                                best_k = k;
+                            }
+                        }
+                        (min_sad, best_k)
+                    }
+                };
                 if c.uniqueness_ratio > 0 {
                     let thresh = min_sad + (min_sad * c.uniqueness_ratio as u32 / 100);
-                    let lo_end = best_k.saturating_sub(1);
-                    let hi_start = (best_k + 2).min(ndisp);
-                    if running[..lo_end].iter().any(|&v| v <= thresh)
-                        || running[hi_start..].iter().any(|&v| v <= thresh)
-                    {
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    let failed = super::neon::bm_uniqueness_fails_u32(running, best_k, thresh);
+                    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                    let failed = {
+                        let lo_end = best_k.saturating_sub(1);
+                        let hi_start = (best_k + 2).min(ndisp);
+                        running[..lo_end].iter().any(|&v| v <= thresh)
+                            || running[hi_start..].iter().any(|&v| v <= thresh)
+                    };
+                    if failed {
                         continue;
                     }
                 }

@@ -515,7 +515,17 @@ fn box_merge_seen_lanes<V: I16x>(
                     &src[b4 + src_x0..][..mid_len],
                 );
                 let mid = &mut cols[pad_l..pad_l + mid_len];
-                for j in 0..mid_len {
+                let mut j = 0usize;
+                while j + lanes <= mid_len {
+                    V::load_u16(&s0[j..])
+                        .wrapping_add(V::load_u16(&s1[j..]))
+                        .wrapping_add(V::load_u16(&s2[j..]))
+                        .wrapping_add(V::load_u16(&s3[j..]))
+                        .wrapping_add(V::load_u16(&s4[j..]))
+                        .store(&mut mid[j..]);
+                    j += lanes;
+                }
+                for j in j..mid_len {
                     mid[j] = (s0[j] + s1[j] + s2[j] + s3[j] + s4[j]) as i16;
                 }
                 if pad_r > 0 {
@@ -539,7 +549,15 @@ fn box_merge_seen_lanes<V: I16x>(
                     &src[b2 + src_x0..][..mid_len],
                 );
                 let mid = &mut cols[pad_l..pad_l + mid_len];
-                for j in 0..mid_len {
+                let mut j = 0usize;
+                while j + lanes <= mid_len {
+                    V::load_u16(&s0[j..])
+                        .wrapping_add(V::load_u16(&s1[j..]))
+                        .wrapping_add(V::load_u16(&s2[j..]))
+                        .store(&mut mid[j..]);
+                    j += lanes;
+                }
+                for j in j..mid_len {
                     mid[j] = (s0[j] + s1[j] + s2[j]) as i16;
                 }
                 if pad_r > 0 {
