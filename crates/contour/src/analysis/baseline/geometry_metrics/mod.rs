@@ -124,11 +124,102 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
     }
 }
 
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+#[inline(always)]
+fn douglas_peucker_split_i32(points: &[PointI], epsilon: f32) -> Option<Option<usize>> {
+    let first = points[0];
+    let last = points[points.len() - 1];
+    // For coordinates in `0..=2047`, every intermediate term `dy * px`,
+    // `dx * py`, `line_term`, and `dy * px - dx * py + line_term` has
+    // magnitude <= 2 * 2047^2 = 8_380_418 < 2^24, so 32-bit integer
+    // arithmetic is bit-exact with `f32` and executes zero soft-float
+    // calls inside the per-point scan on 32-bit MCUs.
+    if ((first.x | first.y | last.x | last.y) as u32) > 2047 {
+        return None;
+    }
+    let dx = last.x - first.x;
+    let dy = last.y - first.y;
+    let inner = &points[1..points.len() - 1];
+    let mut oob = 0u32;
+    if dx == 0 && dy == 0 {
+        let mut max_d2 = 0u32;
+        let mut best = 0usize;
+        for (i, point) in inner.iter().enumerate() {
+            oob |= (point.x | point.y) as u32;
+            let px = point.x - first.x;
+            let py = point.y - first.y;
+            let d2 = (px * px + py * py) as u32;
+            if d2 > max_d2 {
+                max_d2 = d2;
+                best = i;
+            }
+        }
+        if oob <= 2047 {
+            return Some(((max_d2 as f32) > epsilon * epsilon).then_some(best + 1));
+        }
+    } else {
+        let line_term = last.x * first.y - last.y * first.x;
+        let mut max_num = 0u32;
+        let mut best = 0usize;
+        for (i, point) in inner.iter().enumerate() {
+            oob |= (point.x | point.y) as u32;
+            let num = (dy * point.x - dx * point.y + line_term).unsigned_abs();
+            if num > max_num {
+                max_num = num;
+                best = i;
+            }
+        }
+        if oob <= 2047 {
+            let max_f = max_num as f32;
+            let line_len_sq = (dx * dx + dy * dy) as f32;
+            return Some((max_f * max_f > (epsilon * epsilon) * line_len_sq).then_some(best + 1));
+        }
+    }
+    None
+}
+
 /// Where [`douglas_peucker`] splits `points` (at least three): the first
 /// point farthest from the chord between the ends, when it is farther than
 /// `epsilon` (from the first point when the ends coincide).
 #[inline(always)]
 fn douglas_peucker_split(points: &[PointI], epsilon: f32) -> Option<usize> {
+    #[cfg(all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ))]
+    {
+        if let Some(res) = douglas_peucker_split_i32(points, epsilon) {
+            return res;
+        }
+        douglas_peucker_split_f32_cold(points, epsilon)
+    }
+    #[cfg(not(all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    )))]
+    {
+        douglas_peucker_split_f32(points, epsilon)
+    }
+}
+
+#[cfg(all(
+    target_pointer_width = "32",
+    not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+))]
+#[cold]
+#[inline(never)]
+fn douglas_peucker_split_f32_cold(points: &[PointI], epsilon: f32) -> Option<usize> {
+    douglas_peucker_split_f32(points, epsilon)
+}
+
+#[inline(always)]
+fn douglas_peucker_split_f32(points: &[PointI], epsilon: f32) -> Option<usize> {
     let first = points[0];
     let last = points[points.len() - 1];
     let mut index = 0usize;
@@ -377,32 +468,71 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return neon::open_path_length(points);
-    #[allow(unreachable_code)]
-    let mut sum = 0.0f32;
-    for pair in points.windows(2) {
-        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-        {
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    {
+        let mut sum = 0.0f32;
+        for pair in points.windows(2) {
             let dx = (pair[0].x as f32) - (pair[1].x as f32);
             let dy = (pair[0].y as f32) - (pair[1].y as f32);
             sum += (dx * dx + dy * dy).sqrt();
         }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-        {
-            let dx = ((pair[0].x as f32) - (pair[1].x as f32)).abs();
-            let dy = ((pair[0].y as f32) - (pair[1].y as f32)).abs();
-            // 8-connected contour chains are strictly axis-aligned or 45-degree
-            // diagonal; handle them without calling `sqrt`.
-            let seg = if dx == 0.0 {
-                dy
-            } else if dy == 0.0 {
-                dx
+        sum
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        // Pure-integer accumulation for 8-connected contour chains (axis-aligned
+        // or 45-degree diagonal segments with bounded steps): zero soft-float
+        // calls and zero `sqrtf` inside the loop; falls back to exact ordered
+        // `f32` accumulation on arbitrary-slope or wide-range polylines.
+        let mut axis: u32 = 0;
+        let mut diag: u32 = 0;
+        for pair in points.windows(2) {
+            let dx = pair[0].x.abs_diff(pair[1].x);
+            let dy = pair[0].y.abs_diff(pair[1].y);
+            if (dx | dy) > 16_383 {
+                return open_path_length_ordered_cold(points);
+            }
+            if dx == 0 {
+                axis = axis.wrapping_add(dy);
+            } else if dy == 0 {
+                axis = axis.wrapping_add(dx);
             } else if dx == dy {
-                dx * core::f32::consts::SQRT_2
+                diag = diag.wrapping_add(dx);
             } else {
-                (dx * dx + dy * dy).sqrt()
-            };
-            sum += seg;
+                return open_path_length_ordered_cold(points);
+            }
         }
+        let mut sum = axis as f32;
+        if diag != 0 {
+            sum += (diag as f32) * core::f32::consts::SQRT_2;
+        }
+        sum
+    }
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cold]
+#[inline(never)]
+fn open_path_length_ordered_cold(points: &[PointI]) -> f32 {
+    let mut sum = 0.0f32;
+    for pair in points.windows(2) {
+        let dx = pair[0].x.abs_diff(pair[1].x);
+        let dy = pair[0].y.abs_diff(pair[1].y);
+        let seg = if dx == 0 {
+            dy as f32
+        } else if dy == 0 {
+            dx as f32
+        } else if dx == dy && dx <= 16_383 {
+            (dx as f32) * core::f32::consts::SQRT_2
+        } else {
+            let fx = dx as f32;
+            let fy = dy as f32;
+            (fx * fx + fy * fy).sqrt()
+        };
+        sum += seg;
     }
     sum
 }
@@ -410,9 +540,29 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
 /// The edge length, from the exact `i64` differences rounded to `f32` (the
 /// vector kernels take the same values from the differences' magnitudes).
 pub(crate) fn distance(a: PointI, b: PointI) -> f32 {
-    let dx = (a.x as f32) - (b.x as f32);
-    let dy = (a.y as f32) - (b.y as f32);
-    (dx * dx + dy * dy).sqrt()
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        let dx = a.x.abs_diff(b.x);
+        let dy = a.y.abs_diff(b.y);
+        if dx == 0 {
+            return dy as f32;
+        }
+        if dy == 0 {
+            return dx as f32;
+        }
+        if dx == dy && dx <= 16_383 {
+            return (dx as f32) * core::f32::consts::SQRT_2;
+        }
+        let fx = dx as f32;
+        let fy = dy as f32;
+        (fx * fx + fy * fy).sqrt()
+    }
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    {
+        let dx = (a.x as f32) - (b.x as f32);
+        let dy = (a.y as f32) - (b.y as f32);
+        (dx * dx + dy * dy).sqrt()
+    }
 }
 
 pub(crate) fn metric_value(metric: LargestContourMetric, contour: &Contour) -> f32 {
@@ -549,6 +699,39 @@ mod tests {
             if expected.0 > 0.0 {
                 assert_eq!(actual.1, expected.1, "case {case} {points:?}");
             }
+        }
+    }
+
+    #[test]
+    fn douglas_peucker_split_i32_matches_f32_across_0_to_2047() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % u64::from(bound)) as i32
+        };
+        for case in 0..2000 {
+            let len = 3 + next(64) as usize;
+            let bound = match case % 3 {
+                0 => 16,
+                1 => 300,
+                _ => 2048,
+            };
+            let mut points: Vec<PointI> = (0..len)
+                .map(|_| PointI {
+                    x: next(bound),
+                    y: next(bound),
+                })
+                .collect();
+            if case % 11 == 0 {
+                // Coincident endpoints case (`dx == 0 && dy == 0`).
+                points[len - 1] = points[0];
+            }
+            let eps = (next(50) as f32) * 0.25;
+            let got = douglas_peucker_split_i32(&points, eps).expect("in 0..=2047");
+            let want = douglas_peucker_split_f32(&points, eps);
+            assert_eq!(got, want, "case {case} eps {eps}");
         }
     }
 }

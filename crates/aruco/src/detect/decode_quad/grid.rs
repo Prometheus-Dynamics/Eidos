@@ -521,6 +521,41 @@ pub(crate) fn sample_full_grid_point_at(
         bilinear_cells(plane, &xs[..count], &ys[..count], &mut values[..count]);
         return Ok(count);
     }
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    if plane.is_plane_1bpp()
+        && corners
+            .iter()
+            .all(|corner| corner.x.is_finite() && corner.y.is_finite())
+    {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for corner in &corners {
+            x0 = x0.min(corner.x);
+            y0 = y0.min(corner.y);
+            x1 = x1.max(corner.x);
+            y1 = y1.max(corner.y);
+        }
+        if plane.box_f32_is_interior_bilinear(x0, y0, x1, y1) {
+            plane.sample_grid_bilinear_interior_corners_q16(
+                corners,
+                sample_size,
+                &mut values[..count],
+            );
+            return Ok(count);
+        }
+    }
+    sample_bilinear_point_fallback(plane, corners, sample_size, values);
+    Ok(count)
+}
+
+#[cold]
+#[inline(never)]
+fn sample_bilinear_point_fallback(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    values: &mut [u8; MAX_GRID_CELLS],
+) {
+    let count = sample_size * sample_size;
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let inv_n = 1.0 / sample_size as f32;
     let mut top_x = [0.0f32; 9];
@@ -546,7 +581,6 @@ pub(crate) fn sample_full_grid_point_at(
         }
     }
     bilinear_cells(plane, &xs[..count], &ys[..count], &mut values[..count]);
-    Ok(count)
 }
 
 /// Bandwidth-reduced 1-tap nearest-pixel grid sampler: reads 1 single pixel

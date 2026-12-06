@@ -163,8 +163,8 @@ fn propose_quad_supported_int(
         // row. Fast-path `(prod as u32).isqrt()` when `prod < 2^32` (99.9%+ of
         // quads) so 32-bit targets use a single `fcvt.wu.s` and avoid both
         // `__fixunssfdi` and 64-bit `__udivdi3`.
-        let l_i32 = if prod < 4_294_967_296.0f32 {
-            (prod as u32).isqrt() as i32
+        let l_i32 = if prod < 2_147_483_648.0f32 {
+            (prod as i32 as u32).isqrt() as i32
         } else {
             isqrt_f32_cold(prod)
         };

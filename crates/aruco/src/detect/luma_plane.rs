@@ -588,49 +588,71 @@ impl<'a> StridedLuma<'a> {
             && y1 < 28_000.0
     }
 
-    /// Initializes Q16 column `(cur_x, step_x, cur_y, step_y)` arrays directly
-    /// from `corners` into uninitialized stack slots (`0..n`, `1 <= n <= 9`)
-    /// with zero `memset` calls and zero intermediate `top`/`bottom` arrays.
+    /// Whether every convex cell centre inside `[x0, x1] x [y0, y1]` (including
+    /// Q16 stepping error < 0.001 px) has its 2x2 bilinear footprint strictly
+    /// inside `[0, width - 1] x [0, height - 1]`.
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     #[inline(always)]
-    #[allow(unsafe_code)]
-    fn init_grid_cols_q16(
+    pub(crate) fn box_f32_is_interior_bilinear(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        self.width >= 3
+            && self.height >= 3
+            && x0 >= 0.01
+            && y0 >= 0.01
+            && x1 <= (self.width - 2) as f32 - 0.01
+            && y1 <= (self.height - 2) as f32 - 0.01
+            && x1 < 28_000.0
+            && y1 < 28_000.0
+    }
+
+    /// Precomputed 2D Q16 incremental stepper for an `n x n` bilinear cell grid
+    /// (`1 <= n <= 9`), keeping all coordinates in registers with zero stack
+    /// arrays, zero divisions, and only 8 `f32 -> i32` conversions per quad.
+    #[inline(always)]
+    fn init_grid_step_q16(
         corners: [crate::PointF; 4],
         n: usize,
-        cur_x: &mut [core::mem::MaybeUninit<i32>; 9],
-        step_x: &mut [core::mem::MaybeUninit<i32>; 9],
-        cur_y: &mut [core::mem::MaybeUninit<i32>; 9],
-        step_y: &mut [core::mem::MaybeUninit<i32>; 9],
-    ) {
-        let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
-        let inv_n = 1.0 / n as f32;
+        bias_q16: i32,
+    ) -> (i32, i32, i32, i32, i32, i32, i32, i32) {
+        const INV_N: [f32; 10] = [
+            0.0,
+            1.0,
+            1.0 / 2.0,
+            1.0 / 3.0,
+            1.0 / 4.0,
+            1.0 / 5.0,
+            1.0 / 6.0,
+            1.0 / 7.0,
+            1.0 / 8.0,
+            1.0 / 9.0,
+        ];
         const FP: f32 = 65_536.0;
-        let cx_p = cur_x.as_mut_ptr().cast::<i32>();
-        let sx_p = step_x.as_mut_ptr().cast::<i32>();
-        let cy_p = cur_y.as_mut_ptr().cast::<i32>();
-        let sy_p = step_y.as_mut_ptr().cast::<i32>();
-        for gx in 0..n {
-            let u = (gx as f32 + 0.5) * inv_n;
-            let u1 = 1.0 - u;
-            let top_x = p00.x * u1 + p10.x * u;
-            let top_y = p00.y * u1 + p10.y * u;
-            let bot_x = p01.x * u1 + p11.x * u;
-            let bot_y = p01.y * u1 + p11.y * u;
-            let dx = (bot_x - top_x) * inv_n;
-            let dy = (bot_y - top_y) * inv_n;
-            // SAFETY: Caller verified `1 <= n <= 9`, so `gx < 9`.
-            unsafe {
-                cx_p.add(gx).write(((top_x + dx * 0.5) * FP) as i32);
-                sx_p.add(gx).write((dx * FP) as i32);
-                cy_p.add(gx).write(((top_y + dy * 0.5) * FP) as i32);
-                sy_p.add(gx).write((dy * FP) as i32);
-            }
-        }
+        let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+        let inv_n = INV_N[n];
+        let inv_n2 = inv_n * inv_n;
+        let tx = (p10.x - p00.x) * inv_n;
+        let ty = (p10.y - p00.y) * inv_n;
+        let lx = (p01.x - p00.x) * inv_n;
+        let ly = (p01.y - p00.y) * inv_n;
+        let tw_x = ((p11.x - p01.x) - (p10.x - p00.x)) * inv_n2;
+        let tw_y = ((p11.y - p01.y) - (p10.y - p00.y)) * inv_n2;
+        let start_x = p00.x + 0.5 * (tx + lx) + 0.25 * tw_x;
+        let start_y = p00.y + 0.5 * (ty + ly) + 0.25 * tw_y;
+        (
+            ((start_x * FP) as i32).wrapping_add(bias_q16),
+            ((start_y * FP) as i32).wrapping_add(bias_q16),
+            ((lx + 0.5 * tw_x) * FP) as i32,
+            ((ly + 0.5 * tw_y) * FP) as i32,
+            ((tx + 0.5 * tw_x) * FP) as i32,
+            ((ty + 0.5 * tw_y) * FP) as i32,
+            (tw_x * FP) as i32,
+            (tw_y * FP) as i32,
+        )
     }
 
     /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) as 3x3
-    /// means directly from `corners` using Q16 incremental stepping and raw
+    /// means directly from `corners` using register-only 2D Q16 stepping and raw
     /// pointer loads after the caller has verified [`Self::box_f32_is_interior_3x3`]
-    /// (zero `memset`, zero `divu`, zero bounds checks).
+    /// (zero `memset`, zero stack arrays, zero `divu`, zero bounds checks).
     #[inline]
     pub(crate) fn sample_grid_mean3x3_interior_corners_q16(
         &self,
@@ -641,15 +663,18 @@ impl<'a> StridedLuma<'a> {
         if n == 0 || n > 9 || values.len() < n * n {
             return;
         }
-        let mut cur_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        let mut step_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        let mut cur_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        let mut step_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        Self::init_grid_cols_q16(corners, n, &mut cur_x, &mut step_x, &mut cur_y, &mut step_y);
-        let cx_p = cur_x.as_mut_ptr().cast::<i32>();
-        let sx_p = step_x.as_ptr().cast::<i32>();
-        let cy_p = cur_y.as_mut_ptr().cast::<i32>();
-        let sy_p = step_y.as_ptr().cast::<i32>();
+        // Bias `-0x8000` combines `+0x8000` (round to nearest) and `-0x1_0000`
+        // (`sx - 1` / `sy - 1` top-left of the 3x3 neighbourhood).
+        let (
+            mut row_x,
+            mut row_y,
+            row_step_x,
+            row_step_y,
+            mut col_step_x,
+            mut col_step_y,
+            tw_x,
+            tw_y,
+        ) = Self::init_grid_step_q16(corners, n, -0x8000);
         let ptr = self.data.as_ptr();
         let s = self.stride;
         let s2 = s * 2;
@@ -660,23 +685,27 @@ impl<'a> StridedLuma<'a> {
                 #[allow(unsafe_code)]
                 // SAFETY:
                 // - `1 <= n <= 9` and `values.len() >= n * n` checked above, so
-                //   `gx < n <= 9` indexes initialized `cur_x/step_x/cur_y/step_y`
-                //   and `out_ptr` writes exactly `n * n` bytes inside `values`.
+                //   `out_ptr` writes exactly `n * n` bytes inside `values`.
                 // - Caller verified `box_f32_is_interior_3x3`, so every convex
                 //   cell centre satisfies `1 <= sx <= width - 2` and
-                //   `1 <= sy <= height - 2`.
+                //   `1 <= sy <= height - 2`, meaning `0 <= sx0 <= width - 3` and
+                //   `0 <= sy0 <= height - 3`.
                 unsafe {
                     for _gy in 0..n {
-                        for gx in 0..n {
-                            let cx = *cx_p.add(gx);
-                            let cy = *cy_p.add(gx);
-                            let sx = ((cx + 0x8000) >> 16) as usize;
-                            let sy = ((cy + 0x8000) >> 16) as usize;
-                            *cx_p.add(gx) = cx.wrapping_add(*sx_p.add(gx));
-                            *cy_p.add(gx) = cy.wrapping_add(*sy_p.add(gx));
-                            *out_ptr = $sample(ptr, s, s2, sx, sy);
+                        let mut cx = row_x;
+                        let mut cy = row_y;
+                        for _gx in 0..n {
+                            let sx0 = (cx >> 16) as usize;
+                            let sy0 = (cy >> 16) as usize;
+                            cx = cx.wrapping_add(col_step_x);
+                            cy = cy.wrapping_add(col_step_y);
+                            *out_ptr = $sample(ptr, s, s2, sx0, sy0);
                             out_ptr = out_ptr.add(1);
                         }
+                        row_x = row_x.wrapping_add(row_step_x);
+                        row_y = row_y.wrapping_add(row_step_y);
+                        col_step_x = col_step_x.wrapping_add(tw_x);
+                        col_step_y = col_step_y.wrapping_add(tw_y);
                     }
                 }
             }};
@@ -685,74 +714,74 @@ impl<'a> StridedLuma<'a> {
         match self.format {
             DirectLumaFormat::Plane1Bpp => {
                 run_mean3x3_grid!(
-                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
-                        let p = ptr.add((sy - 1) * s + (sx - 1));
-                        let sum = u16::from(*p)
-                            + u16::from(*p.add(1))
-                            + u16::from(*p.add(2))
-                            + u16::from(*p.add(s))
-                            + u16::from(*p.add(s + 1))
-                            + u16::from(*p.add(s + 2))
-                            + u16::from(*p.add(s2))
-                            + u16::from(*p.add(s2 + 1))
-                            + u16::from(*p.add(s2 + 2));
-                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    |ptr: *const u8, s: usize, s2: usize, sx0: usize, sy0: usize| {
+                        let p = ptr.add(sy0 * s + sx0);
+                        let sum = u32::from(*p)
+                            + u32::from(*p.add(1))
+                            + u32::from(*p.add(2))
+                            + u32::from(*p.add(s))
+                            + u32::from(*p.add(s + 1))
+                            + u32::from(*p.add(s + 2))
+                            + u32::from(*p.add(s2))
+                            + u32::from(*p.add(s2 + 1))
+                            + u32::from(*p.add(s2 + 2));
+                        (((sum + 4) * 7282) >> 16) as u8
                     }
                 );
             }
             DirectLumaFormat::Bayer8 => {
                 run_mean3x3_grid!(
-                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
-                        let p = ptr.add((sy - 1) * s + (sx - 1));
-                        let r0 = u16::from(*p) + (u16::from(*p.add(1)) << 1) + u16::from(*p.add(2));
-                        let r1 = u16::from(*p.add(s))
-                            + (u16::from(*p.add(s + 1)) << 1)
-                            + u16::from(*p.add(s + 2));
-                        let r2 = u16::from(*p.add(s2))
-                            + (u16::from(*p.add(s2 + 1)) << 1)
-                            + u16::from(*p.add(s2 + 2));
+                    |ptr: *const u8, s: usize, s2: usize, sx0: usize, sy0: usize| {
+                        let p = ptr.add(sy0 * s + sx0);
+                        let r0 = u32::from(*p) + (u32::from(*p.add(1)) << 1) + u32::from(*p.add(2));
+                        let r1 = u32::from(*p.add(s))
+                            + (u32::from(*p.add(s + 1)) << 1)
+                            + u32::from(*p.add(s + 2));
+                        let r2 = u32::from(*p.add(s2))
+                            + (u32::from(*p.add(s2 + 1)) << 1)
+                            + u32::from(*p.add(s2 + 2));
                         ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8
                     }
                 );
             }
             DirectLumaFormat::Yuyv => {
                 run_mean3x3_grid!(
-                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
-                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
-                        let sum = u16::from(*p)
-                            + u16::from(*p.add(2))
-                            + u16::from(*p.add(4))
-                            + u16::from(*p.add(s))
-                            + u16::from(*p.add(s + 2))
-                            + u16::from(*p.add(s + 4))
-                            + u16::from(*p.add(s2))
-                            + u16::from(*p.add(s2 + 2))
-                            + u16::from(*p.add(s2 + 4));
-                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    |ptr: *const u8, s: usize, s2: usize, sx0: usize, sy0: usize| {
+                        let p = ptr.add(sy0 * s + sx0 * 2);
+                        let sum = u32::from(*p)
+                            + u32::from(*p.add(2))
+                            + u32::from(*p.add(4))
+                            + u32::from(*p.add(s))
+                            + u32::from(*p.add(s + 2))
+                            + u32::from(*p.add(s + 4))
+                            + u32::from(*p.add(s2))
+                            + u32::from(*p.add(s2 + 2))
+                            + u32::from(*p.add(s2 + 4));
+                        (((sum + 4) * 7282) >> 16) as u8
                     }
                 );
             }
             DirectLumaFormat::Uyvy => {
                 run_mean3x3_grid!(
-                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
-                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
-                        let sum = u16::from(*p.add(1))
-                            + u16::from(*p.add(3))
-                            + u16::from(*p.add(5))
-                            + u16::from(*p.add(s + 1))
-                            + u16::from(*p.add(s + 3))
-                            + u16::from(*p.add(s + 5))
-                            + u16::from(*p.add(s2 + 1))
-                            + u16::from(*p.add(s2 + 3))
-                            + u16::from(*p.add(s2 + 5));
-                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    |ptr: *const u8, s: usize, s2: usize, sx0: usize, sy0: usize| {
+                        let p = ptr.add(sy0 * s + sx0 * 2);
+                        let sum = u32::from(*p.add(1))
+                            + u32::from(*p.add(3))
+                            + u32::from(*p.add(5))
+                            + u32::from(*p.add(s + 1))
+                            + u32::from(*p.add(s + 3))
+                            + u32::from(*p.add(s + 5))
+                            + u32::from(*p.add(s2 + 1))
+                            + u32::from(*p.add(s2 + 3))
+                            + u32::from(*p.add(s2 + 5));
+                        (((sum + 4) * 7282) >> 16) as u8
                     }
                 );
             }
             DirectLumaFormat::Rgb565Le => {
                 run_mean3x3_grid!(
-                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
-                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                    |ptr: *const u8, s: usize, s2: usize, sx0: usize, sy0: usize| {
+                        let p = ptr.add(sy0 * s + sx0 * 2);
                         let mut rs = 0u32;
                         let mut gs = 0u32;
                         let mut bs = 0u32;
@@ -775,8 +804,8 @@ impl<'a> StridedLuma<'a> {
             }
             DirectLumaFormat::Rgb565Be => {
                 run_mean3x3_grid!(
-                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
-                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                    |ptr: *const u8, s: usize, s2: usize, sx0: usize, sy0: usize| {
+                        let p = ptr.add(sy0 * s + sx0 * 2);
                         let mut rs = 0u32;
                         let mut gs = 0u32;
                         let mut bs = 0u32;
@@ -801,7 +830,7 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) as 1-tap
-    /// nearest pixels directly from `corners` using Q16 incremental stepping
+    /// nearest pixels directly from `corners` using register-only 2D Q16 stepping
     /// and hoisted format dispatch after the caller has verified
     /// [`Self::box_f32_is_interior_1tap`] (zero `memset`, zero `divu`, zero
     /// bounds checks).
@@ -815,15 +844,16 @@ impl<'a> StridedLuma<'a> {
         if n == 0 || n > 9 || values.len() < n * n {
             return;
         }
-        let mut cur_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        let mut step_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        let mut cur_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        let mut step_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
-        Self::init_grid_cols_q16(corners, n, &mut cur_x, &mut step_x, &mut cur_y, &mut step_y);
-        let cx_p = cur_x.as_mut_ptr().cast::<i32>();
-        let sx_p = step_x.as_ptr().cast::<i32>();
-        let cy_p = cur_y.as_mut_ptr().cast::<i32>();
-        let sy_p = step_y.as_ptr().cast::<i32>();
+        let (
+            mut row_x,
+            mut row_y,
+            row_step_x,
+            row_step_y,
+            mut col_step_x,
+            mut col_step_y,
+            tw_x,
+            tw_y,
+        ) = Self::init_grid_step_q16(corners, n, 0x8000);
         let ptr = self.data.as_ptr();
         let s = self.stride;
         let mut out_ptr = values.as_mut_ptr();
@@ -833,22 +863,25 @@ impl<'a> StridedLuma<'a> {
                 #[allow(unsafe_code)]
                 // SAFETY:
                 // - `1 <= n <= 9` and `values.len() >= n * n` checked above, so
-                //   `gx < n <= 9` indexes initialized `cur_x/step_x/cur_y/step_y`
-                //   and `out_ptr` writes exactly `n * n` bytes inside `values`.
+                //   `out_ptr` writes exactly `n * n` bytes inside `values`.
                 // - Caller verified `box_f32_is_interior_1tap`, so `0 <= sx < width`
                 //   and `0 <= sy < height`.
                 unsafe {
                     for _gy in 0..n {
-                        for gx in 0..n {
-                            let cx = *cx_p.add(gx);
-                            let cy = *cy_p.add(gx);
-                            let sx = ((cx + 0x8000) >> 16) as usize;
-                            let sy = ((cy + 0x8000) >> 16) as usize;
-                            *cx_p.add(gx) = cx.wrapping_add(*sx_p.add(gx));
-                            *cy_p.add(gx) = cy.wrapping_add(*sy_p.add(gx));
+                        let mut cx = row_x;
+                        let mut cy = row_y;
+                        for _gx in 0..n {
+                            let sx = (cx >> 16) as usize;
+                            let sy = (cy >> 16) as usize;
+                            cx = cx.wrapping_add(col_step_x);
+                            cy = cy.wrapping_add(col_step_y);
                             *out_ptr = $sample(ptr, s, sx, sy);
                             out_ptr = out_ptr.add(1);
                         }
+                        row_x = row_x.wrapping_add(row_step_x);
+                        row_y = row_y.wrapping_add(row_step_y);
+                        col_step_x = col_step_x.wrapping_add(tw_x);
+                        col_step_y = col_step_y.wrapping_add(tw_y);
                     }
                 }
             }};
@@ -889,12 +922,72 @@ impl<'a> StridedLuma<'a> {
                     let bx = sx.min(max_bx);
                     let by = sy.min(max_by);
                     let p = ptr.add(by * s + bx);
-                    let sum = u16::from(*p)
-                        + u16::from(*p.add(1))
-                        + u16::from(*p.add(s))
-                        + u16::from(*p.add(s + 1));
+                    let sum = u32::from(*p)
+                        + u32::from(*p.add(1))
+                        + u32::from(*p.add(s))
+                        + u32::from(*p.add(s + 1));
                     ((sum + 2) >> 2) as u8
                 });
+            }
+        }
+    }
+
+    /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) on a 1bpp
+    /// luma plane with pure-integer Q8 bilinear interpolation and register-only
+    /// 2D Q16 stepping (zero float ops inside the cell loop).
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    #[inline]
+    pub(crate) fn sample_grid_bilinear_interior_corners_q16(
+        &self,
+        corners: [crate::PointF; 4],
+        n: usize,
+        values: &mut [u8],
+    ) {
+        if n == 0 || n > 9 || values.len() < n * n || !self.is_plane_1bpp() {
+            return;
+        }
+        let (
+            mut row_x,
+            mut row_y,
+            row_step_x,
+            row_step_y,
+            mut col_step_x,
+            mut col_step_y,
+            tw_x,
+            tw_y,
+        ) = Self::init_grid_step_q16(corners, n, 0);
+        let ptr = self.data.as_ptr();
+        let s = self.stride;
+        let mut out_ptr = values.as_mut_ptr();
+        #[allow(unsafe_code)]
+        // SAFETY:
+        // - `1 <= n <= 9`, `values.len() >= n * n`, and `Plane1Bpp` checked above.
+        // - Caller verified every corner lies strictly within
+        //   `[0.01, width - 2.01] x [0.01, height - 2.01]`, so every cell centre
+        //   satisfies `0 <= x0 <= width - 2` and `0 <= y0 <= height - 2`, keeping
+        //   `(x0, y0), (x0 + 1, y0), (x0, y0 + 1), (x0 + 1, y0 + 1)` in bounds.
+        unsafe {
+            for _gy in 0..n {
+                let mut cx = row_x;
+                let mut cy = row_y;
+                for _gx in 0..n {
+                    let x0 = (cx >> 16) as usize;
+                    let y0 = (cy >> 16) as usize;
+                    let fx = ((cx >> 8) & 255) as u32;
+                    let fy = ((cy >> 8) & 255) as u32;
+                    cx = cx.wrapping_add(col_step_x);
+                    cy = cy.wrapping_add(col_step_y);
+                    let p = ptr.add(y0 * s + x0);
+                    let w0 = 256 - fx;
+                    let top = u32::from(*p) * w0 + u32::from(*p.add(1)) * fx;
+                    let bot = u32::from(*p.add(s)) * w0 + u32::from(*p.add(s + 1)) * fx;
+                    *out_ptr = ((top * (256 - fy) + bot * fy + 32_768) >> 16) as u8;
+                    out_ptr = out_ptr.add(1);
+                }
+                row_x = row_x.wrapping_add(row_step_x);
+                row_y = row_y.wrapping_add(row_step_y);
+                col_step_x = col_step_x.wrapping_add(tw_x);
+                col_step_y = col_step_y.wrapping_add(tw_y);
             }
         }
     }
