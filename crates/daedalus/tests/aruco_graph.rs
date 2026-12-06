@@ -1774,3 +1774,225 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
     let graph = tracked_detector_graph(&held).expect("held inputs graph");
     let _host = compile(&registry, graph);
 }
+
+/// End-to-end localization graph: `eidos:detectors.apriltag_pose` ->
+/// `eidos:aruco.multi_tag_pose` (without wiring `refined_corners`, exercising
+/// automatic fallback to `detections.subpixel`) -> `eidos:export.apriltag_json`
+/// (with and without `camera_pose` wired, and with and without rig extrinsics).
+#[test]
+fn apriltag_pose_to_multi_tag_pose_and_apriltag_json_round_trips_robot_pose() {
+    use daedalus::layers::graph::Lit;
+    use eidos_daedalus::ids;
+    use eidos_daedalus::types::Detections;
+
+    let registry = registry();
+    let camera = scene_camera();
+    let known = scene_known_tags();
+    let extrinsics = CameraExtrinsics {
+        rig_from_camera: Pose3 {
+            translation: Vector3 {
+                x: 0.2,
+                y: -0.1,
+                z: 0.3,
+            },
+            rotation: UnitQuaternion::default(),
+        },
+    };
+    let frame = Arc::new(common::marker_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        &[3, 10, 17],
+        640,
+        400,
+        0,
+        123_456_789,
+    ));
+
+    let run_localization = |wire_refined: bool, with_extrinsics: bool, wire_camera_pose: bool| {
+        let mut b = common::TestGraph::new();
+        b.host_frame_input("frame", false);
+        b.add_node(ids::APRILTAG_POSE, "det");
+        b.from_host("frame", "det", "frame");
+        b.set_const(
+            "det",
+            "camera",
+            common::host_value_to_lit(camera.to_host_value()),
+        );
+        b.set_const("det", "family", Lit::Str("apriltag_36h11".to_owned()));
+        b.set_const("det", "draw_overlay", Lit::Bool(false));
+
+        b.add_node(ids::MULTI_TAG_POSE, "mp");
+        b.connect("det", "detections", "mp", "detections");
+        if wire_refined {
+            b.connect("det", "refined_corners", "mp", "refined_corners");
+        }
+        b.set_const(
+            "mp",
+            "known_tags",
+            common::host_value_to_lit(known.to_host_value()),
+        );
+        b.set_const(
+            "mp",
+            "camera",
+            common::host_value_to_lit(camera.to_host_value()),
+        );
+        if with_extrinsics {
+            b.set_const(
+                "mp",
+                "extrinsics",
+                common::host_value_to_lit(extrinsics.to_host_value()),
+            );
+        }
+
+        b.add_node(ids::APRILTAG_JSON, "json");
+        b.connect("det", "detections", "json", "detections");
+        b.connect("det", "poses", "json", "poses");
+        if wire_camera_pose {
+            b.connect("mp", "camera_pose", "json", "camera_pose");
+        }
+        b.to_host("det", "detections", "detections");
+        b.to_host("mp", "camera_pose", "camera_pose");
+        b.to_host("json", "json", "json");
+
+        let mut host = compile(&registry, b.build());
+        common::feed_frame(host.host(), "frame", &frame);
+        let report = host.step().expect("step");
+        assert_eq!(report.faults, 0, "graph faulted: {report:?}");
+
+        let dets = host
+            .host()
+            .take::<Detections>("detections")
+            .expect("take detections")
+            .expect("detections");
+        let mp = host
+            .host()
+            .take::<MultiTagPose>("camera_pose")
+            .expect("take camera_pose")
+            .expect("camera_pose");
+        let json_str = host
+            .host()
+            .take::<String>("json")
+            .expect("take json")
+            .expect("json");
+        (dets, mp, json_str)
+    };
+
+    // 1. Subpixel fallback (refined_corners unwired) + camera frame robot_pose JSON.
+    let (dets_fb, mp_fb, json_cam) = run_localization(false, false, true);
+    assert!(
+        !dets_fb.subpixel.items.is_empty(),
+        "apriltag_pose must populate detections.subpixel"
+    );
+    assert!(mp_fb.pose.valid, "multi_tag_pose should solve valid pose");
+    assert!(
+        mp_fb.pose.inlier_tags >= 1,
+        "expected >= 1 inlier tag, got {}",
+        mp_fb.pose.inlier_tags
+    );
+
+    // Verify the unwired multi_tag_pose node solved from `detections.subpixel`
+    // (bit-exact match with calling MultiTagPoseEstimator directly with
+    // `Some(&dets_fb.subpixel)`, and distinct from coarse integer corners).
+    let mut direct_estimator = eidos_aruco::MultiTagPoseEstimator::new(
+        known.to_known_tags(),
+        MultiTagPoseConfig::default().solver_config(),
+    );
+    let mut expected_subpixel = eidos_calibration::MultiTagPose::default();
+    direct_estimator
+        .apply_into(
+            eidos_aruco::MultiTagPoseArgs {
+                tags: eidos_aruco::TagCornersArgs {
+                    detections: &dets_fb.detections,
+                    corners: Some(&dets_fb.subpixel),
+                    calibration: &camera.calibration(),
+                },
+                extrinsics: None,
+            },
+            &mut expected_subpixel,
+        )
+        .expect("direct subpixel solve");
+    assert_eq!(
+        mp_fb.pose, expected_subpixel,
+        "unwired refined_corners must fall back to detections.subpixel"
+    );
+
+    let mut integer_only = eidos_calibration::MultiTagPose::default();
+    direct_estimator
+        .apply_into(
+            eidos_aruco::MultiTagPoseArgs {
+                tags: eidos_aruco::TagCornersArgs {
+                    detections: &dets_fb.detections,
+                    corners: None,
+                    calibration: &camera.calibration(),
+                },
+                extrinsics: None,
+            },
+            &mut integer_only,
+        )
+        .expect("direct integer solve");
+    assert_ne!(
+        mp_fb.pose.reference_from_camera, integer_only.reference_from_camera,
+        "fallback should use subpixel corners rather than coarse integer corners"
+    );
+
+    // Explicit refined_corners wiring also solves cleanly on the same frame.
+    let (_dets_ref, mp_ref, _) = run_localization(true, false, true);
+    assert!(mp_ref.pose.valid);
+    let t_fb = mp_fb.pose.reference_from_camera.translation;
+
+    // Verify camera-frame robot_pose JSON fields and unit-quaternion norm.
+    let parsed_cam: serde_json::Value =
+        serde_json::from_str(&json_cam).expect("valid apriltag_json with camera_pose");
+    let rp = &parsed_cam["robot_pose"];
+    assert_eq!(rp["valid"], true);
+    assert_eq!(rp["frame"], "camera");
+    let tr = rp["translation"].as_array().expect("translation array");
+    assert_eq!(tr.len(), 3);
+    assert!((tr[0].as_f64().unwrap() - t_fb.x).abs() < 1e-6);
+    assert!((tr[1].as_f64().unwrap() - t_fb.y).abs() < 1e-6);
+    assert!((tr[2].as_f64().unwrap() - t_fb.z).abs() < 1e-6);
+    let q = rp["quat"].as_array().expect("quat array");
+    assert_eq!(q.len(), 4);
+    let q_norm = q
+        .iter()
+        .map(|v| v.as_f64().unwrap().powi(2))
+        .sum::<f64>()
+        .sqrt();
+    assert!((q_norm - 1.0).abs() < 1e-6, "quat must be unit norm: {q:?}");
+    assert!(rp["rms_px"].as_f64().unwrap().is_finite());
+    assert!(rp["ambiguity"].as_f64().unwrap().is_finite());
+    assert_eq!(
+        rp["inlier_tags"].as_u64().unwrap(),
+        u64::from(mp_fb.pose.inlier_tags)
+    );
+    assert_eq!(
+        rp["inlier_ids"].as_array().unwrap().len(),
+        mp_fb.pose.inlier_tags as usize
+    );
+    assert!(rp["outlier_ids"].is_array());
+
+    // 2. With extrinsics wired, robot_pose prefers reference_from_rig ("rig").
+    let (_dets_rig, mp_rig, json_rig) = run_localization(false, true, true);
+    let parsed_rig: serde_json::Value =
+        serde_json::from_str(&json_rig).expect("valid apriltag_json with rig pose");
+    assert_eq!(parsed_rig["robot_pose"]["valid"], true);
+    assert_eq!(parsed_rig["robot_pose"]["frame"], "rig");
+    let rig_t = mp_rig
+        .pose
+        .reference_from_rig
+        .expect("reference_from_rig")
+        .translation;
+    let tr_rig = parsed_rig["robot_pose"]["translation"].as_array().unwrap();
+    assert!((tr_rig[0].as_f64().unwrap() - rig_t.x).abs() < 1e-6);
+    assert!((tr_rig[1].as_f64().unwrap() - rig_t.y).abs() < 1e-6);
+    assert!((tr_rig[2].as_f64().unwrap() - rig_t.z).abs() < 1e-6);
+
+    // 3. Backwards-compat: 2-input export.apriltag_json (camera_pose unwired) omits robot_pose.
+    let (_dets_compat, _mp_compat, json_compat) = run_localization(false, false, false);
+    let parsed_compat: serde_json::Value =
+        serde_json::from_str(&json_compat).expect("valid backwards-compat json");
+    assert!(
+        parsed_compat.get("robot_pose").is_none(),
+        "unwired camera_pose must omit robot_pose: {parsed_compat}"
+    );
+    assert!(!parsed_compat["detections"].as_array().unwrap().is_empty());
+}

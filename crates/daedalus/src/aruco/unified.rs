@@ -1221,12 +1221,30 @@ fn finite_f32(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 
+#[inline]
+fn finite_f64(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 /// Formats `detections` and optional `poses` as a compact valid JSON string
 /// suitable for scalar `str` IPC peeking over stock `daedalusd`.
 pub fn format_apriltag_json(detections: &Detections, poses: Option<&TagPoses>) -> String {
+    format_apriltag_json_with_camera_pose(detections, poses, None)
+}
+
+/// Formats `detections`, optional `poses`, and optional `camera_pose` as a
+/// compact valid JSON string suitable for scalar `str` IPC peeking over stock
+/// `daedalusd`. When `camera_pose` is `Some`, emits a `"robot_pose"` object;
+/// when `None`, omits `"robot_pose"` for backwards compatibility.
+pub fn format_apriltag_json_with_camera_pose(
+    detections: &Detections,
+    poses: Option<&TagPoses>,
+    camera_pose: Option<&MultiTagPose>,
+) -> String {
     let det_count = detections.detections.items.len();
     let pose_count = poses.map_or(0, |p| p.poses.items.len());
-    let mut out = String::with_capacity(96 + det_count * 128 + pose_count * 128);
+    let extra = if camera_pose.is_some() { 256 } else { 0 };
+    let mut out = String::with_capacity(96 + det_count * 128 + pose_count * 128 + extra);
 
     let family = if !detections.family.is_empty() {
         detections.family.as_str()
@@ -1296,21 +1314,81 @@ pub fn format_apriltag_json(detections: &Detections, poses: Option<&TagPoses>) -
             );
         }
     }
-    out.push_str("]}");
+    out.push(']');
+
+    if let Some(mp) = camera_pose {
+        out.push_str(",\"robot_pose\":");
+        if mp.pose.valid {
+            let (frame_name, se3) = match mp.pose.reference_from_rig {
+                Some(rig) => ("rig", rig),
+                None => ("camera", mp.pose.reference_from_camera),
+            };
+            let q = eidos_calibration::se3_quaternion(&se3);
+            let tx = finite_f64(se3.translation.x);
+            let ty = finite_f64(se3.translation.y);
+            let tz = finite_f64(se3.translation.z);
+            let qw = finite_f64(q.w);
+            let qx = finite_f64(q.x);
+            let qy = finite_f64(q.y);
+            let qz = finite_f64(q.z);
+            let rms_px = finite_f64(mp.pose.rms_px);
+            let ambiguity = finite_f64(mp.pose.ambiguity);
+            let _ = write!(
+                out,
+                "{{\"valid\":true,\"frame\":\"{}\",\"translation\":[{},{},{}],\"quat\":[{},{},{},{}],\"rms_px\":{},\"ambiguity\":{},\"inlier_tags\":{},\"inlier_ids\":[",
+                frame_name, tx, ty, tz, qw, qx, qy, qz, rms_px, ambiguity, mp.pose.inlier_tags,
+            );
+            let mut first = true;
+            for tag in &mp.pose.tags {
+                if tag.inlier {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    let _ = write!(out, "{}", tag.id);
+                }
+            }
+            out.push_str("],\"outlier_ids\":[");
+            let mut first = true;
+            for tag in &mp.pose.tags {
+                if !tag.inlier {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    let _ = write!(out, "{}", tag.id);
+                }
+            }
+            out.push_str("]}");
+        } else {
+            let _ = write!(
+                out,
+                "{{\"valid\":false,\"status\":\"{}\",\"inlier_tags\":0}}",
+                mp.pose.status.name(),
+            );
+        }
+    }
+
+    out.push('}');
     out
 }
 
-/// Exports AprilTag/ArUco detections and optional 6-DOF poses as a compact
-/// JSON string (`str`), natively peekable over stock `daedalusd` IPC.
+/// Exports AprilTag/ArUco detections, optional 6-DOF tag poses, and optional
+/// multi-tag camera/rig localization pose as a compact JSON string (`str`),
+/// natively peekable over stock `daedalusd` IPC.
 #[node(
     id = "eidos:export.apriltag_json",
-    summary = "Exports AprilTag/ArUco detections and optional 6-DOF poses as a compact JSON string",
-    inputs("detections", "poses"),
+    summary = "Exports AprilTag/ArUco detections, optional 6-DOF poses, and optional multi-tag camera/rig pose as a compact JSON string",
+    inputs("detections", "poses", "camera_pose"),
     outputs("json"),
     shareable
 )]
-pub fn apriltag_json(detections: &Detections, poses: Option<&TagPoses>) -> String {
-    format_apriltag_json(detections, poses)
+pub fn apriltag_json(
+    detections: &Detections,
+    poses: Option<&TagPoses>,
+    camera_pose: Option<&MultiTagPose>,
+) -> String {
+    format_apriltag_json_with_camera_pose(detections, poses, camera_pose)
 }
 
 #[cfg(test)]
@@ -1367,9 +1445,13 @@ mod tests {
         poses.reprojection_errors.push(0.21);
         poses.ambiguities.push(0.04);
 
-        let json = apriltag_json(&detections, Some(&poses));
+        let json = apriltag_json(&detections, Some(&poses), None);
         let parsed: serde_json::Value =
             serde_json::from_str(&json).expect("output must be valid JSON");
+        assert!(
+            parsed.get("robot_pose").is_none(),
+            "camera_pose = None must omit robot_pose"
+        );
         assert_eq!(parsed["timestamp_ns"], 987_654_321_012_u64);
         assert_eq!(parsed["sequence"], 4_242);
         assert_eq!(parsed["frame_width"], 640);
@@ -1396,10 +1478,138 @@ mod tests {
 
         // Fallback to integer corners & empty poses when poses = None.
         detections.subpixel.items.clear();
-        let json_no_pose = apriltag_json(&detections, None);
+        let json_no_pose = apriltag_json(&detections, None, None);
         let parsed2: serde_json::Value =
             serde_json::from_str(&json_no_pose).expect("valid JSON without poses");
         assert_eq!(parsed2["detections"][0]["corners"][0][0], 10.0);
         assert_eq!(parsed2["poses"].as_array().unwrap().len(), 0);
+        assert!(parsed2.get("robot_pose").is_none());
+
+        // Valid multi-tag pose (camera frame, then rig frame).
+        let id_rot = RotationMatrix3 {
+            m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        };
+        let id_se3 = Se3Transform {
+            rotation: id_rot,
+            translation: Translation3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        };
+        let dummy_single = SquarePoseSolution {
+            best: PoseCandidate {
+                camera_from_object: id_se3,
+                rms_px: 0.0,
+            },
+            alternative: None,
+            ambiguity: 0.0,
+        };
+        let cam_se3 = Se3Transform {
+            rotation: id_rot,
+            translation: Translation3 {
+                x: 1.25,
+                y: -0.5,
+                z: 0.75,
+            },
+        };
+        let rig_se3 = Se3Transform {
+            rotation: id_rot,
+            translation: Translation3 {
+                x: 2.0,
+                y: 3.0,
+                z: 0.25,
+            },
+        };
+        let mut mp = MultiTagPose::default();
+        mp.pose.status = CalibrationStatus::Calibrated;
+        mp.pose.valid = true;
+        mp.pose.reference_from_camera = cam_se3;
+        mp.pose.reference_from_rig = None;
+        mp.pose.rms_px = 0.42;
+        mp.pose.ambiguity = 0.07;
+        mp.pose.inlier_tags = 2;
+        mp.pose.tags.push(eidos_calibration::MultiTagTagPose {
+            id: 7,
+            single: dummy_single,
+            camera_from_tag: id_se3,
+            rms_px: 0.3,
+            inlier: true,
+        });
+        mp.pose.tags.push(eidos_calibration::MultiTagTagPose {
+            id: 11,
+            single: dummy_single,
+            camera_from_tag: id_se3,
+            rms_px: 8.5,
+            inlier: false,
+        });
+        mp.pose.tags.push(eidos_calibration::MultiTagTagPose {
+            id: 12,
+            single: dummy_single,
+            camera_from_tag: id_se3,
+            rms_px: 0.5,
+            inlier: true,
+        });
+        let parsed_cam: serde_json::Value =
+            serde_json::from_str(&apriltag_json(&detections, Some(&poses), Some(&mp)))
+                .expect("valid JSON with camera robot_pose");
+        let rp = &parsed_cam["robot_pose"];
+        assert_eq!(rp["valid"], true);
+        assert_eq!(rp["frame"], "camera");
+        let rp_t: Vec<f64> = rp["translation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        assert_eq!(rp_t, vec![1.25, -0.5, 0.75]);
+        let rp_q: Vec<f64> = rp["quat"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        assert_eq!(rp_q, vec![1.0, 0.0, 0.0, 0.0]);
+        assert!((rp["rms_px"].as_f64().unwrap() - 0.42).abs() < 1e-9);
+        assert!((rp["ambiguity"].as_f64().unwrap() - 0.07).abs() < 1e-9);
+        assert_eq!(rp["inlier_tags"], 2);
+        assert_eq!(rp["inlier_ids"], serde_json::json!([7, 12]));
+        assert_eq!(rp["outlier_ids"], serde_json::json!([11]));
+
+        // Prefer reference_from_rig with frame = "rig" when present.
+        mp.pose.reference_from_rig = Some(rig_se3);
+        let parsed_rig: serde_json::Value =
+            serde_json::from_str(&apriltag_json(&detections, Some(&poses), Some(&mp)))
+                .expect("valid JSON with rig robot_pose");
+        assert_eq!(parsed_rig["robot_pose"]["frame"], "rig");
+        let rig_t: Vec<f64> = parsed_rig["robot_pose"]["translation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        assert_eq!(rig_t, vec![2.0, 3.0, 0.25]);
+
+        // Invalid multi-tag pose emits status + valid: false + inlier_tags: 0.
+        for (status, name) in [
+            (CalibrationStatus::Calibrated, "calibrated"),
+            (CalibrationStatus::Uncalibrated, "uncalibrated"),
+            (CalibrationStatus::ImageSizeMismatch, "image_size_mismatch"),
+        ] {
+            let mut inv = MultiTagPose::default();
+            inv.pose.valid = false;
+            inv.pose.status = status;
+            let parsed_inv: serde_json::Value =
+                serde_json::from_str(&apriltag_json(&detections, None, Some(&inv)))
+                    .expect("valid JSON with invalid robot_pose");
+            assert_eq!(
+                parsed_inv["robot_pose"],
+                serde_json::json!({
+                    "valid": false,
+                    "status": name,
+                    "inlier_tags": 0,
+                })
+            );
+        }
     }
 }

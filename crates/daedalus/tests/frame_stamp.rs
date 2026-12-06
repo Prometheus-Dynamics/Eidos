@@ -112,6 +112,7 @@ fn staged_detections_and_poses_carry_their_frames_stamp() {
     let json: serde_json::Value = serde_json::from_str(&eidos_daedalus::aruco::apriltag_json(
         &detections,
         Some(&poses),
+        None,
     ))
     .expect("valid JSON");
     assert_eq!(json["timestamp_ns"], TIMESTAMP_NS, "{json}");

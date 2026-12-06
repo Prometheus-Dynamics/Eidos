@@ -620,11 +620,16 @@ pub fn multi_tag_pose(
             || Ok(MultiTagPose::default()),
             |out| {
                 out.stamp = stamp;
+                let corners = refined_corners.map(|refined| &refined.corners).or_else(|| {
+                    (!detections.subpixel.items.is_empty()
+                        && detections.subpixel.items.len() == detections.detections.items.len())
+                    .then_some(&detections.subpixel)
+                });
                 built.estimator.apply_into(
                     MultiTagPoseArgs {
                         tags: TagCornersArgs {
                             detections: &detections.detections,
-                            corners: refined_corners.map(|refined| &refined.corners),
+                            corners,
                             calibration: &calibration,
                         },
                         extrinsics: extrinsics.as_ref(),
