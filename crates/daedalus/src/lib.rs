@@ -43,6 +43,7 @@ pub mod faults;
 pub mod feature_tracks;
 pub mod frames;
 pub mod ids;
+pub mod localization;
 pub mod mapping;
 pub mod palette;
 #[cfg(feature = "dylib")]
@@ -102,6 +103,7 @@ pub const STATIC_NODES: &[&NodeRecord] = &[
     &stereo_export::DEPTH_STEREO_NODE,
     &stereo_export::MAP_JSON_NODE,
     &stereo_export::DEPTH_JSON_NODE,
+    &localization::IMU_FUSE_NODE,
 ];
 
 /// Registers the internal zero-cost copy-conversion nodes used when a value
@@ -177,6 +179,13 @@ pub fn register_serializers(serializers: &mut ValueSerializers) {
     reg::<dense::DenseMeshChunks>(serializers, dense::DenseMeshChunks::to_host_value);
     reg::<dense::DenseTransforms>(serializers, dense::DenseTransforms::to_host_value);
     reg::<dense::DenseStatus>(serializers, dense::DenseStatus::to_host_value);
+
+    // Sensor-fused localization types (canonical cross-plugin Lemnos keys).
+    reg::<localization::ImuSample>(serializers, localization::ImuSample::to_host_value);
+    reg::<localization::OrientationSample>(
+        serializers,
+        localization::OrientationSample::to_host_value,
+    );
 }
 
 macro_rules! impl_config_typed {
@@ -213,6 +222,7 @@ impl_config_typed! {
     stereo_export::StereoDepthConfig => "eidos:depth.stereo_config",
     stereo_export::MapJsonConfig => "eidos:export.map_json_config",
     stereo_export::DepthJsonConfig => "eidos:export.depth_json_config",
+    localization::ImuFuseConfig => "eidos:localization.imu_fuse_config",
 }
 
 mod copy_nodes {
@@ -295,6 +305,16 @@ mod copy_nodes {
         "eidos_copy:calibration_view_ids",
         crate::calibration::CalibrationViewIds
     );
+    clone_copy_node!(
+        copy_imu_sample,
+        "eidos_copy:imu_sample",
+        crate::localization::ImuSample
+    );
+    clone_copy_node!(
+        copy_orientation_sample,
+        "eidos_copy:orientation_sample",
+        crate::localization::OrientationSample
+    );
 }
 
 pub(crate) const COPY_NODES: &[&NodeRecord] = &[
@@ -318,4 +338,6 @@ pub(crate) const COPY_NODES: &[&NodeRecord] = &[
     &copy_nodes::COPY_CAMERA_EXTRINSICS_NODE,
     &copy_nodes::COPY_KNOWN_TAG_POSES_NODE,
     &copy_nodes::COPY_CALIBRATION_VIEW_IDS_NODE,
+    &copy_nodes::COPY_IMU_SAMPLE_NODE,
+    &copy_nodes::COPY_ORIENTATION_SAMPLE_NODE,
 ];

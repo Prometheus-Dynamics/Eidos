@@ -1241,9 +1241,24 @@ pub fn format_apriltag_json_with_camera_pose(
     poses: Option<&TagPoses>,
     camera_pose: Option<&MultiTagPose>,
 ) -> String {
+    format_apriltag_json_with_fusion_status(detections, poses, camera_pose, None)
+}
+
+/// Formats `detections`, optional `poses`, optional `camera_pose`, and optional
+/// `fusion_status` (from `eidos:localization.imu_fuse`) as a compact valid JSON
+/// string. When `fusion_status` is `Some` and non-empty, `"robot_pose"` includes
+/// `"source"` and `"imu_fused"`; when `None`, both fields are omitted for
+/// backwards compatibility.
+pub fn format_apriltag_json_with_fusion_status(
+    detections: &Detections,
+    poses: Option<&TagPoses>,
+    camera_pose: Option<&MultiTagPose>,
+    fusion_status: Option<&str>,
+) -> String {
+    let fusion_status = fusion_status.filter(|s| !s.is_empty());
     let det_count = detections.detections.items.len();
     let pose_count = poses.map_or(0, |p| p.poses.items.len());
-    let extra = if camera_pose.is_some() { 256 } else { 0 };
+    let extra = if camera_pose.is_some() { 320 } else { 0 };
     let mut out = String::with_capacity(96 + det_count * 128 + pose_count * 128 + extra);
 
     let family = if !detections.family.is_empty() {
@@ -1359,13 +1374,27 @@ pub fn format_apriltag_json_with_camera_pose(
                     let _ = write!(out, "{}", tag.id);
                 }
             }
-            out.push_str("]}");
+            out.push(']');
+            if let Some(status) = fusion_status {
+                let imu_fused = matches!(status, "vision+imu" | "imu_coast");
+                out.push_str(",\"source\":");
+                push_json_str(&mut out, status);
+                let _ = write!(out, ",\"imu_fused\":{imu_fused}");
+            }
+            out.push('}');
         } else {
             let _ = write!(
                 out,
-                "{{\"valid\":false,\"status\":\"{}\",\"inlier_tags\":0}}",
+                "{{\"valid\":false,\"status\":\"{}\",\"inlier_tags\":0",
                 mp.pose.status.name(),
             );
+            if let Some(status) = fusion_status {
+                let imu_fused = matches!(status, "vision+imu" | "imu_coast");
+                out.push_str(",\"source\":");
+                push_json_str(&mut out, status);
+                let _ = write!(out, ",\"imu_fused\":{imu_fused}");
+            }
+            out.push('}');
         }
     }
 
@@ -1373,13 +1402,13 @@ pub fn format_apriltag_json_with_camera_pose(
     out
 }
 
-/// Exports AprilTag/ArUco detections, optional 6-DOF tag poses, and optional
-/// multi-tag camera/rig localization pose as a compact JSON string (`str`),
-/// natively peekable over stock `daedalusd` IPC.
+/// Exports AprilTag/ArUco detections, optional 6-DOF tag poses, optional
+/// multi-tag camera/rig localization pose, and optional IMU fusion status as a
+/// compact JSON string (`str`), natively peekable over stock `daedalusd` IPC.
 #[node(
     id = "eidos:export.apriltag_json",
     summary = "Exports AprilTag/ArUco detections, optional 6-DOF poses, and optional multi-tag camera/rig pose as a compact JSON string",
-    inputs("detections", "poses", "camera_pose"),
+    inputs("detections", "poses", "camera_pose", "fusion_status"),
     outputs("json"),
     shareable
 )]
@@ -1387,8 +1416,14 @@ pub fn apriltag_json(
     detections: &Detections,
     poses: Option<&TagPoses>,
     camera_pose: Option<&MultiTagPose>,
+    fusion_status: Option<&String>,
 ) -> String {
-    format_apriltag_json_with_camera_pose(detections, poses, camera_pose)
+    format_apriltag_json_with_fusion_status(
+        detections,
+        poses,
+        camera_pose,
+        fusion_status.map(String::as_str),
+    )
 }
 
 #[cfg(test)]
@@ -1445,7 +1480,7 @@ mod tests {
         poses.reprojection_errors.push(0.21);
         poses.ambiguities.push(0.04);
 
-        let json = apriltag_json(&detections, Some(&poses), None);
+        let json = apriltag_json(&detections, Some(&poses), None, None);
         let parsed: serde_json::Value =
             serde_json::from_str(&json).expect("output must be valid JSON");
         assert!(
@@ -1478,7 +1513,7 @@ mod tests {
 
         // Fallback to integer corners & empty poses when poses = None.
         detections.subpixel.items.clear();
-        let json_no_pose = apriltag_json(&detections, None, None);
+        let json_no_pose = apriltag_json(&detections, None, None, None);
         let parsed2: serde_json::Value =
             serde_json::from_str(&json_no_pose).expect("valid JSON without poses");
         assert_eq!(parsed2["detections"][0]["corners"][0][0], 10.0);
@@ -1551,7 +1586,7 @@ mod tests {
             inlier: true,
         });
         let parsed_cam: serde_json::Value =
-            serde_json::from_str(&apriltag_json(&detections, Some(&poses), Some(&mp)))
+            serde_json::from_str(&apriltag_json(&detections, Some(&poses), Some(&mp), None))
                 .expect("valid JSON with camera robot_pose");
         let rp = &parsed_cam["robot_pose"];
         assert_eq!(rp["valid"], true);
@@ -1579,7 +1614,7 @@ mod tests {
         // Prefer reference_from_rig with frame = "rig" when present.
         mp.pose.reference_from_rig = Some(rig_se3);
         let parsed_rig: serde_json::Value =
-            serde_json::from_str(&apriltag_json(&detections, Some(&poses), Some(&mp)))
+            serde_json::from_str(&apriltag_json(&detections, Some(&poses), Some(&mp), None))
                 .expect("valid JSON with rig robot_pose");
         assert_eq!(parsed_rig["robot_pose"]["frame"], "rig");
         let rig_t: Vec<f64> = parsed_rig["robot_pose"]["translation"]
@@ -1600,7 +1635,7 @@ mod tests {
             inv.pose.valid = false;
             inv.pose.status = status;
             let parsed_inv: serde_json::Value =
-                serde_json::from_str(&apriltag_json(&detections, None, Some(&inv)))
+                serde_json::from_str(&apriltag_json(&detections, None, Some(&inv), None))
                     .expect("valid JSON with invalid robot_pose");
             assert_eq!(
                 parsed_inv["robot_pose"],

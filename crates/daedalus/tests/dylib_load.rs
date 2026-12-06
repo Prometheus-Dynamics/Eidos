@@ -1635,3 +1635,114 @@ fn styx_fixture_live_map_and_dense_map_plan_and_run_without_pyramid_copy() {
     let status: eidos_daedalus::dense::DenseStatus = take_wire_required(&mut host, "dense_status");
     assert_eq!(status.t_ns, 1_000_000);
 }
+
+#[test]
+#[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
+fn localization_imu_fuse_and_apriltag_json_cross_cdylib_boundary() {
+    use eidos_daedalus::localization::{ImuSample, OrientationSample};
+
+    fn feed_wire<T: WireForm>(host: &mut LoadedHost, port: &str, value: &T) {
+        let mut buf = vec![0u8; value.cell_len()];
+        let n = value.write_cell(&mut buf);
+        assert_eq!(n, buf.len());
+        host.host()
+            .feed_shared(port, Arc::from(buf))
+            .unwrap_or_else(|e| panic!("feed {port}: {e:?}"));
+    }
+
+    let path = build_plugin();
+    let mut loader = Loader::new();
+    let plugin = Arc::new(
+        loader
+            .open(&path)
+            .unwrap_or_else(|error| panic!("load {}: {error}", path.display())),
+    );
+
+    let mut b = common::TestGraph::new();
+    b.host_input("detections", Detections::KEY.as_str(), false);
+    b.host_input("camera_pose", MultiTagPose::KEY.as_str(), false);
+    b.host_input("imu", ImuSample::KEY.as_str(), false);
+    b.host_input("orientation", OrientationSample::KEY.as_str(), false);
+
+    b.add_node(eidos_daedalus::ids::LOCALIZATION_IMU_FUSE, "fuse");
+    b.from_host("camera_pose", "fuse", "camera_pose");
+    b.from_host("imu", "fuse", "imu");
+    b.from_host("orientation", "fuse", "orientation");
+
+    b.add_node(eidos_daedalus::ids::APRILTAG_JSON, "export");
+    b.from_host("detections", "export", "detections");
+    b.connect("fuse", "fused_pose", "export", "camera_pose");
+    b.connect("fuse", "status", "export", "fusion_status");
+
+    b.to_host("export", "json", "json");
+    b.to_host("fuse", "status", "status");
+
+    let planned = plan_on_plugins(&[&plugin], b.build(), false)
+        .unwrap_or_else(|e| panic!("plan localization.imu_fuse -> apriltag_json: {e}"));
+    let mut host = LoadedHost::load(planned, LoadOptions::default()).expect("load plugin host");
+
+    let dets = Detections::default();
+    let mut pose = MultiTagPose::default();
+    pose.stamp.timestamp_ns = 1_000_000_000;
+    pose.pose.status = eidos_calibration::CalibrationStatus::Calibrated;
+    pose.pose.valid = true;
+    pose.pose.inlier_tags = 2;
+    pose.pose.reference_from_camera.translation.x = 2.0;
+
+    let imu = ImuSample {
+        timestamp_ns: 1_000_000_000,
+        az: 9.81,
+        valid: true,
+        ..ImuSample::default()
+    };
+    let orient = OrientationSample {
+        timestamp_ns: 1_000_000_000,
+        qw: 1.0,
+        valid: true,
+        ..OrientationSample::default()
+    };
+
+    feed_wire(&mut host, "detections", &dets);
+    feed_wire(&mut host, "camera_pose", &pose);
+    feed_wire(&mut host, "imu", &imu);
+    feed_wire(&mut host, "orientation", &orient);
+    let report = host.step().expect("step 1");
+    assert_eq!(report.faults, 0, "{report:?}");
+
+    let status1: String = take_wire_required(&mut host, "status");
+    assert_eq!(status1, "vision+imu");
+    let json1_str: String = take_wire_required(&mut host, "json");
+    let json1: serde_json::Value = serde_json::from_str(&json1_str).expect("valid json");
+    assert_eq!(json1["robot_pose"]["valid"], true);
+    assert_eq!(json1["robot_pose"]["source"], "vision+imu");
+    assert_eq!(json1["robot_pose"]["imu_fused"], true);
+
+    // Tick 2: visual dropout at +100 ms -> coasting across cdylib boundary.
+    let mut inv_pose = MultiTagPose::default();
+    inv_pose.stamp.timestamp_ns = 1_100_000_000;
+    inv_pose.pose.valid = false;
+    let orient2 = OrientationSample {
+        timestamp_ns: 1_100_000_000,
+        qw: 1.0,
+        valid: true,
+        ..OrientationSample::default()
+    };
+    let imu2 = ImuSample {
+        timestamp_ns: 1_100_000_000,
+        ..imu
+    };
+    feed_wire(&mut host, "detections", &dets);
+    feed_wire(&mut host, "camera_pose", &inv_pose);
+    feed_wire(&mut host, "imu", &imu2);
+    feed_wire(&mut host, "orientation", &orient2);
+    let report2 = host.step().expect("step 2");
+    assert_eq!(report2.faults, 0, "{report2:?}");
+
+    let status2: String = take_wire_required(&mut host, "status");
+    assert_eq!(status2, "imu_coast");
+    let json2_str: String = take_wire_required(&mut host, "json");
+    let json2: serde_json::Value = serde_json::from_str(&json2_str).expect("valid json");
+    assert_eq!(json2["robot_pose"]["valid"], true);
+    assert_eq!(json2["robot_pose"]["source"], "imu_coast");
+    assert_eq!(json2["robot_pose"]["imu_fused"], true);
+}

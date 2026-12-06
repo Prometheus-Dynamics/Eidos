@@ -40,6 +40,7 @@ pub const DENSE_MAP: &str = "eidos:dense.map";
 pub const DEPTH_STEREO: &str = "eidos:depth.stereo";
 pub const MAP_JSON: &str = "eidos:export.map_json";
 pub const DEPTH_JSON: &str = "eidos:export.depth_json";
+pub const LOCALIZATION_IMU_FUSE: &str = "eidos:localization.imu_fuse";
 
 /// Every id above.
 pub const ALL: &[&str] = &[
@@ -78,4 +79,5 @@ pub const ALL: &[&str] = &[
     DEPTH_STEREO,
     MAP_JSON,
     DEPTH_JSON,
+    LOCALIZATION_IMU_FUSE,
 ];

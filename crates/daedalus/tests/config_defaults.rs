@@ -265,6 +265,16 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "min_side",
         ],
     ),
+    (
+        ids::LOCALIZATION_IMU_FUSE,
+        &[
+            "max_coast_ms",
+            "max_tilt_err_deg",
+            "rot_alpha",
+            "pos_alpha",
+            "reject_flips",
+        ],
+    ),
 ];
 
 fn all_config_ports(decl: &daedalus_registry::NodeDecl) -> Vec<&PortDecl> {

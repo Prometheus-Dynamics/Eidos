@@ -83,7 +83,8 @@ pub(crate) use unified::OverlayFramePool;
 pub use unified::{
     APRILTAG_JSON_NODE, APRILTAG_POSE_NODE, AprilTagPoseConfig, AprilTagPoseState,
     TAG_OVERLAY_NODE, TagOverlayConfig, TagOverlayState, apriltag_json, apriltag_pose,
-    format_apriltag_json, tag_overlay,
+    format_apriltag_json, format_apriltag_json_with_camera_pose,
+    format_apriltag_json_with_fusion_status, tag_overlay,
 };
 
 /// Full node ids of the ArUco stage nodes (and every other hand-written

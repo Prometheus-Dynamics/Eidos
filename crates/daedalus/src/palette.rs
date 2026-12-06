@@ -119,6 +119,7 @@ const ENTRIES: &[Entry] = &[
         "Sim(3) pose graph",
         "estimation",
     ),
+    node("localization.imu_fuse", "IMU pose fusion", "estimation"),
     // Colour.
     node("color.adjust", "Colour adjust", "color"),
     node("color.alpha_premultiply", "Alpha premultiply", "color"),

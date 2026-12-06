@@ -113,6 +113,7 @@ fn staged_detections_and_poses_carry_their_frames_stamp() {
         &detections,
         Some(&poses),
         None,
+        None,
     ))
     .expect("valid JSON");
     assert_eq!(json["timestamp_ns"], TIMESTAMP_NS, "{json}");
