@@ -53,7 +53,7 @@ use std::sync::Arc;
 
 use daedalus::host::HostValue;
 use daedalus::prelude::{NodeConfig, Type, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::{Ctx, Fault, Timed};
 use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal, TypeExpr, TypeKey, Typed};
 use eidos_calibration::Point2;
 use eidos_calibration::{
@@ -69,12 +69,13 @@ use crate::aruco::{Dictionary, LevelSource, OverlayFramePool};
 use crate::frames::{StyxFrame, read_frame};
 use crate::mapping::LensSetting;
 use crate::pyramid::PyramidBuilderState;
-use crate::support::{frame_size, node_error};
+use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
     CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty, FLOAT_TYPE, FrameStamp,
     INT_LIST_TYPE, INT_TYPE, KnownTagPoses, Pose3, STRING_TYPE, UncertaintyKind, field, field_def,
     literal_opt_field, pose3_value, prior_value,
 };
+use preview::PreviewScratch;
 use worker::{Finished, SolveWorker};
 
 pub const CALIBRATION_TARGET_TYPE_KEY: &str = "eidos:calibration_target";
@@ -387,6 +388,10 @@ pub struct CalibrationCameraState {
     /// frame and shared with the other stages.
     source: LevelSource,
     preview_pool: OverlayFramePool,
+    preview_scratch: PreviewScratch,
+    view_pool: OutputPool<CalibrationFrameView>,
+    coverage_pool: OutputPool<CalibrationCoverage>,
+    kept_scratch: Vec<KeptJson>,
     /// The frame's half level, from a fixed pool (or the hardware companion
     /// the frame carries): built here, so the frame is read in place. A
     /// pyramid the planner inserted between a camera source of another plugin
@@ -574,14 +579,21 @@ pub fn camera_of(solution: &Solution, width: u32, height: u32) -> CameraCalibrat
 }
 
 pub fn coverage_of(solution_coverage: &eidos_calibration::Coverage) -> CalibrationCoverage {
-    CalibrationCoverage {
-        grid: eidos_calibration::COVERAGE_GRID as u32,
-        cells: solution_coverage.cells,
-        counts: solution_coverage
-            .counts
-            .iter()
-            .map(|row| row.to_vec())
-            .collect(),
+    let mut out = CalibrationCoverage::default();
+    fill_coverage(solution_coverage, &mut out);
+    out
+}
+
+fn fill_coverage(solution_coverage: &eidos_calibration::Coverage, dst: &mut CalibrationCoverage) {
+    let grid = eidos_calibration::COVERAGE_GRID;
+    dst.grid = grid as u32;
+    dst.cells = solution_coverage.cells;
+    if dst.counts.len() != grid {
+        dst.counts.resize_with(grid, Vec::new);
+    }
+    for (row_dst, row_src) in dst.counts.iter_mut().zip(solution_coverage.counts.iter()) {
+        row_dst.clear();
+        row_dst.extend_from_slice(row_src);
     }
 }
 
@@ -725,23 +737,23 @@ fn outline_of(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
         (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
     };
     let mut hull: Vec<[f64; 2]> = Vec::with_capacity(sorted.len() * 2);
-    for pass in 0..2 {
-        let start = hull.len();
-        let iter: Box<dyn Iterator<Item = &[f64; 2]>> = if pass == 0 {
-            Box::new(sorted.iter())
-        } else {
-            Box::new(sorted.iter().rev())
-        };
-        for &p in iter {
-            while hull.len() >= start + 2
-                && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
-            {
-                hull.pop();
-            }
-            hull.push(p);
+    for &p in &sorted {
+        while hull.len() >= 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
+            hull.pop();
         }
-        hull.pop();
+        hull.push(p);
     }
+    hull.pop();
+    let upper_start = hull.len();
+    for &p in sorted.iter().rev() {
+        while hull.len() >= upper_start + 2
+            && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+        {
+            hull.pop();
+        }
+        hull.push(p);
+    }
+    hull.pop();
     hull
 }
 
@@ -845,7 +857,7 @@ struct FrameJson<'a> {
     tilt_spread_deg: f64,
     solving: bool,
     boards: &'a [FoundBoard],
-    kept: Vec<KeptJson>,
+    kept: &'a [KeptJson],
 }
 
 /// One kept view's corners, as `view_json`: [`ViewCorners`] (the detected
@@ -952,11 +964,12 @@ fn json<T: Serialize>(value: &T) -> Result<String, Fault> {
         "result_json",
         "view_json"
     ),
+    metrics(detect_ns = "ns", preview_ns = "ns", views = "count"),
     state(CalibrationCameraState)
 )]
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn calibration_camera(
-    _ctx: &Ctx,
+    ctx: &Ctx,
     frame: &StyxFrame,
     target: Option<CalibrationTarget>,
     prior: Option<CameraPrior>,
@@ -985,9 +998,14 @@ pub fn calibration_camera(
 > {
     let stamp = FrameStamp::of(frame);
     let requested_view = view_id;
-    let pyramid = state.pyramid.build(frame).map_err(node_error)?;
-    let frame = read_frame(pyramid.frame()).map_err(node_error)?;
-    let level1 = pyramid.read_level1().map_err(node_error)?;
+    let input_frame = frame;
+    let pyramid = if target.is_some() {
+        Some(state.pyramid.build(input_frame).map_err(node_error)?)
+    } else {
+        None
+    };
+    let active_frame = pyramid.as_ref().map_or(input_frame, |p| p.frame());
+    let frame = read_frame(active_frame).map_err(node_error)?;
     let frame_ref = frame.frame_ref();
     let (width, height) = frame_size(&frame_ref);
     let solve_now = changed(solve, &mut state.solve_seen);
@@ -1020,6 +1038,10 @@ pub fn calibration_camera(
         generation,
         worker,
         preview_pool,
+        preview_scratch,
+        view_pool,
+        coverage_pool,
+        kept_scratch,
         solution: last_solution,
         ..
     } = state;
@@ -1037,35 +1059,54 @@ pub fn calibration_camera(
         CaptureMode::Auto => true,
         CaptureMode::Manual => capture_now,
     };
-    let (view, boards) = match detector.as_mut() {
-        None => (
-            CalibrationFrameView {
-                stamp,
-                reason: Some("no_target".to_owned()),
-                ..CalibrationFrameView::default()
-            },
-            Vec::new(),
-        ),
-        Some(detector) => {
-            let (level, _) = source
-                .select_pyramid(
-                    &frame,
-                    level1.as_ref(),
-                    pyramid.level1_source(),
-                    None,
-                    1,
-                    true,
-                )
-                .map_err(node_error)?;
-            let found = detector.detect_ref(frame_ref, level).map_err(node_error)?;
-            judge_views(session, &found, keep, stamp)
-        }
-    };
+    let (view_val, boards) =
+        ctx.timed(CalibrationCameraMetric::DetectNs, || -> Result<_, Fault> {
+            Ok(match (detector.as_mut(), pyramid.as_ref()) {
+                (Some(detector), Some(pyramid)) => {
+                    let level1 = pyramid.read_level1().map_err(node_error)?;
+                    let (level, _) = source
+                        .select_pyramid(
+                            &frame,
+                            level1.as_ref(),
+                            pyramid.level1_source(),
+                            None,
+                            1,
+                            true,
+                        )
+                        .map_err(node_error)?;
+                    let found = detector.detect_ref(frame_ref, level).map_err(node_error)?;
+                    judge_views(session, &found, keep, stamp)
+                }
+                _ => (
+                    CalibrationFrameView {
+                        stamp,
+                        reason: Some("no_target".to_owned()),
+                        ..CalibrationFrameView::default()
+                    },
+                    Vec::new(),
+                ),
+            })
+        })?;
 
-    let coverage = coverage_of(&session.coverage());
+    let view = view_pool.fill::<Fault>(
+        || Ok(CalibrationFrameView::default()),
+        |dst| {
+            *dst = view_val;
+            Ok(())
+        },
+    )?;
+    let session_cov = session.coverage();
+    let coverage = coverage_pool.fill::<Fault>(
+        || Ok(CalibrationCoverage::default()),
+        |dst| {
+            fill_coverage(&session_cov, dst);
+            Ok(())
+        },
+    )?;
     let tilt = session.tilt();
     let tilt_spread_deg = finite(tilt.spread_deg).unwrap_or(0.0);
     let views = session.views() as u32;
+    ctx.metric(CalibrationCameraMetric::Views, u64::from(views));
 
     // The solve: a finished one is given now; one asked for starts on the
     // views kept by now, and is given on a later tick.
@@ -1086,7 +1127,7 @@ pub fn calibration_camera(
                 Some(error_report(
                     "the kept views changed while the solve ran (reset, new target or frame size)"
                         .to_owned(),
-                    coverage.clone(),
+                    (*coverage).clone(),
                     w,
                     h,
                 )),
@@ -1099,7 +1140,7 @@ pub fn calibration_camera(
                 *last_solution = Some((*generation, solution));
                 fitted
             }
-            Err(error) => (None, Some(error_report(error, coverage.clone(), w, h))),
+            Err(error) => (None, Some(error_report(error, (*coverage).clone(), w, h))),
         },
     };
     let solving = worker.busy();
@@ -1126,14 +1167,20 @@ pub fn calibration_camera(
     };
 
     let preview = if config.preview {
-        Some(preview::draw_boards(
-            preview_pool,
-            pyramid.frame(),
-            &boards,
-        )?)
+        Some(ctx.timed(CalibrationCameraMetric::PreviewNs, || {
+            preview::draw_boards(preview_pool, preview_scratch, active_frame, &boards)
+        })?)
     } else {
         None
     };
+    kept_scratch.clear();
+    kept_scratch.extend(session.kept_views().map(|k| KeptJson {
+        view_id: k.view_id,
+        tag: k.tag,
+        corner_count: k.corner_count,
+        tilt_deg: k.tilt_deg,
+        timestamp_ns: k.timestamp_ns,
+    }));
     let frame_json = json(&FrameJson {
         width,
         height,
@@ -1144,16 +1191,7 @@ pub fn calibration_camera(
         tilt_spread_deg,
         solving,
         boards: &boards,
-        kept: session
-            .kept_views()
-            .map(|k| KeptJson {
-                view_id: k.view_id,
-                tag: k.tag,
-                corner_count: k.corner_count,
-                tilt_deg: k.tilt_deg,
-                timestamp_ns: k.timestamp_ns,
-            })
-            .collect(),
+        kept: kept_scratch.as_slice(),
     })?;
     let result_json = match &report {
         Some(report) => Some(json(&ResultJson {
@@ -1163,8 +1201,8 @@ pub fn calibration_camera(
         None => None,
     };
     Ok((
-        Arc::new(view),
-        Arc::new(coverage),
+        view,
+        coverage,
         views,
         tilt_spread_deg,
         solving,

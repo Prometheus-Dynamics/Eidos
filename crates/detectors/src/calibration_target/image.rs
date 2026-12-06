@@ -17,15 +17,19 @@ pub(crate) struct Gray {
 
 impl Gray {
     pub(crate) fn from_luma(luma: BorrowedLuma<'_>) -> Self {
-        let mut pixels = Vec::with_capacity(luma.width() * luma.height());
-        for y in 0..luma.height() {
-            for x in 0..luma.width() {
-                pixels.push(f32::from(luma.at(x, y)));
+        let width = luma.width();
+        let height = luma.height();
+        let mut pixels = vec![0.0f32; width * height];
+        for y in 0..height {
+            let src = &luma.line(y)[..width];
+            let dst = &mut pixels[y * width..(y + 1) * width];
+            for (d, &s) in dst.iter_mut().zip(src) {
+                *d = f32::from(s);
             }
         }
         Self {
-            width: luma.width(),
-            height: luma.height(),
+            width,
+            height,
             pixels,
         }
     }
@@ -57,48 +61,137 @@ impl Gray {
         top * (1.0 - fy) + bottom * fy
     }
 
-    /// Separable Gaussian blur with edge clamping.
-    pub(crate) fn blur(&self, sigma: f64) -> Self {
-        let radius = (3.0 * sigma).ceil().max(1.0) as i64;
+    /// Separable Gaussian blur with edge clamping, writing into reusable
+    /// `horiz` and `out` scratch buffers.
+    fn blur_into(&self, sigma: f64, horiz: &mut Vec<f32>, out: &mut Vec<f32>) {
+        let w = self.width;
+        let h = self.height;
+        let len = w * h;
+        horiz.resize(len, 0.0);
+        out.resize(len, 0.0);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let radius = (3.0 * sigma).ceil().max(1.0) as usize;
         let kernel: Vec<f32> = {
-            let raw: Vec<f64> = (-radius..=radius)
+            let r_i = radius as i64;
+            let raw: Vec<f64> = (-r_i..=r_i)
                 .map(|i| (-((i * i) as f64) / (2.0 * sigma * sigma)).exp())
                 .collect();
             let sum: f64 = raw.iter().sum();
             raw.into_iter().map(|v| (v / sum) as f32).collect()
         };
-        let mut horizontal = Self::filled(self.width, self.height);
-        for y in 0..self.height as i64 {
-            for x in 0..self.width as i64 {
+        let w_center = kernel[radius];
+
+        // Horizontal pass: border pixels clamp; interior pixels use direct
+        // row-slice symmetric tap pairing (no clamping, auto-vectorizable).
+        let x_left_end = radius.min(w);
+        let x_right_start = w.saturating_sub(radius).max(x_left_end);
+        for y in 0..h {
+            let src = &self.pixels[y * w..(y + 1) * w];
+            let dst = &mut horiz[y * w..(y + 1) * w];
+            for x in 0..x_left_end {
                 let mut acc = 0.0f32;
-                for (k, weight) in kernel.iter().enumerate() {
-                    acc += weight * self.get(x + k as i64 - radius, y);
+                let xi = x as isize;
+                let ri = radius as isize;
+                let max_x = (w - 1) as isize;
+                for (k, &weight) in kernel.iter().enumerate() {
+                    let sx = (xi + k as isize - ri).clamp(0, max_x) as usize;
+                    acc += weight * src[sx];
                 }
-                horizontal.pixels[y as usize * self.width + x as usize] = acc;
+                dst[x] = acc;
+            }
+            if x_left_end < x_right_start {
+                let interior = &mut dst[x_left_end..x_right_start];
+                let center = &src[x_left_end..x_right_start];
+                for (d, &c) in interior.iter_mut().zip(center) {
+                    *d = w_center * c;
+                }
+                for d_tap in 1..=radius {
+                    let wt = kernel[radius - d_tap];
+                    let left = &src[(x_left_end - d_tap)..(x_right_start - d_tap)];
+                    let right = &src[(x_left_end + d_tap)..(x_right_start + d_tap)];
+                    for ((d, &l), &r) in interior.iter_mut().zip(left).zip(right) {
+                        *d += wt * (l + r);
+                    }
+                }
+            }
+            for x in x_right_start..w {
+                let mut acc = 0.0f32;
+                let xi = x as isize;
+                let ri = radius as isize;
+                let max_x = (w - 1) as isize;
+                for (k, &weight) in kernel.iter().enumerate() {
+                    let sx = (xi + k as isize - ri).clamp(0, max_x) as usize;
+                    acc += weight * src[sx];
+                }
+                dst[x] = acc;
             }
         }
-        let mut out = Self::filled(self.width, self.height);
-        for y in 0..self.height as i64 {
-            for x in 0..self.width as i64 {
-                let mut acc = 0.0f32;
-                for (k, weight) in kernel.iter().enumerate() {
-                    acc += weight * horizontal.get(x, y + k as i64 - radius);
+
+        // Vertical pass: row-major symmetric tap accumulation over contiguous
+        // horizontal slices (cache-friendly and auto-vectorizes to NEON/SSE/AVX).
+        let max_y = (h - 1) as isize;
+        for y in 0..h {
+            let yi = y as isize;
+            let dst = &mut out[y * w..(y + 1) * w];
+            let center = &horiz[y * w..(y + 1) * w];
+            for (d, &c) in dst.iter_mut().zip(center) {
+                *d = w_center * c;
+            }
+            for d_tap in 1..=radius {
+                let wt = kernel[radius - d_tap];
+                let y_up = (yi - d_tap as isize).clamp(0, max_y) as usize;
+                let y_dn = (yi + d_tap as isize).clamp(0, max_y) as usize;
+                let up = &horiz[y_up * w..(y_up + 1) * w];
+                let dn = &horiz[y_dn * w..(y_dn + 1) * w];
+                for ((d, &u), &v) in dst.iter_mut().zip(up).zip(dn) {
+                    *d += wt * (u + v);
                 }
-                out.pixels[y as usize * self.width + x as usize] = acc;
             }
         }
-        out
+    }
+
+    /// Separable Gaussian blur with edge clamping.
+    pub(crate) fn blur(&self, sigma: f64) -> Self {
+        let mut horiz = Vec::new();
+        let mut out = Vec::new();
+        self.blur_into(sigma, &mut horiz, &mut out);
+        Self {
+            width: self.width,
+            height: self.height,
+            pixels: out,
+        }
     }
 
     /// Central-difference gradient images `(gx, gy)`.
     pub(crate) fn gradients(&self) -> (Self, Self) {
-        let mut gx = Self::filled(self.width, self.height);
-        let mut gy = Self::filled(self.width, self.height);
-        for y in 0..self.height as i64 {
-            for x in 0..self.width as i64 {
-                let i = y as usize * self.width + x as usize;
-                gx.pixels[i] = 0.5 * (self.get(x + 1, y) - self.get(x - 1, y));
-                gy.pixels[i] = 0.5 * (self.get(x, y + 1) - self.get(x, y - 1));
+        let w = self.width;
+        let h = self.height;
+        let mut gx = Self::filled(w, h);
+        let mut gy = Self::filled(w, h);
+        if w == 0 || h == 0 {
+            return (gx, gy);
+        }
+        let max_x = w - 1;
+        let max_y = h - 1;
+        for y in 0..h {
+            let prev = &self.pixels[y.saturating_sub(1) * w..(y.saturating_sub(1) + 1) * w];
+            let curr = &self.pixels[y * w..(y + 1) * w];
+            let next = &self.pixels[(y + 1).min(max_y) * w..((y + 1).min(max_y) + 1) * w];
+            let gx_row = &mut gx.pixels[y * w..(y + 1) * w];
+            let gy_row = &mut gy.pixels[y * w..(y + 1) * w];
+            gx_row[0] = 0.5 * (curr[1.min(max_x)] - curr[0]);
+            gy_row[0] = 0.5 * (next[0] - prev[0]);
+            if w > 2 {
+                for x in 1..max_x {
+                    gx_row[x] = 0.5 * (curr[x + 1] - curr[x - 1]);
+                    gy_row[x] = 0.5 * (next[x] - prev[x]);
+                }
+            }
+            if max_x > 0 {
+                gx_row[max_x] = 0.5 * (curr[max_x] - curr[max_x - 1]);
+                gy_row[max_x] = 0.5 * (next[max_x] - prev[max_x]);
             }
         }
         (gx, gy)
@@ -109,24 +202,62 @@ impl Gray {
 /// maximised over `sigmas`. Saddles (chessboard corners) are positive; blobs
 /// and straight edges are not.
 pub(crate) fn saddle_response(gray: &Gray, sigmas: &[f64]) -> Vec<f32> {
-    let mut best = vec![f32::MIN; gray.width * gray.height];
+    let w = gray.width;
+    let h = gray.height;
+    let mut best = vec![f32::MIN; w * h];
+    if w == 0 || h == 0 {
+        return best;
+    }
+    let mut horiz = Vec::with_capacity(w * h);
+    let mut smooth = Vec::with_capacity(w * h);
+    let max_x = w - 1;
+    let max_y = h - 1;
     for &sigma in sigmas {
-        let smooth = gray.blur(sigma);
+        gray.blur_into(sigma, &mut horiz, &mut smooth);
         let scale = (sigma * sigma * sigma * sigma) as f32;
-        for y in 0..gray.height as i64 {
-            for x in 0..gray.width as i64 {
-                let c = smooth.get(x, y);
-                let lxx = smooth.get(x + 1, y) - 2.0 * c + smooth.get(x - 1, y);
-                let lyy = smooth.get(x, y + 1) - 2.0 * c + smooth.get(x, y - 1);
-                let lxy = 0.25
-                    * (smooth.get(x + 1, y + 1)
-                        - smooth.get(x + 1, y - 1)
-                        - smooth.get(x - 1, y + 1)
-                        + smooth.get(x - 1, y - 1));
+        for y in 0..h {
+            let y_prev = y.saturating_sub(1);
+            let y_next = (y + 1).min(max_y);
+            let prev = &smooth[y_prev * w..(y_prev + 1) * w];
+            let curr = &smooth[y * w..(y + 1) * w];
+            let next = &smooth[y_next * w..(y_next + 1) * w];
+            let best_row = &mut best[y * w..(y + 1) * w];
+
+            // Left border x = 0
+            {
+                let x_r = 1.min(max_x);
+                let c = curr[0];
+                let lxx = curr[x_r] - 2.0 * c + c;
+                let lyy = next[0] - 2.0 * c + prev[0];
+                let lxy = 0.25 * (next[x_r] - prev[x_r] - next[0] + prev[0]);
                 let response = (lxy * lxy - lxx * lyy) * scale;
-                let slot = &mut best[y as usize * gray.width + x as usize];
-                if response > *slot {
-                    *slot = response;
+                if response > best_row[0] {
+                    best_row[0] = response;
+                }
+            }
+            // Interior x = 1..w-1 (slice-indexed, auto-vectorizable)
+            if w > 2 {
+                for x in 1..max_x {
+                    let c = curr[x];
+                    let lxx = curr[x + 1] - 2.0 * c + curr[x - 1];
+                    let lyy = next[x] - 2.0 * c + prev[x];
+                    let lxy = 0.25 * (next[x + 1] - prev[x + 1] - next[x - 1] + prev[x - 1]);
+                    let response = (lxy * lxy - lxx * lyy) * scale;
+                    if response > best_row[x] {
+                        best_row[x] = response;
+                    }
+                }
+            }
+            // Right border x = w - 1
+            if max_x > 0 {
+                let x_l = max_x - 1;
+                let c = curr[max_x];
+                let lxx = c - 2.0 * c + curr[x_l];
+                let lyy = next[max_x] - 2.0 * c + prev[max_x];
+                let lxy = 0.25 * (next[max_x] - prev[max_x] - next[x_l] + prev[x_l]);
+                let response = (lxy * lxy - lxx * lyy) * scale;
+                if response > best_row[max_x] {
+                    best_row[max_x] = response;
                 }
             }
         }
@@ -196,6 +327,19 @@ pub(crate) fn refine_corner(
     allowed: &dyn Fn(i64, i64) -> bool,
 ) -> Option<RefinedCorner> {
     let sigma = (half as f64 * 0.5).max(1.0);
+    let inv_2s2 = -0.5 / (sigma * sigma);
+    let half_u = half.max(0) as usize;
+    let mut w1d = [0.0f64; 32];
+    let use_lut = half_u < w1d.len();
+    if use_lut {
+        for (d, slot) in w1d[..=half_u].iter_mut().enumerate() {
+            *slot = ((d * d) as f64 * inv_2s2).exp();
+        }
+    }
+    let w = gray.width;
+    let h = gray.height;
+    let w_lim = w as i64 - 1;
+    let h_lim = h as i64 - 1;
     let mut qx = start_x;
     let mut qy = start_y;
     let mut eigen_ratio = 0.0;
@@ -204,26 +348,41 @@ pub(crate) fn refine_corner(
         let cy = qy.round() as i64;
         let (mut a11, mut a12, mut a22) = (0.0f64, 0.0f64, 0.0f64);
         let (mut b1, mut b2) = (0.0f64, 0.0f64);
-        for dy in -half..=half {
-            for dx in -half..=half {
+        let dy_lo = (-half).max(1 - cy);
+        let dy_hi = half.min(h_lim - 1 - cy);
+        let dx_lo = (-half).max(1 - cx);
+        let dx_hi = half.min(w_lim - 1 - cx);
+        for dy in dy_lo..=dy_hi {
+            let py = cy + dy;
+            let py_u = py as usize;
+            let wy_1d = if use_lut {
+                w1d[dy.unsigned_abs() as usize]
+            } else {
+                ((dy * dy) as f64 * inv_2s2).exp()
+            };
+            let prev = &gray.pixels[(py_u - 1) * w..py_u * w];
+            let curr = &gray.pixels[py_u * w..(py_u + 1) * w];
+            let next = &gray.pixels[(py_u + 1) * w..(py_u + 2) * w];
+            let py_f = py as f64;
+            for dx in dx_lo..=dx_hi {
                 let px = cx + dx;
-                let py = cy + dy;
-                if px < 1
-                    || py < 1
-                    || px >= gray.width as i64 - 1
-                    || py >= gray.height as i64 - 1
-                    || !allowed(px, py)
-                {
+                if !allowed(px, py) {
                     continue;
                 }
-                let gx = f64::from(gray.get(px + 1, py) - gray.get(px - 1, py)) * 0.5;
-                let gy = f64::from(gray.get(px, py + 1) - gray.get(px, py - 1)) * 0.5;
-                let weight = (-((dx * dx + dy * dy) as f64) / (2.0 * sigma * sigma)).exp();
+                let px_u = px as usize;
+                let gx = f64::from(curr[px_u + 1] - curr[px_u - 1]) * 0.5;
+                let gy = f64::from(next[px_u] - prev[px_u]) * 0.5;
+                let wx_1d = if use_lut {
+                    w1d[dx.unsigned_abs() as usize]
+                } else {
+                    ((dx * dx) as f64 * inv_2s2).exp()
+                };
+                let weight = wx_1d * wy_1d;
                 let (wx, wy) = (weight * gx, weight * gy);
                 a11 += wx * gx;
                 a12 += wx * gy;
                 a22 += wy * gy;
-                let along = gx * px as f64 + gy * py as f64;
+                let along = gx * px as f64 + gy * py_f;
                 b1 += wx * along;
                 b2 += wy * along;
             }
@@ -499,13 +658,18 @@ pub(crate) fn grid_direction(gx: &Gray, gy: &Gray, x: f64, y: f64, radius: f64) 
             }
             let ix = py as usize * gx.width + px as usize;
             let (ux, uy) = (f64::from(gx.pixels[ix]), f64::from(gy.pixels[ix]));
-            let weight = ux * ux + uy * uy;
+            let ux2 = ux * ux;
+            let uy2 = uy * uy;
+            let weight = ux2 + uy2;
             if weight <= 0.0 {
                 continue;
             }
-            let angle = 4.0 * uy.atan2(ux);
-            sum_c += weight * angle.cos();
-            sum_s += weight * angle.sin();
+            // Algebraic quadruple-angle: weight * cos(4*atan2(uy, ux)) and
+            // weight * sin(4*atan2(uy, ux)) without per-pixel atan2/cos/sin.
+            let diff = ux2 - uy2;
+            let inv_w = 1.0 / weight;
+            sum_c += (diff * diff - 4.0 * ux2 * uy2) * inv_w;
+            sum_s += (4.0 * ux * uy * diff) * inv_w;
             energy += weight;
         }
     }

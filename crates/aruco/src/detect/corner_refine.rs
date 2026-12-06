@@ -1036,10 +1036,13 @@ fn edge_offset_tight3_interior(
     }
     let left = q22[best + 1] - q22[best - 1];
     let right = q22[best + 3] - q22[best + 1];
-    // In i64: a full-contrast edge's second difference (up to 4 * (255 << 22)) does not fit an i32.
-    let denom = (i64::from(left) - 2 * i64::from(peak) + i64::from(right)) as f32;
-    let shift = if denom.abs() > 1.0 {
-        (0.5 * (i64::from(left) - i64::from(right)) as f32 / denom).clamp(-0.5, 0.5)
+    // Shift Q22 -> Q20 (|v| <= 255 << 20) so the second difference
+    // (<= 4 * (255 << 20) = 1.07e9 < i32::MAX) fits an i32 without overflow
+    // and avoids 64-bit int->float software emulation (`__floatdisf`) on 32-bit MCUs.
+    let (l, p, r) = (left >> 2, peak >> 2, right >> 2);
+    let denom = l - 2 * p + r;
+    let shift = if denom != 0 {
+        (0.5 * (l - r) as f32 / denom as f32).clamp(-0.5, 0.5)
     } else {
         0.0
     };
@@ -1382,10 +1385,13 @@ fn peak_from_q22(
     {
         let left = l1 - l0;
         let right = r1 - r0;
-        // In i64: a full-contrast edge's second difference (up to 4 * (255 << 22)) does not fit an i32.
-        let denom = (i64::from(left) - 2 * i64::from(peak) + i64::from(right)) as f32;
-        if denom.abs() > 1.0 {
-            shift = (0.5 * (i64::from(left) - i64::from(right)) as f32 / denom).clamp(-0.5, 0.5);
+        // Shift Q22 -> Q20 (|v| <= 255 << 20) so the second difference
+        // (<= 4 * (255 << 20) = 1.07e9 < i32::MAX) fits an i32 without overflow
+        // and avoids 64-bit int->float software emulation (`__floatdisf`) on 32-bit MCUs.
+        let (l, p, r) = (left >> 2, peak >> 2, right >> 2);
+        let denom = l - 2 * p + r;
+        if denom != 0 {
+            shift = (0.5 * (l - r) as f32 / denom as f32).clamp(-0.5, 0.5);
         }
     }
     Some((

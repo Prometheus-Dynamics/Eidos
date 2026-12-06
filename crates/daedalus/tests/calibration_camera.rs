@@ -958,3 +958,171 @@ fn uncached_frames_give_the_views_of_host_frames() {
     assert!(host.iter().all(|view| view.detected), "{host:?}");
     assert_eq!(views(true), host);
 }
+
+/// Performance benchmark for `calibration.camera` (run with
+/// `cargo test --release -p eidos-daedalus --features simd --test calibration_camera -- --ignored --nocapture`).
+/// Reports AVG / P50 / P90 / P99 / MAX (omitting min) across idle, tags+preview,
+/// and dense 54-corner chessboard+preview workloads.
+#[test]
+#[ignore]
+#[allow(clippy::print_stdout)]
+fn bench_calibration_camera_preview_and_idle() {
+    fn stats(label: &str, samples_ns: &[u64]) {
+        let mut s = samples_ns.to_vec();
+        s.sort_unstable();
+        let n = s.len();
+        let avg = s.iter().sum::<u64>() as f64 / n as f64 / 1e6;
+        let pct = |q: f64| s[((n - 1) as f64 * q).round() as usize] as f64 / 1e6;
+        let max = *s.last().unwrap() as f64 / 1e6;
+        println!(
+            "CALIB_BENCH {label:<34} AVG={avg:.3}ms P50={:.3}ms P90={:.3}ms P99={:.3}ms MAX={max:.3}ms (n={n})",
+            pct(0.50),
+            pct(0.90),
+            pct(0.99),
+        );
+    }
+
+    fn make_chessboard(w: u32, h: u32, cols: u32, rows: u32, shift: usize) -> Arc<FrameLease> {
+        let format = MediaFormat::new(
+            FourCc::R8,
+            Resolution::new(w, h).expect("res"),
+            ColorSpace::Unknown,
+            ColorRange::Full,
+        );
+        let sq_x = cols + 1;
+        let sq_y = rows + 1;
+        let cell = ((w.min(h) as f64 * 0.72) / sq_x.max(sq_y) as f64) as u32;
+        let ox = (w - sq_x * cell) / 2 + (shift as u32 % 11);
+        let oy = (h - sq_y * cell) / 2 + ((shift as u32 * 3) % 9);
+        let mut pixels = vec![220u8; (w * h) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                if x >= ox && x < ox + sq_x * cell && y >= oy && y < oy + sq_y * cell {
+                    let cx = (x - ox) / cell;
+                    let cy = (y - oy) / cell;
+                    if (cx + cy).is_multiple_of(2) {
+                        pixels[(y * w + x) as usize] = 25;
+                    }
+                }
+            }
+        }
+        Arc::new(frame_from_visible_bytes(format, shift as u64 * 33_000_000 + 1, &pixels).unwrap())
+    }
+
+    const WARMUP: usize = 10;
+    const ITERS: usize = 120;
+
+    // 1. Idle (no target, 1280x800, no companion half-level)
+    {
+        let format = MediaFormat::new(
+            FourCc::R8,
+            Resolution::new(1280, 800).unwrap(),
+            ColorSpace::Unknown,
+            ColorRange::Full,
+        );
+        let pixels = vec![128u8; 1280 * 800];
+        let frames: Vec<Arc<FrameLease>> = (0..4)
+            .map(|i| Arc::new(frame_from_visible_bytes(format, i * 33_000_000, &pixels).unwrap()))
+            .collect();
+        let mut state = CalibrationCameraState::default();
+        let cfg = CalibrationConfig {
+            preview: false,
+            ..CalibrationConfig::default()
+        };
+        let mut times = Vec::with_capacity(ITERS);
+        for i in 0..(WARMUP + ITERS) {
+            let t0 = Instant::now();
+            let _ = tick_with(
+                Arc::clone(&frames[i % frames.len()]),
+                None,
+                Commands::default(),
+                None,
+                cfg,
+                &mut state,
+            );
+            if i >= WARMUP {
+                times.push(t0.elapsed().as_nanos() as u64);
+            }
+        }
+        stats("idle_no_target_1280x800", &times);
+    }
+
+    // 2. Tags 640x400 + preview=true (manual mode so views keep judging every frame)
+    {
+        let frames: Vec<Arc<FrameLease>> = (0..8)
+            .map(|i| {
+                Arc::new(common::with_half_level(common::marker_scene(
+                    ArucoDictionaryKind::AprilTag36h11,
+                    &[1, 2, 3],
+                    640,
+                    400,
+                    i * 3,
+                    i as u64 * 33_000_000 + 7,
+                )))
+            })
+            .collect();
+        let mut state = CalibrationCameraState::default();
+        let cfg = CalibrationConfig {
+            capture_mode: CaptureMode::Manual,
+            preview: true,
+            ..CalibrationConfig::default()
+        };
+        let target = Some(tags());
+        let mut times = Vec::with_capacity(ITERS);
+        for i in 0..(WARMUP + ITERS) {
+            let t0 = Instant::now();
+            let out = tick_with(
+                Arc::clone(&frames[i % frames.len()]),
+                target.clone(),
+                Commands::default(),
+                None,
+                cfg,
+                &mut state,
+            );
+            assert!(out.view.detected);
+            assert!(out.preview.is_some());
+            if i >= WARMUP {
+                times.push(t0.elapsed().as_nanos() as u64);
+            }
+        }
+        stats("tags_3_640x400_preview", &times);
+    }
+
+    // 3. Chessboard 9x6 (54 corners) 1280x800 + preview=true
+    {
+        let frames: Vec<Arc<FrameLease>> = (0..4)
+            .map(|i| make_chessboard(1280, 800, 9, 6, i))
+            .collect();
+        let mut state = CalibrationCameraState::default();
+        let cfg = CalibrationConfig {
+            capture_mode: CaptureMode::Manual,
+            preview: true,
+            ..CalibrationConfig::default()
+        };
+        let target = Some(CalibrationTarget {
+            kind: TargetKind::Chessboard,
+            cols: 9,
+            rows: 6,
+            square_m: 0.025,
+            ..CalibrationTarget::default()
+        });
+        let mut times = Vec::with_capacity(ITERS);
+        for i in 0..(WARMUP + ITERS) {
+            let t0 = Instant::now();
+            let out = tick_with(
+                Arc::clone(&frames[i % frames.len()]),
+                target.clone(),
+                Commands::default(),
+                None,
+                cfg,
+                &mut state,
+            );
+            assert!(out.view.detected, "chessboard should be detected");
+            assert!(out.preview.is_some());
+            if i >= WARMUP {
+                times.push(t0.elapsed().as_nanos() as u64);
+            }
+        }
+        stats("chess_9x6_1280x800_preview", &times);
+    }
+}
