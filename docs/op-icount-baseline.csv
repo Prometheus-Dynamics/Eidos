@@ -59,6 +59,8 @@ aarch64-a76,contour.simplify_contours,1280x800,57235
 aarch64-a76,contour.suzuki_abe_ccomp_border_following,1280x800,22600595
 aarch64-a76,contour.suzuki_abe_ccomp_border_following_release_scratch,1280x800,22601147
 aarch64-a76,contour.suzuki_abe_external_border_following,1280x800,1825053
+aarch64-a76,daedalus.catalog_step,1280x800,1214823
+aarch64-a76,daedalus.graph_tick,1280x800,24572029
 aarch64-a76,detectors.aruco_mask_prep,1280x800,5451039
 aarch64-a76,detectors.detect_aruco,1280x800,18153191
 aarch64-a76,detectors.find_candidate_quads,1280x800,3179311

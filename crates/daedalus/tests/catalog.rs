@@ -322,22 +322,18 @@ macro_rules! check_defaults {
 
 #[test]
 fn config_defaults_match_their_port_defaults() {
-    use eidos_daedalus::aruco::{
-        DecodeConfig, MaskPrepConfig, MultiTagPoseConfig, PoseConfig, QuadConfig, RefineConfig,
-        TrackedGroupConfig, ValidateConfig,
-    };
-    use eidos_daedalus::calibration::CalibrationConfig;
-    check_defaults!(
-        MaskPrepConfig,
-        QuadConfig,
-        DecodeConfig,
-        ValidateConfig,
-        RefineConfig,
-        PoseConfig,
-        MultiTagPoseConfig,
-        TrackedGroupConfig,
-        CalibrationConfig,
+    let registry = common::registry();
+    let faults = registry.config_faults();
+    assert!(
+        faults.is_empty(),
+        "registry.config_faults() reported {} fault(s): {faults:#?}",
+        faults.len()
     );
+    // `TrackedGroupConfig` is expanded into group config ports rather than
+    // bound directly to a single node's `config` struct, so check its
+    // `Default` parity explicitly too.
+    use eidos_daedalus::aruco::TrackedGroupConfig;
+    check_defaults!(TrackedGroupConfig);
 }
 
 #[test]
@@ -591,4 +587,103 @@ fn metre_and_pixel_ports_step_finely_and_enums_expose_their_options() {
             "{name} lists its variants"
         );
     }
+}
+
+/// The tracked detector template sets `EdgePolicyDoc::PerTick` on every
+/// conditional/fanned edge that `aruco::group` marks `PerTick`, so skipped
+/// optional stages cannot leak stale values into a later tick.
+#[test]
+fn tracked_template_sets_per_tick_on_fanned_stage_edges() {
+    use daedalus::layers::graph::EdgePolicyDoc;
+    use eidos_daedalus::templates::{TrackedDetectorTemplate, tracked_detector_graph};
+
+    let graph = tracked_detector_graph(&TrackedDetectorTemplate::new(Dictionary::AprilTag36h11, 8))
+        .expect("tracked template");
+
+    let expected: &[(&str, &str)] = &[
+        ("windows", "windows"),
+        ("fine_windows", "windows"),
+        ("fine_windows", "full_frame"),
+        ("loss", "windows"),
+        ("update", "full_frame"),
+        ("second_windows", "windows"),
+        ("second_fine_windows", "windows"),
+        ("second_fine_windows", "detections"),
+        ("second_decode", "quads"),
+        ("second_refine", "detections"),
+        ("update", "second_quads"),
+    ];
+
+    for &(alias, port) in expected {
+        let node_idx = graph
+            .nodes
+            .iter()
+            .position(|n| n.label.as_deref() == Some(alias))
+            .unwrap_or_else(|| panic!("missing label {alias}"));
+        let matching: Vec<_> = graph
+            .edges
+            .iter()
+            .filter(|e| e.to.node as usize == node_idx && e.to.port == port)
+            .collect();
+        assert_eq!(matching.len(), 1, "expected 1 edge to {alias}.{port}");
+        assert_eq!(
+            matching[0].policy,
+            EdgePolicyDoc::PerTick,
+            "{alias}.{port} must use EdgePolicyDoc::PerTick"
+        );
+    }
+}
+
+/// B10 node metrics (`decode`, `validate`, `refine`, `apriltag_pose`) are
+/// declared and recorded when `LoadOptions::node_metrics` is enabled.
+#[test]
+fn stage_nodes_emit_b10_node_metrics() {
+    use daedalus::prelude::{Config, LoadOptions, LoadedHost, plan};
+    use daedalus_cpu::CpuBackend;
+    use eidos_daedalus::templates::{DetectorTemplate, detector_graph, ports};
+
+    let registry = common::registry();
+    let body = detector_graph(&DetectorTemplate::apriltag()).expect("detector graph");
+    let planned =
+        plan(&body, &registry, &[&CpuBackend], &Config::default()).expect("plan detector graph");
+    let mut loaded = LoadedHost::load(
+        planned,
+        LoadOptions {
+            node_metrics: true,
+            ..LoadOptions::default()
+        },
+    )
+    .expect("load with node_metrics");
+
+    let frame = Arc::new(common::marker_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        &[0, 1],
+        320,
+        240,
+        0,
+        1,
+    ));
+    common::feed_frame(loaded.host(), ports::FRAME, &frame);
+    let report = loaded.step().expect("step");
+    assert_eq!(report.faults, 0, "step faulted: {report:?}");
+
+    let metrics = loaded.metrics();
+    for expected in [
+        "decode_ns",
+        "decoded",
+        "validate_ns",
+        "kept",
+        "rejected",
+        "refine_ns",
+        "refined",
+    ] {
+        assert!(
+            metrics.iter().any(|m| m.name == expected),
+            "missing B10 metric `{expected}` in {metrics:?}"
+        );
+    }
+    assert!(
+        !loaded.metric_rows().is_empty(),
+        "expected non-empty B10 metric rows after stepping detector_graph"
+    );
 }

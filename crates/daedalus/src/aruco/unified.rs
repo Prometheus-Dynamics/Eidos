@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use daedalus::prelude::{NodeConfig, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::{Ctx, Fault, Timed};
 use eidos_aruco::{
     ArucoMaskPrep, ArucoQuads, CalibrationStatus, CameraCalibrationF32, CandidateQuadFinder,
     CompactRunImage, CornerRefineCornersArgs, CornerRefiner, DecodeSubpixelQuadsArgs,
@@ -706,11 +706,18 @@ fn quat_xyzw_from_rot_f32(m: &[[f32; 3]; 3]) -> [f32; 4] {
     inputs("frame", "camera", "known_tags", "extrinsics", config = AprilTagPoseConfig),
     outputs("annotated_frame", "detections", "refined_corners", "poses", "solutions", "camera_pose"),
     state(AprilTagPoseState),
+    metrics(
+        detect_ns = "ns",
+        pose_ns = "ns",
+        overlay_ns = "ns",
+        detections = "count",
+        poses = "count"
+    ),
     shareable
 )]
 #[allow(clippy::type_complexity)]
 pub fn apriltag_pose(
-    _ctx: &Ctx,
+    ctx: &Ctx,
     frame: &StyxFrame,
     camera: Option<&CameraCalibration>,
     known_tags: Option<&KnownTagPoses>,
@@ -788,9 +795,10 @@ pub fn apriltag_pose(
             out,
             marker_cells,
         } => {
-            detector
-                .apply_frame_into_with_executor(frame_ref, out, &exec)
-                .map_err(node_error)?;
+            ctx.timed(ApriltagPoseMetric::DetectNs, || {
+                detector.apply_frame_into_with_executor(frame_ref, out, &exec)
+            })
+            .map_err(node_error)?;
             let mc = *marker_cells;
             let det = state.detections_pool.fill::<Fault>(
                 || Ok(Detections::default()),
@@ -828,9 +836,10 @@ pub fn apriltag_pose(
             (det, refined)
         }
         DetectorEngine::Untracked(untracked) => {
-            untracked
-                .run_with_executor(frame_ref, &exec)
-                .map_err(node_error)?;
+            ctx.timed(ApriltagPoseMetric::DetectNs, || {
+                untracked.run_with_executor(frame_ref, &exec)
+            })
+            .map_err(node_error)?;
             let mc = untracked.marker_cells();
             let det = state.detections_pool.fill::<Fault>(
                 || Ok(Detections::default()),
@@ -915,14 +924,16 @@ pub fn apriltag_pose(
         (pos, sol)
     } else if config.refine_iterations == 0 && !config.compute_covariance {
         let cal_f32 = CameraCalibrationF32::from_calibration(&cal);
-        estimate_tag_poses_f32_with_executor(
-            &detections.detections,
-            Some(&refined_corners.corners),
-            &cal_f32,
-            tag_size_f32,
-            &exec,
-            &mut state.f32_poses,
-        )
+        ctx.timed(ApriltagPoseMetric::PoseNs, || {
+            estimate_tag_poses_f32_with_executor(
+                &detections.detections,
+                Some(&refined_corners.corners),
+                &cal_f32,
+                tag_size_f32,
+                &exec,
+                &mut state.f32_poses,
+            )
+        })
         .map_err(node_error)?;
         let f32_items = &state.f32_poses;
         let sol = state.solutions_pool.fill::<Fault>(
@@ -1141,34 +1152,41 @@ pub fn apriltag_pose(
 
     // 5. Annotated preview frame (single pass when draw_overlay is enabled and
     //    at least one tag is detected; zero-copy pass-through otherwise).
-    let annotated_frame = if config.draw_overlay && !detections.detections.items.is_empty() {
-        let mut dst = state.frame_pool.acquire(frame_ref).map_err(node_error)?;
-        let style = TagOverlayStyle {
-            draw_corner_indices: config.draw_corner_indices,
-            draw_tag_ids: config.draw_tag_ids,
-            draw_axes: config.draw_axes && calibrated,
-            label_scale: config.label_scale.max(1),
-            axes: PoseAxesStyle {
-                axis_length: config.axis_length_m,
-                head_len: 5,
-                ..PoseAxesStyle::default()
-            },
-            ..TagOverlayStyle::default()
-        };
-        let mut drawer = TagOverlayDrawer::new(style, draw_config_with_thickness(1));
-        drawer
-            .apply(TagOverlayArgs {
-                frame: &mut dst,
-                detections: &detections.detections,
-                refined_corners: Some(&refined_corners.corners),
-                poses: Some(&poses.poses),
-                calibration: calibrated.then_some(cal),
-            })
-            .map_err(node_error)?;
-        state.frame_pool.finish(dst)?
-    } else {
-        frame.clone()
-    };
+    let annotated_frame = ctx.timed(ApriltagPoseMetric::OverlayNs, || {
+        if config.draw_overlay && !detections.detections.items.is_empty() {
+            let mut dst = state.frame_pool.acquire(frame_ref).map_err(node_error)?;
+            let style = TagOverlayStyle {
+                draw_corner_indices: config.draw_corner_indices,
+                draw_tag_ids: config.draw_tag_ids,
+                draw_axes: config.draw_axes && calibrated,
+                label_scale: config.label_scale.max(1),
+                axes: PoseAxesStyle {
+                    axis_length: config.axis_length_m,
+                    head_len: 5,
+                    ..PoseAxesStyle::default()
+                },
+                ..TagOverlayStyle::default()
+            };
+            let mut drawer = TagOverlayDrawer::new(style, draw_config_with_thickness(1));
+            drawer
+                .apply(TagOverlayArgs {
+                    frame: &mut dst,
+                    detections: &detections.detections,
+                    refined_corners: Some(&refined_corners.corners),
+                    poses: Some(&poses.poses),
+                    calibration: calibrated.then_some(cal),
+                })
+                .map_err(node_error)?;
+            state.frame_pool.finish(dst)
+        } else {
+            Ok(frame.clone())
+        }
+    })?;
+    ctx.metric(
+        ApriltagPoseMetric::Detections,
+        detections.detections.items.len() as u64,
+    );
+    ctx.metric(ApriltagPoseMetric::Poses, poses.poses.items.len() as u64);
 
     Ok((
         annotated_frame,

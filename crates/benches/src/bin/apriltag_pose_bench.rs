@@ -378,12 +378,10 @@ fn bench_host(
             .host()
             .take_value("poses")
             .map_err(|e| format!("{e:?}"))?
+            && let Some(bytes) = val.bytes()
+            && let Some(poses) = TagPoses::read_cell(bytes)
         {
-            if let Some(bytes) = val.bytes()
-                && let Some(poses) = TagPoses::read_cell(bytes)
-            {
-                total_poses += poses.poses.items.len();
-            }
+            total_poses += poses.poses.items.len();
         }
         if drain_overlay {
             let _ = host
@@ -586,14 +584,12 @@ fn main() -> Result<(), BoxError> {
                     host.host()
                         .take_value("refined_corners")
                         .map_err(|e| format!("{e:?}"))?,
-                ) {
-                    if let (Some(db), Some(rb)) = (dv.bytes(), rv.bytes())
-                        && let (Some(d), Some(r)) =
-                            (Detections::read_cell(db), RefinedCorners::read_cell(rb))
-                    {
-                        dets.push(d.detections);
-                        refs.push(r);
-                    }
+                ) && let (Some(db), Some(rb)) = (dv.bytes(), rv.bytes())
+                    && let (Some(d), Some(r)) =
+                        (Detections::read_cell(db), RefinedCorners::read_cell(rb))
+                {
+                    dets.push(d.detections);
+                    refs.push(r);
                 }
             }
             sample_dets.insert(name, (dets, refs));

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use daedalus::prelude::{NodeConfig, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::{Ctx, Fault, Timed};
 use eidos_aruco::{
     CornerRefineArgs, CornerRefineCornersArgs, CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs,
     DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
@@ -242,6 +242,7 @@ pub struct DecodeState {
     inputs("frame", "quads", config = DecodeConfig),
     outputs("detections"),
     state(DecodeState),
+    metrics(decode_ns = "ns", decoded = "count"),
     shareable
 )]
 pub fn decode(
@@ -257,48 +258,51 @@ pub fn decode(
     check_frame(ctx, frame, quads.frame_width, quads.frame_height)?;
     let DecodeState { stage, outputs } = state;
     let decoder = stage.get(config, DecodeConfig::decoder);
-    let out = outputs
-        .fill(
-            || Ok(Detections::default()),
-            |out| {
-                out.stamp = stamp;
-                out.frame_width = quads.frame_width;
-                out.frame_height = quads.frame_height;
-                out.marker_cells = decoder.marker_cells();
-                out.family.clear();
-                out.family.push_str(config.dictionary.as_str());
-                let res = match quads.subpixel_corners() {
-                    Some(subpixel) => decoder.apply_subpixel_into(
-                        DecodeSubpixelQuadsArgs {
-                            frame,
-                            quads: subpixel,
-                        },
-                        &mut out.detections,
-                        &mut out.subpixel,
-                    ),
-                    None => {
-                        out.subpixel.items.clear();
-                        decoder.apply_into(
-                            DecodeQuadsArgs {
+    let out = ctx
+        .timed(DecodeMetric::DecodeNs, || {
+            outputs.fill(
+                || Ok(Detections::default()),
+                |out| {
+                    out.stamp = stamp;
+                    out.frame_width = quads.frame_width;
+                    out.frame_height = quads.frame_height;
+                    out.marker_cells = decoder.marker_cells();
+                    out.family.clear();
+                    out.family.push_str(config.dictionary.as_str());
+                    let res = match quads.subpixel_corners() {
+                        Some(subpixel) => decoder.apply_subpixel_into(
+                            DecodeSubpixelQuadsArgs {
                                 frame,
-                                quads: &quads.quads,
+                                quads: subpixel,
                             },
                             &mut out.detections,
-                        )
+                            &mut out.subpixel,
+                        ),
+                        None => {
+                            out.subpixel.items.clear();
+                            decoder.apply_into(
+                                DecodeQuadsArgs {
+                                    frame,
+                                    quads: &quads.quads,
+                                },
+                                &mut out.detections,
+                            )
+                        }
+                    };
+                    if res.is_ok() {
+                        compute_decision_margins(
+                            frame,
+                            &out.detections,
+                            out.marker_cells,
+                            &mut out.decision_margins,
+                        );
                     }
-                };
-                if res.is_ok() {
-                    compute_decision_margins(
-                        frame,
-                        &out.detections,
-                        out.marker_cells,
-                        &mut out.decision_margins,
-                    );
-                }
-                res
-            },
-        )
+                    res
+                },
+            )
+        })
         .map_err(node_error)?;
+    ctx.metric(DecodeMetric::Decoded, out.detections.items.len() as u64);
     Ok(out)
 }
 
@@ -412,6 +416,7 @@ pub struct ValidateState {
     inputs("frame", "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
     state(ValidateState),
+    metrics(validate_ns = "ns", kept = "count", rejected = "count"),
     shareable
 )]
 pub fn validate(
@@ -434,7 +439,7 @@ pub fn validate(
     } = state;
     let validator = stage.get(config, ValidateConfig::validator);
     let subpixel = detections.subpixel_corners();
-    match subpixel {
+    ctx.timed(ValidateMetric::ValidateNs, || match subpixel {
         Some(corners) => validator.apply_subpixel_into(
             MarkerValidateSubpixelArgs {
                 frame,
@@ -451,8 +456,10 @@ pub fn validate(
             },
             validated,
         ),
-    }
+    })
     .map_err(node_error)?;
+    ctx.metric(ValidateMetric::Kept, validated.kept.items.len() as u64);
+    ctx.metric(ValidateMetric::Rejected, validated.rejected.len() as u64);
     let kept = kept.fill::<Fault>(
         || Ok(Detections::default()),
         |out| {
@@ -584,6 +591,7 @@ pub struct RefineState {
     inputs("frame", "detections", config = RefineConfig),
     outputs("refined_corners"),
     state(RefineState),
+    metrics(refine_ns = "ns", refined = "count"),
     shareable
 )]
 pub fn refine(
@@ -600,26 +608,29 @@ pub fn refine(
     let RefineState { stage, outputs } = state;
     let refiner = stage.get(config, |config| CornerRefiner::new(config.stage_config()));
     refiner.set_marker_cells(detections.marker_cells);
-    let out = outputs
-        .fill(
-            || Ok(RefinedCorners::default()),
-            |out| {
-                out.stamp = stamp;
-                match detections.subpixel_corners() {
-                    Some(corners) => refiner.apply_corners_into(
-                        CornerRefineCornersArgs { frame, corners },
-                        &mut out.corners,
-                    ),
-                    None => refiner.apply_into(
-                        CornerRefineArgs {
-                            frame,
-                            detections: &detections.detections,
-                        },
-                        &mut out.corners,
-                    ),
-                }
-            },
-        )
+    let out = ctx
+        .timed(RefineMetric::RefineNs, || {
+            outputs.fill(
+                || Ok(RefinedCorners::default()),
+                |out| {
+                    out.stamp = stamp;
+                    match detections.subpixel_corners() {
+                        Some(corners) => refiner.apply_corners_into(
+                            CornerRefineCornersArgs { frame, corners },
+                            &mut out.corners,
+                        ),
+                        None => refiner.apply_into(
+                            CornerRefineArgs {
+                                frame,
+                                detections: &detections.detections,
+                            },
+                            &mut out.corners,
+                        ),
+                    }
+                },
+            )
+        })
         .map_err(node_error)?;
+    ctx.metric(RefineMetric::Refined, out.corners.items.len() as u64);
     Ok(out)
 }

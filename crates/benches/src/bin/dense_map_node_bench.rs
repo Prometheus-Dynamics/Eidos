@@ -226,6 +226,7 @@ fn map_pose(index: u64, pose: Option<Se3Transform>, t_ns: i64) -> MapPose {
     MapPose {
         frame: index,
         t_ns,
+        sequence: index,
         state: if pose.is_some() { "tracking" } else { "lost" },
         reason: String::new(),
         estimate,

@@ -219,7 +219,7 @@ stage-metrics = ["dep:libc", "eidos-core/stage-probe"]
 # allocations and the region markers callgrind and `qemu_icount` count
 # between) and `qemu_icount` (deterministic guest instruction counts under
 # qemu-user). Bench-only.
-op-metrics = ["stage-metrics"]
+op-metrics = ["stage-metrics", "graph"]
 # `aruco_graph_overhead` with Daedalus's counting allocator installed: per
 # tick allocations (runner and nodes together) and host-call allocations.
 alloc-probe = ["graph", "daedalus?/alloc-probe", "daedalus-abi/count-alloc"]

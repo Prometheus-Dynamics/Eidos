@@ -433,7 +433,14 @@ impl Builder {
         }
     }
 
-    fn edge(&mut self, from: u32, from_port: &str, to: u32, to_port: &str) {
+    fn edge_with_policy(
+        &mut self,
+        from: u32,
+        from_port: &str,
+        to: u32,
+        to_port: &str,
+        policy: EdgePolicyDoc,
+    ) {
         self.edges.push(EdgeDoc {
             from: PortRefDoc {
                 node: from,
@@ -443,14 +450,30 @@ impl Builder {
                 node: to,
                 port: to_port.to_owned(),
             },
-            policy: EdgePolicyDoc::LatestOnly,
+            policy,
         });
+    }
+
+    fn edge(&mut self, from: u32, from_port: &str, to: u32, to_port: &str) {
+        self.edge_with_policy(from, from_port, to, to_port, EdgePolicyDoc::LatestOnly);
     }
 
     fn connect(&mut self, from_alias: &str, from_port: &str, to_alias: &str, to_port: &str) {
         let from = self.idx(from_alias);
         let to = self.idx(to_alias);
         self.edge(from, from_port, to, to_port);
+    }
+
+    fn connect_per_tick(
+        &mut self,
+        from_alias: &str,
+        from_port: &str,
+        to_alias: &str,
+        to_port: &str,
+    ) {
+        let from = self.idx(from_alias);
+        let to = self.idx(to_alias);
+        self.edge_with_policy(from, from_port, to, to_port, EdgePolicyDoc::PerTick);
     }
 
     #[allow(clippy::wrong_self_convention)]
@@ -867,7 +890,7 @@ pub fn tracked_detector_graph(
 
     // First-pass window search.
     b.from_host(ports::FRAME, "windows", "frame");
-    b.connect("plan", "windows", "windows", "windows");
+    b.connect_per_tick("plan", "windows", "windows", "windows");
     b.connect("full_quads", "quads", "windows", "full_quads");
     // inactive on next until Styx row progress (B2); never written
     b.connect("plan", "sliced_quads", "windows", "sliced_quads");
@@ -882,9 +905,15 @@ pub fn tracked_detector_graph(
         b.from_host(ports::FRAME, &decode, "frame");
         b.from_host(ports::FRAME, &validate, "frame");
         b.from_host(ports::FRAME, &refine, "frame");
-        b.connect(quads, "quads", &decode, "quads");
-        b.connect(&decode, "detections", &validate, "detections");
-        b.connect(&validate, "detections", &refine, "detections");
+        if prefix.is_empty() {
+            b.connect(quads, "quads", &decode, "quads");
+            b.connect(&decode, "detections", &validate, "detections");
+            b.connect(&validate, "detections", &refine, "detections");
+        } else {
+            b.connect_per_tick(quads, "quads", &decode, "quads");
+            b.connect(&decode, "detections", &validate, "detections");
+            b.connect_per_tick(&validate, "detections", &refine, "detections");
+        }
         b.set_config(&decode, "dictionary", template.dictionary.to_lit());
         b.set_config(&decode, "validate", Lit::Bool(false));
         b.set_config(&validate, "dictionary", template.dictionary.to_lit());
@@ -941,18 +970,22 @@ pub fn tracked_detector_graph(
         let refine = format!("{prefix}refine");
         b.from_host(ports::FRAME, &fine, "frame");
         b.connect("plan", "track", &fine, "track");
-        b.connect(win_alias, win_port, &fine, "windows");
-        b.connect(&validate, "detections", &fine, "detections");
+        b.connect_per_tick(win_alias, win_port, &fine, "windows");
+        if prefix.is_empty() {
+            b.connect(&validate, "detections", &fine, "detections");
+        } else {
+            b.connect_per_tick(&validate, "detections", &fine, "detections");
+        }
         b.connect(&validate, "rejected", &fine, "rejected");
         b.connect(&refine, "refined_corners", &fine, "refined_corners");
     }
-    b.connect("plan", "full_frame", "fine_windows", "full_frame");
+    b.connect_per_tick("plan", "full_frame", "fine_windows", "full_frame");
 
     // Probation windows.
     b.from_host(ports::FRAME, "probation", "frame");
     b.connect("plan", "probation", "probation", "probation");
     b.connect("plan", "track", "probation", "track");
-    b.connect("plan", "full_frame", "update", "full_frame");
+    b.connect_per_tick("plan", "full_frame", "update", "full_frame");
     b.connect("validate", "rejected", "update", "full_rejected");
     b.connect("probation", "detections", "loss", "probation_detections");
     b.connect(
@@ -965,13 +998,13 @@ pub fn tracked_detector_graph(
     // Loss & second pass.
     b.from_host(ports::FRAME, "loss", "frame");
     b.connect("plan", "track", "loss", "track");
-    b.connect("plan", "windows", "loss", "windows");
+    b.connect_per_tick("plan", "windows", "loss", "windows");
     b.connect("fine_windows", "detections", "loss", "detections");
     b.connect("fine_windows", "refined_corners", "loss", "refined_corners");
     b.connect("loss", "full_frame", "same_frame_mask_prep", "frame");
     b.connect("same_frame_mask_prep", "runs", "same_frame_quads", "runs");
     b.connect("loss", "second_frame", "second_windows", "frame");
-    b.connect("loss", "recovery_windows", "second_windows", "windows");
+    b.connect_per_tick("loss", "recovery_windows", "second_windows", "windows");
     b.connect("same_frame_quads", "quads", "second_windows", "full_quads");
 
     // Coarse pass.
@@ -1010,7 +1043,7 @@ pub fn tracked_detector_graph(
         "update",
         "refined_corners",
     );
-    b.connect("second_windows", "quads", "update", "second_quads");
+    b.connect_per_tick("second_windows", "quads", "update", "second_quads");
     b.connect(
         "second_fine_windows",
         "detections",

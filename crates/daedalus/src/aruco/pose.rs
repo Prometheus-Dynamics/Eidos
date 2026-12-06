@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use daedalus::prelude::{NodeConfig, Type, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::{Ctx, Fault, Timed};
 use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal};
 use eidos_aruco::{
     CalibrationStatus, LensModel, MultiTagPoseArgs, MultiTagPoseEstimator, PnpRefineConfig,
@@ -339,6 +339,7 @@ pub struct PoseState {
     inputs("detections", "refined_corners", "camera", config = PoseConfig),
     outputs("poses", "solutions"),
     state(PoseState),
+    metrics(pose_ns = "ns", poses = "count"),
     shareable
 )]
 pub fn pose(
@@ -360,9 +361,9 @@ pub fn pose(
     let (calibration, status) = resolve_camera(camera, detections);
     let uncertainty = config.uncertainty(ctx, camera.as_ref(), &calibration)?;
     let tag_size = config.tag_size_m as f32;
-    let solutions =
-        solutions
-            .fill(
+    let solutions = ctx
+        .timed(PoseMetric::PoseNs, || {
+            solutions.fill(
                 || Ok(TagPoseSolutions::default()),
                 |out| {
                     out.stamp = stamp;
@@ -400,7 +401,9 @@ pub fn pose(
                     Ok::<(), EidosError>(())
                 },
             )
-            .map_err(node_error)?;
+        })
+        .map_err(node_error)?;
+    ctx.metric(PoseMetric::Poses, solutions.solutions.items.len() as u64);
     let poses = poses
         .fill(
             || Ok(TagPoses::default()),

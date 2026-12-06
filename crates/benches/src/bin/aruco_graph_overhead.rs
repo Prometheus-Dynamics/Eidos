@@ -348,6 +348,7 @@ impl BareChain {
             height,
             frame_width,
             frame_height,
+            ..PyramidPlacement::default()
         };
         self.prep.apply_runs_into(plane.into(), &mut self.runs)?;
         let t2 = Instant::now();

@@ -82,7 +82,7 @@ use std::sync::Arc;
 
 use daedalus::host::HostValue;
 use daedalus::prelude::{NodeConfig, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::{Ctx, Fault, Timed};
 use daedalus_types::{TypeExpr, TypeKey, Typed};
 use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
 use eidos_depth::{
@@ -2275,7 +2275,8 @@ fn bump_epoch(state: &mut DenseState) {
     summary = "Dense reconstruction: keyframe plane sweeps from the posed frames, fused into a bounded TSDF with a rate-limited mesh",
     inputs("frame", "pose", "calibration", config = DenseConfig),
     outputs("timing", "depth", "mesh_chunk", "transforms", "status"),
-    state(DenseState)
+    state(DenseState),
+    metrics(dense_ns = "ns")
 )]
 #[allow(clippy::type_complexity)]
 pub fn dense_map(
@@ -2299,22 +2300,24 @@ pub fn dense_map(
     // attached a hardware ISP half-size companion (`second()`), pass it
     // directly; otherwise `DenseMapper::push_with_level1` halves lazily only
     // when a pose is present.
-    let frame_read = read_frame(frame).map_err(node_error)?;
-    let second = frame.second();
-    let level1_read = second
-        .as_ref()
-        .map(read_frame)
-        .transpose()
-        .map_err(node_error)?;
-    dense_map_tick_with_level1(
-        Some(ctx),
-        frame_read.frame_ref(),
-        level1_read.as_ref().map(|r| r.frame_ref()),
-        pose,
-        calibration.copied(),
-        config,
-        state,
-    )
+    ctx.timed(DenseMapMetric::DenseNs, || {
+        let frame_read = read_frame(frame).map_err(node_error)?;
+        let second = frame.second();
+        let level1_read = second
+            .as_ref()
+            .map(read_frame)
+            .transpose()
+            .map_err(node_error)?;
+        dense_map_tick_with_level1(
+            Some(ctx),
+            frame_read.frame_ref(),
+            level1_read.as_ref().map(|r| r.frame_ref()),
+            pose,
+            calibration.copied(),
+            config,
+            state,
+        )
+    })
 }
 
 /// The outputs of a `dense.map` tick: timing, depth, mesh chunks,

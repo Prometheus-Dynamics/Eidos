@@ -158,6 +158,24 @@ pub fn custom_cases() -> Vec<CustomCase> {
             0,
             aruco_decode,
         ),
+        #[cfg(feature = "graph")]
+        c(
+            "daedalus.catalog_step",
+            "GREY texture",
+            "mask via catalog node",
+            1,
+            1,
+            daedalus_catalog_step,
+        ),
+        #[cfg(feature = "graph")]
+        c(
+            "daedalus.graph_tick",
+            "GREY tags",
+            "detections via 5-node graph",
+            1,
+            0,
+            daedalus_graph_tick,
+        ),
     ]
 }
 
@@ -682,6 +700,148 @@ fn aruco_decode(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
                 )
                 .map_err(err)?;
             sum += detections.items.len() as u64;
+        }
+        Ok(())
+    })?;
+    Ok(sum)
+}
+
+// ---------------------------------------------------------------- daedalus
+
+#[cfg(feature = "graph")]
+fn compile_daedalus_graph(
+    graph: daedalus::layers::graph::GraphBody,
+) -> Result<daedalus::prelude::LoadedHost, String> {
+    let mut registry = daedalus::prelude::Registry::new();
+    eidos_daedalus::register(&mut registry).map_err(|e| format!("{e:?}"))?;
+    let planned = daedalus::prelude::plan(
+        &graph,
+        &registry,
+        &[&daedalus_cpu::CpuBackend],
+        &daedalus::prelude::Config::default(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    daedalus::prelude::LoadedHost::load(planned, daedalus::prelude::LoadOptions::default())
+        .map_err(|e| format!("{e:?}"))
+}
+
+#[cfg(feature = "graph")]
+fn daedalus_catalog_step(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
+    use daedalus::layers::graph::{
+        EdgeDoc, EdgePolicyDoc, GraphBody, NodeDoc, NodeKindDoc, PortRefDoc,
+    };
+
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    bridge.label = Some("host".to_owned());
+    bridge.port_types.insert(
+        "frame".to_owned(),
+        eidos_daedalus::types::FRAME_TYPE_KEY.to_owned(),
+    );
+    bridge.port_types.insert(
+        "mask".to_owned(),
+        eidos_daedalus::types::MASK_TYPE_KEY.to_owned(),
+    );
+    let mut threshold = NodeDoc::new("eidos:mask.threshold");
+    threshold.label = Some("threshold".to_owned());
+    let graph = GraphBody {
+        nodes: vec![bridge, threshold],
+        edges: vec![
+            EdgeDoc {
+                from: PortRefDoc {
+                    node: 0,
+                    port: "frame".to_owned(),
+                },
+                to: PortRefDoc {
+                    node: 1,
+                    port: "frame".to_owned(),
+                },
+                policy: EdgePolicyDoc::LatestOnly,
+            },
+            EdgeDoc {
+                from: PortRefDoc {
+                    node: 1,
+                    port: "mask".to_owned(),
+                },
+                to: PortRefDoc {
+                    node: 0,
+                    port: "mask".to_owned(),
+                },
+                policy: EdgePolicyDoc::LatestOnly,
+            },
+        ],
+        groups: Vec::new(),
+    };
+    let mut host = compile_daedalus_graph(graph)?;
+    let bytes = image(Scene::Texture, size);
+    let frame = grey_frame(&bytes, size, 1)?;
+    let mut tick = || -> Result<u64, String> {
+        host.host()
+            .feed_foreign(
+                "frame",
+                eidos_daedalus::frames::styx_frame(frame.share())
+                    .ok_or_else(|| "frame value".to_owned())?
+                    .into_handle(),
+            )
+            .map_err(|e| format!("{e:?}"))?;
+        let report = host.step().map_err(|e| format!("{e:?}"))?;
+        if report.faults != 0 {
+            return Err(format!("daedalus.catalog_step faulted: {report:?}"));
+        }
+        let mask = host
+            .host()
+            .take_value("mask")
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or_else(|| "missing mask output".to_owned())?;
+        black_box(&mask);
+        Ok(1)
+    };
+    // Warm up the node's pooled output and op state before counting.
+    let _ = tick()?;
+    let mut sum = 0;
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            sum += tick()?;
+        }
+        Ok(())
+    })?;
+    Ok(sum)
+}
+
+#[cfg(feature = "graph")]
+fn daedalus_graph_tick(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
+    let graph = eidos_daedalus::templates::detector_group_graph(
+        eidos_daedalus::aruco::Dictionary::AprilTag36h11,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let mut host = compile_daedalus_graph(graph)?;
+    let bytes = image(Scene::Tags, size);
+    let frame = grey_frame(&bytes, size, 1)?;
+    let mut tick = || -> Result<u64, String> {
+        host.host()
+            .feed_foreign(
+                eidos_daedalus::templates::ports::FRAME,
+                eidos_daedalus::frames::styx_frame(frame.share())
+                    .ok_or_else(|| "frame value".to_owned())?
+                    .into_handle(),
+            )
+            .map_err(|e| format!("{e:?}"))?;
+        let report = host.step().map_err(|e| format!("{e:?}"))?;
+        if report.faults != 0 {
+            return Err(format!("daedalus.graph_tick faulted: {report:?}"));
+        }
+        let dets = host
+            .host()
+            .take::<eidos_daedalus::types::Detections>(eidos_daedalus::templates::ports::DETECTIONS)
+            .map_err(|e| format!("{e:?}"))?
+            .ok_or_else(|| "missing detections output".to_owned())?;
+        Ok(dets.detections.items.len() as u64)
+    };
+    let _ = tick()?;
+    let mut sum = 0;
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            sum += tick()?;
         }
         Ok(())
     })?;
