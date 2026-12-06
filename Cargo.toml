@@ -105,14 +105,14 @@ spin = { version = "0.12", default-features = false, features = ["spin_mutex", "
 sha2 = "0.11.0"
 smallvec = "1.16.2"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
-# Styx `next` leaf crates, locked by commit (d081cbab).
-styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d081cbabebd90d84c81646432498f46e81bda2b1", default-features = false }
+# Styx `next` leaf crates, locked by commit (f515855b).
+styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
 # A plugin of Styx frame nodes, loaded from its own cdylib by dylib_load.rs.
-styx-daedalus-fixture = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d081cbabebd90d84c81646432498f46e81bda2b1", default-features = false }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d081cbabebd90d84c81646432498f46e81bda2b1", default-features = false }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d081cbabebd90d84c81646432498f46e81bda2b1", default-features = false }
-styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d081cbabebd90d84c81646432498f46e81bda2b1", default-features = false }
-styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d081cbabebd90d84c81646432498f46e81bda2b1", default-features = false }
+styx-daedalus-fixture = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
+styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "f515855b6b2b02630450bac2a97ca17d2b976219", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 trybuild = "1.0.121"
 wide = { version = "=1.7.1", default-features = false }
