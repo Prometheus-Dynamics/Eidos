@@ -300,16 +300,21 @@ fn planner_inserts_one_pyramid_build_for_multiple_readers_leaving_frame_readers_
     let mut b = common::TestGraph::new();
     b.host_frame_input("frame", false);
     b.host_input("width", "u32", false);
-    // Two Eidos pyramid readers wired directly to `styx:frame`, plus two
-    // plain `styx:frame` readers: `calibration.camera`, which builds the
-    // frame's half level itself, and the test's.
+    // Two Eidos pyramid readers (`mask_prep` and `mask_prep_runs`) wired
+    // directly to `styx:frame`, plus four direct `styx:frame` readers:
+    // `calibration.camera`, `mapping.live_map`, `dense.map`, and the test's.
     b.add_node(ids::MASK_PREP, "mask");
+    b.add_node(ids::MASK_PREP_RUNS, "mask_runs");
     b.add_node(ids::CALIBRATION_CAMERA, "calib");
     b.add_node(ids::LIVE_MAP, "map");
+    b.add_node(ids::DENSE_MAP, "dense");
     b.add_node("test:pyramid.read_frame_width", "plain");
     b.from_host("frame", "mask", "frame");
+    b.from_host("frame", "mask_runs", "frame");
     b.from_host("frame", "calib", "frame");
     b.from_host("frame", "map", "frame");
+    b.from_host("frame", "dense", "frame");
+    b.connect("map", "pose", "dense", "pose");
     b.from_host("frame", "plain", "frame");
     b.to_host("plain", "width", "width");
 

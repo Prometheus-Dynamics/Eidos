@@ -81,7 +81,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::aruco::Dictionary;
 use crate::frames::{StyxFrame, foreign_entry, read_frame};
-use crate::pyramid::FramePyramid;
+use crate::pyramid::PyramidBuilderState;
 use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
@@ -1046,6 +1046,8 @@ pub struct MappingState {
     poses: OutputPool<MapPose>,
     deltas: OutputPool<MapDelta>,
     timings: OutputPool<MapTiming>,
+    /// Pool-backed level-1 builder (adopts Styx `second()` when present).
+    pyramid: PyramidBuilderState,
     /// The deltas since the last snapshot, merged, and the buffer the merged
     /// records are written to before they are copied to the output.
     log: mapping::DeltaLog,
@@ -1475,7 +1477,7 @@ fn log_output(
 )]
 #[allow(clippy::type_complexity)]
 pub fn mapping_live_map(
-    frame: &FramePyramid,
+    frame: &StyxFrame,
     calibration: Option<&CameraCalibration>,
     detections: Option<Arc<Detections>>,
     rejected: Option<Arc<RejectedMarkers>>,
@@ -1498,8 +1500,6 @@ pub fn mapping_live_map(
     ),
     Fault,
 > {
-    let pyramid = frame;
-    let frame = pyramid.frame();
     let calibration = calibration.copied();
     let extrinsics = extrinsics.copied();
     let layout = layout.cloned();
@@ -1714,10 +1714,10 @@ pub fn mapping_live_map(
         state.inject -= 1;
         Err(mapping::MapError::Internal("injected mapper fault".into()))
     } else {
-        // The half-size 2x2 box level built once per frame by
-        // `eidos:pyramid.build` (`PYRAMID-ONCE`) is shared directly on the
-        // `FramePyramid` value for every frame kind (including non-`()`
-        // metadata and foreign frames), with no process-global mutex.
+        // Build (or adopt Styx `second()`) the half-size 2x2 box level in
+        // state's fixed pool so `mapping.live_map` reads `styx:frame` in place
+        // without a cross-plugin pyramid conversion.
+        let pyramid = state.pyramid.build(frame).map_err(node_error)?;
         let held = map_frame(frame, &mut state.foreign).map_err(node_error)?;
         let input = mapping::FrameInput::held(t_ns, held);
         let input = match pyramid.trusted_box_level1() {

@@ -1533,3 +1533,105 @@ fn detections_carry_their_frames_stamp_through_the_loaded_plugin() {
     assert_eq!(json["timestamp_ns"], STAMP.timestamp_ns, "{json}");
     assert_eq!(json["sequence"], STAMP.sequence, "{json}");
 }
+
+/// Cross-plugin board planning test: `styx_fixture.pass` (standing in for
+/// `styx.source` on a board) feeding `eidos:mapping.live_map` and
+/// `eidos:dense.map` directly on two separate plugins (`eidos` + Styx fixture).
+/// Neither node requires a planner-inserted `eidos:pyramid.build` conversion,
+/// so `styx:frame`'s `CopyRule::Refused` never rejects the plan.
+#[test]
+#[ignore = "builds the plugin library separately; run with -p eidos-daedalus --features dylib -- --ignored"]
+fn styx_fixture_live_map_and_dense_map_plan_and_run_without_pyramid_copy() {
+    let path = build_plugin();
+    let mut loader = Loader::new();
+    let plugin = Arc::new(
+        loader
+            .open(&path)
+            .unwrap_or_else(|error| panic!("load {}: {error}", path.display())),
+    );
+    let fixture_path = styx_fixture_library();
+    let styx_plugin = Arc::new(
+        loader
+            .open(&fixture_path)
+            .unwrap_or_else(|error| panic!("load {}: {error}", fixture_path.display())),
+    );
+
+    let calibration = CameraCalibration {
+        lens: Lens::Pinhole,
+        fx: 500.0,
+        fy: 500.0,
+        cx: 320.0,
+        cy: 200.0,
+        width: 640,
+        height: 400,
+        ..CameraCalibration::default()
+    };
+
+    // 1. `styx_fixture.pass` -> `eidos:mapping.live_map` -> `eidos:dense.map`
+    let mut b = common::TestGraph::new();
+    b.host_input("frame", eidos_daedalus::types::FRAME_TYPE_KEY, false);
+    b.add_node("styx_fixture.pass", "source");
+    b.add_node(eidos_daedalus::ids::LIVE_MAP, "live_map");
+    b.set_const(
+        "live_map",
+        "calibration",
+        common::host_value_to_lit(calibration.to_host_value()),
+    );
+    b.set_const(
+        "live_map",
+        "dictionary",
+        Lit::Str("apriltag_36h11".to_owned()),
+    );
+    b.set_const("live_map", "tag_size_m", Lit::Float(0.1651));
+    b.add_node(eidos_daedalus::ids::DENSE_MAP, "dense_map");
+    b.set_const(
+        "dense_map",
+        "calibration",
+        common::host_value_to_lit(calibration.to_host_value()),
+    );
+    b.from_host("frame", "source", "frame");
+    b.connect("source", "frame", "live_map", "frame");
+    b.connect("source", "frame", "dense_map", "frame");
+    b.connect("live_map", "pose", "dense_map", "pose");
+    b.to_host("live_map", "pose", "pose");
+    b.to_host("dense_map", "timing", "dense_timing");
+    b.to_host("dense_map", "status", "dense_status");
+
+    let planned = plan_on_plugins(&[&plugin, &styx_plugin], b.build(), true).unwrap_or_else(|e| {
+        panic!(
+            "styx_fixture -> mapping.live_map + dense.map must plan without CopyRule::Refused: {e}"
+        )
+    });
+    let explain = explain_plan(&planned);
+    assert!(
+        explain
+            .added
+            .iter()
+            .all(|added| added.id != eidos_daedalus::ids::PYRAMID_BUILD),
+        "live_map and dense_map must read styx:frame directly (no pyramid.build conversion): {:?}",
+        explain.added
+    );
+
+    let mut host = LoadedHost::load(planned, LoadOptions::default()).expect("load plugin host");
+    let frame = common::marker_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        &[1, 4, 9],
+        640,
+        400,
+        0,
+        1_000_000,
+    );
+    let styx = styx_frame(frame.share()).expect("styx frame");
+    host.host()
+        .feed_foreign("frame", styx.into_handle())
+        .expect("feed styx:frame");
+    let report = host.step().expect("step cross-plugin live_map + dense_map");
+    assert_eq!(report.faults, 0, "{report:?}");
+
+    let pose: eidos_daedalus::mapping::MapPose = take_wire_required(&mut host, "pose");
+    assert_eq!(pose.t_ns, 1_000_000);
+    let timing: eidos_daedalus::dense::DenseTiming = take_wire_required(&mut host, "dense_timing");
+    assert_eq!(timing.t_ns, 1_000_000);
+    let status: eidos_daedalus::dense::DenseStatus = take_wire_required(&mut host, "dense_status");
+    assert_eq!(status.t_ns, 1_000_000);
+}

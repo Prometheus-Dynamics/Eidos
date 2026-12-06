@@ -19,7 +19,6 @@ use eidos_daedalus::mapping::{
     LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTrajectory,
     MappingConfig, MappingState, mapping_live_map as mapping_live_map_impl,
 };
-use eidos_daedalus::pyramid::FramePyramid;
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{
     CameraCalibration, KnownTagPoses, KnownTagValue, Pose3, RejectedMarkers,
@@ -181,7 +180,7 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
     (0..frames)
         .map(|index| {
             let (pose, delta, snapshot, _timing, log, _saved, trajectory) = mapping_live_map_impl(
-                &FramePyramid::from_frame(common::styx_frame(&frame(index))),
+                &common::styx_frame(&frame(index)),
                 calibration.as_ref(),
                 None,
                 None,
@@ -224,7 +223,7 @@ fn uncached_frames_map_exactly_as_host_frames() {
                     host
                 };
                 let (pose, delta, ..) = mapping_live_map_impl(
-                    &FramePyramid::from_frame(common::styx_frame(&frame)),
+                    &common::styx_frame(&frame),
                     Some(&calibration()),
                     None,
                     None,
@@ -262,7 +261,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
         // `save` high from frame 9 on: one save, at its rising edge.
         let save = Some(index >= 9);
         let (_, _, _, _, _, out, _) = mapping_live_map_impl(
-            &FramePyramid::from_frame(common::styx_frame(&frame(index))),
+            &common::styx_frame(&frame(index)),
             Some(&calibration()),
             None,
             None,
@@ -285,7 +284,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
 
     let mut loaded = MappingState::default();
     let (pose, _delta, _snapshot, _timing, _log, out, _) = mapping_live_map_impl(
-        &FramePyramid::from_frame(common::styx_frame(&frame(12))),
+        &common::styx_frame(&frame(12)),
         None,
         None,
         None,
@@ -308,7 +307,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
         "no pose before the candidate is confirmed"
     );
     let (pose, _delta, snapshot, _timing, _log, _out, _) = mapping_live_map_impl(
-        &FramePyramid::from_frame(common::styx_frame(&frame(13))),
+        &common::styx_frame(&frame(13)),
         None,
         None,
         None,
@@ -508,7 +507,7 @@ fn the_camera_is_reported_known_or_estimated() {
     let mut last_reason = String::new();
     for index in 0..240 {
         let (pose, ..) = mapping_live_map_impl(
-            &FramePyramid::from_frame(common::styx_frame(&frame(index))),
+            &common::styx_frame(&frame(index)),
             None,
             None,
             None,
@@ -748,7 +747,7 @@ fn a_full_delta_log_is_flagged_until_the_next_snapshot() {
 fn rejected_markers_need_their_detections() {
     let mut state = MappingState::default();
     let result = mapping_live_map_impl(
-        &FramePyramid::from_frame(common::styx_frame(&frame(0))),
+        &common::styx_frame(&frame(0)),
         Some(&calibration()),
         None,
         Some(Arc::new(RejectedMarkers::default())),
@@ -858,7 +857,7 @@ fn a_failed_mapper_is_rebuilt_after_its_backoff() {
         let f = frame_from_visible_bytes(*base.format(), index as u64 * 100_000_000, &pixels)
             .expect("frame");
         let result = mapping_live_map_impl(
-            &FramePyramid::from_frame(common::styx_frame(&f)),
+            &common::styx_frame(&f),
             Some(&calibration()),
             None,
             None,

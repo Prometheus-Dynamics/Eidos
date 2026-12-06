@@ -482,10 +482,9 @@ fn dense_map_reads_every_kind_of_frame() {
                 .iter()
                 .enumerate()
                 .map(|(index, frame)| {
-                    let pyramid = FramePyramid::from_frame(frame.clone());
                     let (timing, depth, mesh, transforms, status) = dense_map(
                         &ctx,
-                        &pyramid,
+                        frame,
                         Arc::new(map_pose(index)),
                         Some(&calibration),
                         config,

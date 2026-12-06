@@ -21,7 +21,6 @@ use std::sync::Arc;
 use eidos_core::{EidosError, FrameEntry, FrameLease, FrameRef, MemoryKind};
 use eidos_daedalus::frames::{StyxFrame, read_frame};
 use eidos_daedalus::mapping::{MappingState, mapping_live_map as mapping_live_map_impl};
-use eidos_daedalus::pyramid::FramePyramid;
 use eidos_frame::BorrowedLuma;
 use eidos_mapping::{
     CameraSetup, FrameHolder, FrameInput, LiveMapper, MapFrame, MapSnapshot, MapperConfig,
@@ -71,9 +70,8 @@ fn live_map_holds_the_previous_frame_of_every_kind_in_place() {
                 let read = read_frame(&frame).expect("readable");
                 first_pixel(read.frame_ref())
             };
-            let pyramid = FramePyramid::from_frame(frame);
             mapping_live_map_impl(
-                &pyramid,
+                &frame,
                 calibration.as_ref(),
                 None,
                 None,
@@ -99,7 +97,7 @@ fn live_map_holds_the_previous_frame_of_every_kind_in_place() {
                 "{name} tick {index}: the held frame is not the source buffer"
             );
             held_ticks += 1;
-            drop(pyramid);
+            drop(frame);
         }
         assert_eq!(held_ticks, TICKS);
     }

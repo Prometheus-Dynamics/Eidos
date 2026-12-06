@@ -95,9 +95,8 @@ use eidos_reconstruction::{
 };
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
-use crate::frames::{IntoFrameRef, read_frame};
+use crate::frames::{IntoFrameRef, StyxFrame, read_frame};
 use crate::mapping::{MapPose, pose_value};
-use crate::pyramid::FramePyramid;
 use crate::support::{OutputPool, node_error};
 use crate::types::CameraCalibration;
 
@@ -2281,7 +2280,7 @@ fn bump_epoch(state: &mut DenseState) {
 #[allow(clippy::type_complexity)]
 pub fn dense_map(
     ctx: &Ctx,
-    frame: &FramePyramid,
+    frame: &StyxFrame,
     pose: Arc<MapPose>,
     calibration: Option<&CameraCalibration>,
     config: DenseConfig,
@@ -2296,9 +2295,17 @@ pub fn dense_map(
     ),
     Fault,
 > {
-    // The macro reads the output ports from the tuple written out here.
-    let frame_read = read_frame(frame.frame()).map_err(node_error)?;
-    let level1_read = frame.read_level1().map_err(node_error)?;
+    // Read the frame in place (no cross-plugin pyramid conversion). If Styx
+    // attached a hardware ISP half-size companion (`second()`), pass it
+    // directly; otherwise `DenseMapper::push_with_level1` halves lazily only
+    // when a pose is present.
+    let frame_read = read_frame(frame).map_err(node_error)?;
+    let second = frame.second();
+    let level1_read = second
+        .as_ref()
+        .map(read_frame)
+        .transpose()
+        .map_err(node_error)?;
     dense_map_tick_with_level1(
         Some(ctx),
         frame_read.frame_ref(),
