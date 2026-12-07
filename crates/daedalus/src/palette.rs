@@ -120,6 +120,11 @@ const ENTRIES: &[Entry] = &[
         "estimation",
     ),
     node("localization.imu_fuse", "IMU pose fusion", "estimation"),
+    node(
+        "localization.multi_pose_fuse",
+        "Multi-camera pose fusion",
+        "estimation",
+    ),
     // Colour.
     node("color.adjust", "Colour adjust", "color"),
     node("color.alpha_premultiply", "Alpha premultiply", "color"),
@@ -229,6 +234,7 @@ const ENTRIES: &[Entry] = &[
     node("mapping.live_map", "Live mapper", "mapping"),
     node("dense.map", "Dense map", "mapping"),
     node("depth.stereo", "Stereo depth", "mapping"),
+    node("stereo.split_sbs", "Split side-by-side stereo", "mapping"),
     node("export.map_json", "Export map JSON", "mapping"),
     node("export.depth_json", "Export depth JSON", "mapping"),
     // Filters.

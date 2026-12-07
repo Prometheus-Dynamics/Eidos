@@ -146,9 +146,11 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "mapping.live_map",
     "dense.map",
     "depth.stereo",
+    "stereo.split_sbs",
     "export.map_json",
     "export.depth_json",
     "localization.imu_fuse",
+    "localization.multi_pose_fuse",
 ];
 
 /// Registers a node (`eidos:<name>`) for every catalog operation not in

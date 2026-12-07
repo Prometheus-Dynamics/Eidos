@@ -14,8 +14,10 @@ use eidos_core::{
 };
 use eidos_daedalus::ids;
 use eidos_daedalus::stereo_export::{
-    StereoAlgorithm, StereoDepthConfig, StereoDepthState, depth_stereo,
+    SplitSbsConfig, SplitSbsState, StereoAlgorithm, StereoDepthConfig, StereoDepthState,
+    depth_stereo, split_sbs,
 };
+use eidos_daedalus::types::{CameraCalibration, FrameStamp};
 
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
@@ -201,4 +203,538 @@ fn live_map_to_map_json_graph_plans_and_emits_valid_json() {
     assert!(parsed["points"].is_array());
     assert!(parsed["keyframes"].is_array());
     assert!(parsed["tags"].is_array());
+}
+
+fn sbs_frame_from_luma_eyes(
+    eye_w: u32,
+    eye_h: u32,
+    left_luma: &[u8],
+    right_luma: &[u8],
+    fourcc: FourCc,
+    ts_ns: u64,
+    seq: u64,
+) -> Arc<FrameLease> {
+    let full_w = eye_w * 2;
+    let format = MediaFormat::new(
+        fourcc,
+        Resolution::new(full_w, eye_h).unwrap(),
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
+    let mut bytes = match fourcc {
+        FourCc::GREY | FourCc::R8 => vec![0u8; (full_w * eye_h) as usize],
+        FourCc::YUYV => vec![0u8; (full_w * eye_h * 2) as usize],
+        FourCc::RG24 | FourCc::RGB3 => vec![0u8; (full_w * eye_h * 3) as usize],
+        other => panic!("unsupported test fourcc {other}"),
+    };
+    for y in 0..eye_h as usize {
+        for x in 0..full_w as usize {
+            let luma = if x < eye_w as usize {
+                left_luma[y * eye_w as usize + x]
+            } else {
+                right_luma[y * eye_w as usize + (x - eye_w as usize)]
+            };
+            let idx = y * full_w as usize + x;
+            match fourcc {
+                FourCc::GREY | FourCc::R8 => bytes[idx] = luma,
+                FourCc::YUYV => {
+                    bytes[idx * 2] = luma;
+                    bytes[idx * 2 + 1] = 128;
+                }
+                FourCc::RG24 | FourCc::RGB3 => {
+                    bytes[idx * 3] = luma;
+                    bytes[idx * 3 + 1] = luma;
+                    bytes[idx * 3 + 2] = luma;
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    let mut lease = frame_from_visible_bytes(format, ts_ns, &bytes).unwrap();
+    // Preserve explicit sequence in FrameLease metadata if supported; build via FramePool/entry if needed.
+    if seq > 0 {
+        let layouts = eidos_core::eidos_packed_layouts(fourcc, full_w, eye_h, None, None).unwrap();
+        let span = layouts.span().unwrap();
+        let pool =
+            eidos_core::FramePool::<()>::host(1, eidos_core::BufferSize::new(span, 0)).unwrap();
+        let entry = eidos_core::FrameEntry::new(seq, ts_ns, format, layouts);
+        let mut pooled = pool.acquire(entry).unwrap();
+        {
+            let mut planes = pooled.write().unwrap();
+            let plane = planes.plane(0).unwrap();
+            let row_bytes = bytes.len() / eye_h as usize;
+            for y in 0..eye_h as usize {
+                plane.data[y * plane.stride..y * plane.stride + row_bytes]
+                    .copy_from_slice(&bytes[y * row_bytes..(y + 1) * row_bytes]);
+            }
+        }
+        lease = pooled;
+    }
+    Arc::new(lease)
+}
+
+fn textured_eye_buffers(w: u32, h: u32, shift_px: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut left = vec![0u8; (w * h) as usize];
+    let mut right = vec![0u8; (w * h) as usize];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let mut hash = ((x as u32).wrapping_mul(0x9E37_79B1))
+                ^ ((y as u32).wrapping_mul(0x85EB_CA77))
+                ^ 23;
+            hash ^= hash >> 15;
+            hash = hash.wrapping_mul(0x2C1B_3C6D);
+            let val = (32 + (hash % 192)) as u8;
+            left[y * w as usize + x] = val;
+            if x >= shift_px {
+                right[y * w as usize + (x - shift_px)] = val;
+            }
+        }
+    }
+    (left, right)
+}
+
+#[test]
+fn split_sbs_handles_formats_swap_downscale_and_preserves_stamp() {
+    let _exclusive = exclusive();
+    let eye_w = 160u32;
+    let eye_h = 120u32;
+    let left_buf = vec![64u8; (eye_w * eye_h) as usize];
+    let right_buf = vec![196u8; (eye_w * eye_h) as usize];
+    let ts_ns = 123_456_789u64;
+    let seq = 77u64;
+    let ctx = Ctx::new();
+
+    for fourcc in [FourCc::GREY, FourCc::YUYV, FourCc::RG24] {
+        let sbs_lease =
+            sbs_frame_from_luma_eyes(eye_w, eye_h, &left_buf, &right_buf, fourcc, ts_ns, seq);
+        let sbs_styx = common::styx_frame(&sbs_lease);
+        let mut state = SplitSbsState::default();
+
+        // Native resolution, normal eye order.
+        let (left, right) = split_sbs(&ctx, &sbs_styx, SplitSbsConfig::default(), &mut state)
+            .expect("split native");
+        assert_eq!(
+            FrameStamp::of(&left),
+            FrameStamp {
+                timestamp_ns: ts_ns,
+                sequence: seq
+            }
+        );
+        assert_eq!(
+            FrameStamp::of(&right),
+            FrameStamp {
+                timestamp_ns: ts_ns,
+                sequence: seq
+            }
+        );
+        let l_read = eidos_daedalus::frames::read_frame(&left).unwrap();
+        let r_read = eidos_daedalus::frames::read_frame(&right).unwrap();
+        assert_eq!(l_read.frame_ref().format().code, FourCc::GREY);
+        assert_eq!(l_read.frame_ref().format().resolution.width.get(), eye_w);
+        assert_eq!(l_read.frame_ref().format().resolution.height.get(), eye_h);
+        assert_eq!(r_read.frame_ref().format().resolution.width.get(), eye_w);
+        assert!((i32::from(l_read.frame_ref().planes()[0].data()[0]) - 64).abs() <= 1);
+        assert!((i32::from(r_read.frame_ref().planes()[0].data()[0]) - 196).abs() <= 1);
+
+        // Swapped eyes.
+        let (left_sw, right_sw) = split_sbs(
+            &ctx,
+            &sbs_styx,
+            SplitSbsConfig {
+                swap_eyes: true,
+                downscale: 1,
+            },
+            &mut state,
+        )
+        .expect("split swap");
+        let l_sw = eidos_daedalus::frames::read_frame(&left_sw).unwrap();
+        let r_sw = eidos_daedalus::frames::read_frame(&right_sw).unwrap();
+        assert!((i32::from(l_sw.frame_ref().planes()[0].data()[0]) - 196).abs() <= 1);
+        assert!((i32::from(r_sw.frame_ref().planes()[0].data()[0]) - 64).abs() <= 1);
+
+        // 2x2 box downscale.
+        let (left_ds, right_ds) = split_sbs(
+            &ctx,
+            &sbs_styx,
+            SplitSbsConfig {
+                swap_eyes: false,
+                downscale: 2,
+            },
+            &mut state,
+        )
+        .expect("split downscale=2");
+        assert_eq!(
+            FrameStamp::of(&left_ds),
+            FrameStamp {
+                timestamp_ns: ts_ns,
+                sequence: seq
+            }
+        );
+        assert_eq!(
+            FrameStamp::of(&right_ds),
+            FrameStamp {
+                timestamp_ns: ts_ns,
+                sequence: seq
+            }
+        );
+        let l_ds = eidos_daedalus::frames::read_frame(&left_ds).unwrap();
+        let r_ds = eidos_daedalus::frames::read_frame(&right_ds).unwrap();
+        assert_eq!(l_ds.frame_ref().format().resolution.width.get(), eye_w / 2);
+        assert_eq!(l_ds.frame_ref().format().resolution.height.get(), eye_h / 2);
+        assert_eq!(r_ds.frame_ref().format().resolution.width.get(), eye_w / 2);
+        assert!((i32::from(l_ds.frame_ref().planes()[0].data()[0]) - 64).abs() <= 1);
+        assert!((i32::from(r_ds.frame_ref().planes()[0].data()[0]) - 196).abs() <= 1);
+    }
+}
+
+#[test]
+fn split_sbs_allocates_nothing_once_warm() {
+    let _exclusive = exclusive();
+    let (left_buf, right_buf) = textured_eye_buffers(160, 120, 12);
+    let ctx = Ctx::new();
+
+    for fourcc in [FourCc::GREY, FourCc::YUYV, FourCc::RG24] {
+        let sbs_lease =
+            sbs_frame_from_luma_eyes(160, 120, &left_buf, &right_buf, fourcc, 1_000_000, 1);
+        let sbs_styx = common::styx_frame(&sbs_lease);
+        for downscale in [1i64, 2i64] {
+            let mut state = SplitSbsState::default();
+            let cfg = SplitSbsConfig {
+                swap_eyes: false,
+                downscale,
+            };
+            for _ in 0..3 {
+                let out = split_sbs(&ctx, &sbs_styx, cfg, &mut state).expect("warmup");
+                drop(out);
+            }
+            let (allocs, res) = allocations_during(|| {
+                for _ in 0..5 {
+                    let out = split_sbs(&ctx, &sbs_styx, cfg, &mut state)?;
+                    drop(out);
+                }
+                Ok::<(), daedalus_cpu_author::Fault>(())
+            });
+            assert!(
+                res.is_ok(),
+                "fourcc={fourcc} ds={downscale} failed: {res:?}"
+            );
+            assert_eq!(
+                allocs, 0,
+                "split_sbs fourcc={fourcc} ds={downscale} allocated {allocs} times in 5 warm frames"
+            );
+        }
+    }
+}
+
+#[test]
+fn sbs_stereo_depth_e2e_recovers_metric_depth_with_native_and_downscaled_yuyv() {
+    let _exclusive = exclusive();
+    let reg = registry();
+
+    // Case 1: 320x120 YUYV SBS (160x120 per eye, shift 12 px), downscale=1, unwired camera.
+    let (left1, right1) = textured_eye_buffers(160, 120, 12);
+    let sbs1 = sbs_frame_from_luma_eyes(160, 120, &left1, &right1, FourCc::YUYV, 33_000_000, 1);
+
+    // Case 2: 640x240 YUYV SBS (320x240 per eye, shift 24 px), downscale=2 -> 160x120 eye shift 12 px,
+    // with zero-dimension CameraCalibration (width=0, height=0, cx=0, cy=0, fx=240, fy=240).
+    let (left2, right2) = textured_eye_buffers(320, 240, 24);
+    let sbs2 = sbs_frame_from_luma_eyes(320, 240, &left2, &right2, FourCc::YUYV, 66_000_000, 2);
+
+    for (case_idx, (sbs, downscale, wire_zero_dim_cam)) in [(sbs1, 1i64, false), (sbs2, 2i64, true)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut b = TestGraph::new();
+        b.host_frame_input("frame", false);
+
+        b.add_node(ids::STEREO_SPLIT_SBS, "split");
+        b.from_host("frame", "split", "frame");
+        b.set_const("split", "swap_eyes", Lit::Bool(false));
+        b.set_const("split", "downscale", Lit::Int(downscale));
+
+        b.add_node(ids::DEPTH_STEREO, "stereo");
+        b.connect("split", "left", "stereo", "left");
+        b.connect("split", "right", "stereo", "right");
+        b.set_const("stereo", "algorithm", Lit::Str("sgbm".to_owned()));
+        b.set_const("stereo", "num_disparities", Lit::Int(32));
+        b.set_const("stereo", "block_size", Lit::Int(5));
+        b.set_const("stereo", "baseline_m", Lit::Float(0.1));
+        b.set_const("stereo", "focal_px", Lit::Float(240.0));
+        b.set_const("stereo", "min_depth_m", Lit::Float(0.2));
+        b.set_const("stereo", "max_depth_m", Lit::Float(6.0));
+        b.set_const("stereo", "preview", Lit::Bool(true));
+
+        b.add_node(ids::DEPTH_JSON, "export");
+        b.connect("stereo", "depth", "export", "depth");
+        if wire_zero_dim_cam {
+            let zero_dim_cam = CameraCalibration {
+                fx: 240.0,
+                fy: 240.0,
+                cx: 0.0,
+                cy: 0.0,
+                width: 0,
+                height: 0,
+                ..CameraCalibration::default()
+            };
+            b.set_const(
+                "export",
+                "camera",
+                common::host_value_to_lit(zero_dim_cam.to_host_value()),
+            );
+        }
+        b.set_const("export", "stride", Lit::Int(4));
+        b.set_const("export", "max_points", Lit::Int(512));
+        b.set_const("export", "min_m", Lit::Float(0.2));
+        b.set_const("export", "max_m", Lit::Float(6.0));
+        b.set_const("export", "focal_px", Lit::Float(240.0));
+        b.set_const("export", "world_frame", Lit::Bool(false));
+
+        b.to_host("stereo", "preview", "preview");
+        b.to_host("export", "json", "json");
+
+        let mut host = compile(&reg, b.build());
+        common::feed_frame(host.host(), "frame", &sbs);
+        let report = host.step().expect("step");
+        assert_eq!(report.faults, 0, "case {case_idx} faulted: {report:?}");
+
+        let preview = host
+            .host()
+            .take_value("preview")
+            .expect("take preview")
+            .expect("preview");
+        assert!(preview.bytes().is_some() || preview.foreign_handle().is_some());
+
+        let json_str = host
+            .host()
+            .take::<String>("json")
+            .expect("take json")
+            .expect("json");
+        let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("valid depth json");
+        assert_eq!(parsed["width"], 160);
+        assert_eq!(parsed["height"], 120);
+        let pts = parsed["points"].as_array().expect("points array");
+        assert!(
+            pts.len() >= 50,
+            "case {case_idx} expected >=50 points, got {}",
+            pts.len()
+        );
+        let mean_z = pts.iter().map(|p| p[2].as_f64().unwrap()).sum::<f64>() / pts.len() as f64;
+        assert!(
+            (mean_z - 2.0).abs() < 0.35,
+            "case {case_idx} expected depth near 2.0 m, got {mean_z:.3} m"
+        );
+    }
+}
+
+#[test]
+fn sbs_live_stereo_3d_reconstruction_fuses_world_frame_point_cloud_with_slam_pose() {
+    let _exclusive = exclusive();
+    let reg = registry();
+
+    const EYE_W: u32 = 640;
+    const EYE_H: u32 = 400;
+    const FOCAL: f64 = 500.0;
+    const BASELINE_M: f64 = 0.06;
+    const NEAR_M: f64 = 1.2;
+    const FAR_M: f64 = 3.0;
+    const TAG_SIDE_M: f64 = 0.1651;
+    const TAG_CENTRES: [(u32, f64, f64); 2] = [(1, -0.22, 0.0), (2, 0.22, 0.0)];
+
+    fn value_noise(x: f64, y: f64, cell: f64, seed: u32) -> f64 {
+        let lattice = |i: i64, j: i64| -> f64 {
+            let mut h = (i as u32).wrapping_mul(0x9E37_79B1)
+                ^ (j as u32).wrapping_mul(0x85EB_CA77)
+                ^ seed.wrapping_mul(0xC2B2_AE3D);
+            h ^= h >> 15;
+            h = h.wrapping_mul(0x2C1B_3C6D);
+            h ^= h >> 12;
+            f64::from(h & 0xFF)
+        };
+        let (gx, gy) = (x / cell, y / cell);
+        let (i, j) = (gx.floor() as i64, gy.floor() as i64);
+        let smooth = |t: f64| t * t * (3.0 - 2.0 * t);
+        let (u, v) = (smooth(gx - gx.floor()), smooth(gy - gy.floor()));
+        let top = lattice(i, j) * (1.0 - u) + lattice(i + 1, j) * u;
+        let bottom = lattice(i, j + 1) * (1.0 - u) + lattice(i + 1, j + 1) * u;
+        top * (1.0 - v) + bottom * v
+    }
+
+    fn render_eye(camera_x: f64) -> Vec<u8> {
+        let dict = eidos_aruco::dictionary(eidos_aruco::ArucoDictionaryKind::AprilTag36h11);
+        let cells = usize::from(dict.marker_size) + 2;
+        let grids: Vec<(eidos_aruco::BitGrid, (f64, f64))> = TAG_CENTRES
+            .iter()
+            .map(|&(id, x, y)| {
+                (
+                    eidos_aruco::BitGrid::from_marker(dict, id, 0).expect("marker"),
+                    (x, y),
+                )
+            })
+            .collect();
+        let (cx, cy) = (f64::from(EYE_W) * 0.5, f64::from(EYE_H) * 0.5);
+        let mut buf = vec![0u8; (EYE_W * EYE_H) as usize];
+        for y in 0..EYE_H as usize {
+            for x in 0..EYE_W as usize {
+                let (px, py) = (x as f64, y as f64);
+                let near_x = (px - cx) * NEAR_M / FOCAL + camera_x;
+                let near_y = (py - cy) * NEAR_M / FOCAL;
+                let tag_px = grids.iter().find_map(|(grid, centre)| {
+                    let half = TAG_SIDE_M * 0.5;
+                    let (u, v) = (near_x - (centre.0 - half), near_y - (centre.1 - half));
+                    if !(0.0..TAG_SIDE_M).contains(&u) || !(0.0..TAG_SIDE_M).contains(&v) {
+                        return None;
+                    }
+                    let cell = TAG_SIDE_M / cells as f64;
+                    let (ix, iy) = ((u / cell) as usize, (v / cell) as usize);
+                    let border = ix == 0 || iy == 0 || ix == cells - 1 || iy == cells - 1;
+                    let white = !border && grid.bit(ix - 1, iy - 1);
+                    Some(if white { 240u8 } else { 15u8 })
+                });
+                let val = if let Some(level) = tag_px {
+                    level
+                } else if near_x.abs() < 0.45 && near_y.abs() < 0.28 {
+                    let tex = 0.5 * value_noise(near_x * 320.0, near_y * 320.0, 40.0, 1)
+                        + 0.3 * value_noise(near_x * 320.0, near_y * 320.0, 13.0, 2)
+                        + 0.2 * value_noise(near_x * 320.0, near_y * 320.0, 5.0, 3);
+                    (tex * 0.8 + 40.0) as u8
+                } else {
+                    let far_x = (px - cx) * FAR_M / FOCAL + camera_x;
+                    let far_y = (py - cy) * FAR_M / FOCAL;
+                    let tex = 0.5
+                        * value_noise(far_x * 320.0 + 97.0, far_y * 320.0 + 31.0, 40.0, 1)
+                        + 0.3 * value_noise(far_x * 320.0 + 97.0, far_y * 320.0 + 31.0, 13.0, 2)
+                        + 0.2 * value_noise(far_x * 320.0 + 97.0, far_y * 320.0 + 31.0, 5.0, 3);
+                    (tex * 0.7 + 75.0) as u8
+                };
+                buf[y * EYE_W as usize + x] = val;
+            }
+        }
+        buf
+    }
+
+    let cal = CameraCalibration {
+        fx: FOCAL,
+        fy: FOCAL,
+        cx: f64::from(EYE_W) * 0.5,
+        cy: f64::from(EYE_H) * 0.5,
+        width: EYE_W,
+        height: EYE_H,
+        ..CameraCalibration::default()
+    };
+
+    let mut b = TestGraph::new();
+    b.host_frame_input("frame", false);
+
+    b.add_node(ids::STEREO_SPLIT_SBS, "split");
+    b.from_host("frame", "split", "frame");
+    b.set_const("split", "swap_eyes", Lit::Bool(false));
+    b.set_const("split", "downscale", Lit::Int(1));
+
+    // Left eye drives live_map SLAM.
+    b.add_node(ids::LIVE_MAP, "live_map");
+    b.connect("split", "left", "live_map", "frame");
+    b.set_const(
+        "live_map",
+        "calibration",
+        common::host_value_to_lit(cal.to_host_value()),
+    );
+    b.set_const("live_map", "tag_size_m", Lit::Float(TAG_SIDE_M));
+    b.set_const(
+        "live_map",
+        "dictionary",
+        Lit::Str("apriltag_36h11".to_owned()),
+    );
+
+    // Stereo pair drives depth.stereo.
+    b.add_node(ids::DEPTH_STEREO, "stereo");
+    b.connect("split", "left", "stereo", "left");
+    b.connect("split", "right", "stereo", "right");
+    b.set_const("stereo", "algorithm", Lit::Str("bm".to_owned()));
+    b.set_const("stereo", "num_disparities", Lit::Int(48));
+    b.set_const("stereo", "block_size", Lit::Int(9));
+    b.set_const("stereo", "baseline_m", Lit::Float(BASELINE_M));
+    b.set_const("stereo", "focal_px", Lit::Float(FOCAL));
+    b.set_const("stereo", "min_depth_m", Lit::Float(0.4));
+    b.set_const("stereo", "max_depth_m", Lit::Float(6.0));
+    b.set_const("stereo", "preview", Lit::Bool(false));
+
+    // Export map_json and world-frame depth_json (with `camera` unwired so it adopts `pose.camera`).
+    b.add_node(ids::MAP_JSON, "map_json");
+    b.connect("live_map", "pose", "map_json", "pose");
+    b.connect("live_map", "snapshot", "map_json", "snapshot");
+    b.connect("live_map", "delta", "map_json", "delta");
+
+    b.add_node(ids::DEPTH_JSON, "depth_json");
+    b.connect("stereo", "depth", "depth_json", "depth");
+    b.connect("live_map", "pose", "depth_json", "pose");
+    b.set_const("depth_json", "stride", Lit::Int(8));
+    b.set_const("depth_json", "max_points", Lit::Int(1024));
+    b.set_const("depth_json", "min_m", Lit::Float(0.4));
+    b.set_const("depth_json", "max_m", Lit::Float(6.0));
+    b.set_const("depth_json", "world_frame", Lit::Bool(true));
+
+    b.to_host("map_json", "json", "map_json");
+    b.to_host("depth_json", "json", "depth_json");
+
+    let mut host = compile(&reg, b.build());
+    let mut locked_frames = 0usize;
+    let mut world_point_clouds = 0usize;
+
+    for i in 0..5usize {
+        let cam_x = i as f64 * 0.03;
+        let left_eye = render_eye(cam_x);
+        let right_eye = render_eye(cam_x + BASELINE_M);
+        let sbs = sbs_frame_from_luma_eyes(
+            EYE_W,
+            EYE_H,
+            &left_eye,
+            &right_eye,
+            FourCc::GREY,
+            (i as u64 + 1) * 33_333_333,
+            i as u64 + 1,
+        );
+
+        common::feed_frame(host.host(), "frame", &sbs);
+        let report = host.step().expect("step");
+        assert_eq!(report.faults, 0, "tick {i} faulted: {report:?}");
+
+        let map_str = host
+            .host()
+            .take::<String>("map_json")
+            .expect("take map_json")
+            .expect("map_json");
+        let map_val: serde_json::Value = serde_json::from_str(&map_str).expect("valid map_json");
+        if map_val["pose"]["valid"] == serde_json::Value::Bool(true) {
+            locked_frames += 1;
+        }
+
+        let depth_str = host
+            .host()
+            .take::<String>("depth_json")
+            .expect("take depth_json")
+            .expect("depth_json");
+        let depth_val: serde_json::Value =
+            serde_json::from_str(&depth_str).expect("valid depth_json");
+        assert_eq!(depth_val["width"], EYE_W);
+        assert_eq!(depth_val["height"], EYE_H);
+        let pts = depth_val["points"].as_array().expect("points");
+        if pts.len() >= 50 {
+            let finite_ok = pts.iter().all(|p| {
+                p[0].as_f64().unwrap().is_finite()
+                    && p[1].as_f64().unwrap().is_finite()
+                    && p[2].as_f64().unwrap().is_finite()
+            });
+            assert!(finite_ok, "all world-frame 3D points must be finite");
+            world_point_clouds += 1;
+        }
+    }
+
+    assert!(
+        locked_frames >= 3,
+        "expected live_map SLAM to lock on SBS left eye tags (>=3 frames), got {locked_frames}"
+    );
+    assert!(
+        world_point_clouds >= 4,
+        "expected stereo depth_json to emit world-frame 3D point clouds (>=4 frames), got {world_point_clouds}"
+    );
 }

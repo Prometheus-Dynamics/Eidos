@@ -24,11 +24,13 @@ use daedalus_cpu_author::{Ctx, Fault, Timed};
 use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal};
 use eidos_calibration::{Point3, Se3Transform, se3_quaternion, transform_point};
 use eidos_core::{
-    BufferSize, ColorRange, ColorSpace, EidosError, FourCc, FrameEntry, FramePool, MediaFormat,
-    Resolution, allocate_host_frame, eidos_packed_layouts,
+    BufferSize, ColorRange, ColorSpace, EidosError, FourCc, FrameEntry, FrameLeaseCompat as _,
+    FramePool, MediaFormat, Resolution, allocate_host_frame, eidos_packed_layouts,
 };
 use eidos_depth::{DISP_SCALE, StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig};
-use eidos_frame::BorrowedLuma;
+use eidos_frame::{
+    BorrowedLuma, LumaPolicy, LumaRows, LumaSourceKind, PackedChannels, luma_source_ref,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::dense::DenseDepth;
@@ -852,7 +854,17 @@ pub fn format_depth_json(
                     } else {
                         1.0
                     };
-                    (cam.fx * sx, cam.fy * sy, cam.cx * sx, cam.cy * sy)
+                    let cx = if cam.cx > 0.0 {
+                        cam.cx * sx
+                    } else {
+                        w as f64 * 0.5
+                    };
+                    let cy = if cam.cy > 0.0 {
+                        cam.cy * sy
+                    } else {
+                        h as f64 * 0.5
+                    };
+                    (cam.fx * sx, cam.fy * sy, cx, cy)
                 }
                 None => match pose.and_then(|p| {
                     p.camera
@@ -982,6 +994,355 @@ pub fn depth_json(
     config: DepthJsonConfig,
 ) -> String {
     format_depth_json(depth, camera, pose, config)
+}
+
+// ---------------------------------------------------------------------------
+// 4. eidos:stereo.split_sbs
+// ---------------------------------------------------------------------------
+
+/// Configuration of `eidos:stereo.split_sbs`.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
+pub struct SplitSbsConfig {
+    #[port(
+        default = false,
+        description = "Swap left and right eye outputs.",
+        label = "Swap eyes",
+        group = "Stereo",
+        advanced = false
+    )]
+    pub swap_eyes: bool,
+    #[port(
+        default = 1,
+        min = 1,
+        max = 4,
+        step = 1,
+        description = "Integer box-downscale factor applied per eye (1 = native per-eye resolution, 2 = 2x2 box downscale).",
+        label = "Downscale",
+        group = "Stereo",
+        advanced = false
+    )]
+    pub downscale: i64,
+}
+
+impl Default for SplitSbsConfig {
+    fn default() -> Self {
+        Self {
+            swap_eyes: false,
+            downscale: 1,
+        }
+    }
+}
+
+/// Persistent pooled `GREY` frame buffers for `eidos:stereo.split_sbs`.
+#[derive(Default)]
+pub struct SplitSbsState {
+    left_pool: Option<((u32, u32), FramePool<()>)>,
+    right_pool: Option<((u32, u32), FramePool<()>)>,
+}
+
+impl SplitSbsState {
+    fn acquire_eye(
+        slot: &mut Option<((u32, u32), FramePool<()>)>,
+        w: u32,
+        h: u32,
+        stamp: FrameStamp,
+    ) -> Result<eidos_core::FrameLease, EidosError> {
+        let res = Resolution::new(w, h).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "split_sbs eye output requires non-zero resolution",
+        })?;
+        let format = MediaFormat::new(FourCc::GREY, res, ColorSpace::Unknown, ColorRange::Full);
+        let layouts = eidos_packed_layouts(FourCc::GREY, w, h, None, None)?;
+        let span = layouts.span().ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "split_sbs eye layout span overflowed",
+        })?;
+        let need_new = slot.as_ref().is_none_or(|(size, _)| *size != (w, h));
+        if need_new {
+            let pool = FramePool::host(4, BufferSize::new(span.max(1), 0))?;
+            *slot = Some(((w, h), pool));
+        }
+        let entry = FrameEntry::new(stamp.sequence, stamp.timestamp_ns, format, layouts);
+        if let Some((_, pool)) = slot.as_ref()
+            && let Ok(lease) = pool.acquire(entry)
+        {
+            return Ok(lease);
+        }
+        allocate_host_frame(format, stamp.timestamp_ns, None, None)
+    }
+}
+
+#[inline(always)]
+fn packed_rgb_luma(row: &[u8], x: usize, channels: PackedChannels) -> u8 {
+    match channels {
+        PackedChannels::Rgb => {
+            let o = x * 3;
+            ((77 * u16::from(row[o]) + 150 * u16::from(row[o + 1]) + 29 * u16::from(row[o + 2]))
+                >> 8) as u8
+        }
+        PackedChannels::Bgr => {
+            let o = x * 3;
+            ((29 * u16::from(row[o]) + 150 * u16::from(row[o + 1]) + 77 * u16::from(row[o + 2]))
+                >> 8) as u8
+        }
+        PackedChannels::Rgba => {
+            let o = x * 4;
+            ((77 * u16::from(row[o]) + 150 * u16::from(row[o + 1]) + 29 * u16::from(row[o + 2]))
+                >> 8) as u8
+        }
+        PackedChannels::Bgra => {
+            let o = x * 4;
+            ((29 * u16::from(row[o]) + 150 * u16::from(row[o + 1]) + 77 * u16::from(row[o + 2]))
+                >> 8) as u8
+        }
+    }
+}
+
+#[inline(always)]
+fn sample_luma_kind(kind: LumaSourceKind, row: &[u8], x: usize) -> u8 {
+    match kind {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => row[x],
+        LumaSourceKind::Yuyv => row[x * 2],
+        LumaSourceKind::Uyvy => row[x * 2 + 1],
+        LumaSourceKind::PackedColor(channels) => packed_rgb_luma(row, x, channels),
+    }
+}
+
+fn write_eye_luma(
+    rows: &LumaRows<'_>,
+    x_origin: usize,
+    scale: usize,
+    out_w: usize,
+    out_h: usize,
+    dst: &mut [u8],
+    dst_stride: usize,
+) -> Result<(), Fault> {
+    let kind = rows.kind();
+    match scale {
+        1 => match kind {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                for y in 0..out_h {
+                    let src = rows.row(y).map_err(node_error)?.data();
+                    let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                    dst_row.copy_from_slice(&src[x_origin..x_origin + out_w]);
+                }
+            }
+            LumaSourceKind::Yuyv => {
+                for y in 0..out_h {
+                    let src = rows.row(y).map_err(node_error)?.data();
+                    let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                    for (x, out) in dst_row.iter_mut().enumerate() {
+                        *out = src[(x_origin + x) * 2];
+                    }
+                }
+            }
+            LumaSourceKind::Uyvy => {
+                for y in 0..out_h {
+                    let src = rows.row(y).map_err(node_error)?.data();
+                    let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                    for (x, out) in dst_row.iter_mut().enumerate() {
+                        *out = src[(x_origin + x) * 2 + 1];
+                    }
+                }
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                for y in 0..out_h {
+                    let src = rows.row(y).map_err(node_error)?.data();
+                    let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                    for (x, out) in dst_row.iter_mut().enumerate() {
+                        *out = packed_rgb_luma(src, x_origin + x, channels);
+                    }
+                }
+            }
+        },
+        2 => match kind {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+                for y in 0..out_h {
+                    let r0 = rows.row(y * 2).map_err(node_error)?.data();
+                    let r1 = rows.row(y * 2 + 1).map_err(node_error)?.data();
+                    let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                    for (x, out) in dst_row.iter_mut().enumerate() {
+                        let sx = x_origin + x * 2;
+                        let sum = u16::from(r0[sx])
+                            + u16::from(r0[sx + 1])
+                            + u16::from(r1[sx])
+                            + u16::from(r1[sx + 1])
+                            + 2;
+                        *out = (sum >> 2) as u8;
+                    }
+                }
+            }
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
+                let off = usize::from(matches!(kind, LumaSourceKind::Uyvy));
+                for y in 0..out_h {
+                    let r0 = rows.row(y * 2).map_err(node_error)?.data();
+                    let r1 = rows.row(y * 2 + 1).map_err(node_error)?.data();
+                    let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                    for (x, out) in dst_row.iter_mut().enumerate() {
+                        let sx = (x_origin + x * 2) * 2 + off;
+                        let sum = u16::from(r0[sx])
+                            + u16::from(r0[sx + 2])
+                            + u16::from(r1[sx])
+                            + u16::from(r1[sx + 2])
+                            + 2;
+                        *out = (sum >> 2) as u8;
+                    }
+                }
+            }
+            LumaSourceKind::PackedColor(channels) => {
+                for y in 0..out_h {
+                    let r0 = rows.row(y * 2).map_err(node_error)?.data();
+                    let r1 = rows.row(y * 2 + 1).map_err(node_error)?.data();
+                    let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                    for (x, out) in dst_row.iter_mut().enumerate() {
+                        let sx = x_origin + x * 2;
+                        let sum = u16::from(packed_rgb_luma(r0, sx, channels))
+                            + u16::from(packed_rgb_luma(r0, sx + 1, channels))
+                            + u16::from(packed_rgb_luma(r1, sx, channels))
+                            + u16::from(packed_rgb_luma(r1, sx + 1, channels))
+                            + 2;
+                        *out = (sum >> 2) as u8;
+                    }
+                }
+            }
+        },
+        _ => {
+            let denom = (scale * scale) as u32;
+            let half = denom / 2;
+            for y in 0..out_h {
+                let sy0 = y * scale;
+                let dst_row = &mut dst[y * dst_stride..y * dst_stride + out_w];
+                for (x, out) in dst_row.iter_mut().enumerate() {
+                    let sx0 = x_origin + x * scale;
+                    let mut sum = 0u32;
+                    for dy in 0..scale {
+                        let src = rows.row(sy0 + dy).map_err(node_error)?.data();
+                        for dx in 0..scale {
+                            sum += u32::from(sample_luma_kind(kind, src, sx0 + dx));
+                        }
+                    }
+                    *out = ((sum + half) / denom) as u8;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn split_luma_rows_into_eyes(
+    rows: LumaRows<'_>,
+    stamp: FrameStamp,
+    config: SplitSbsConfig,
+    state: &mut SplitSbsState,
+) -> Result<(StyxFrame, StyxFrame), Fault> {
+    let src_w = rows.width();
+    let src_h = rows.len();
+    let eye_w = src_w / 2;
+    let scale = (config.downscale.clamp(1, 4)) as usize;
+    let out_w = eye_w / scale;
+    let out_h = src_h / scale;
+    if out_w == 0 || out_h == 0 {
+        return Err(Fault {
+            code: 1,
+            reason: "split_sbs input frame is too small for requested downscale",
+        });
+    }
+
+    let (left_x, right_x) = if config.swap_eyes {
+        (eye_w, 0)
+    } else {
+        (0, eye_w)
+    };
+
+    let mut left_lease =
+        SplitSbsState::acquire_eye(&mut state.left_pool, out_w as u32, out_h as u32, stamp)
+            .map_err(node_error)?;
+    let mut right_lease =
+        SplitSbsState::acquire_eye(&mut state.right_pool, out_w as u32, out_h as u32, stamp)
+            .map_err(node_error)?;
+
+    {
+        let mut planes = left_lease.write().ok_or(Fault {
+            code: 1,
+            reason: "split_sbs left output frame is not writable",
+        })?;
+        let plane = planes.plane(0).ok_or(Fault {
+            code: 1,
+            reason: "split_sbs left output missing plane 0",
+        })?;
+        write_eye_luma(&rows, left_x, scale, out_w, out_h, plane.data, plane.stride)?;
+    }
+    {
+        let mut planes = right_lease.write().ok_or(Fault {
+            code: 1,
+            reason: "split_sbs right output frame is not writable",
+        })?;
+        let plane = planes.plane(0).ok_or(Fault {
+            code: 1,
+            reason: "split_sbs right output missing plane 0",
+        })?;
+        write_eye_luma(
+            &rows,
+            right_x,
+            scale,
+            out_w,
+            out_h,
+            plane.data,
+            plane.stride,
+        )?;
+    }
+
+    let left_styx = styx_frame(left_lease).ok_or(Fault {
+        code: 1,
+        reason: "split_sbs left frame could not be wrapped as styx:frame",
+    })?;
+    let right_styx = styx_frame(right_lease).ok_or(Fault {
+        code: 1,
+        reason: "split_sbs right frame could not be wrapped as styx:frame",
+    })?;
+    Ok((left_styx, right_styx))
+}
+
+/// Splits a wide side-by-side stereo `styx:frame` (`2W x H`, Left in `0..W` and
+/// Right in `W..2W`) into pooled `GREY` `left` and `right` `styx:frame`s,
+/// preserving exact source `timestamp_ns` and `sequence`.
+///
+/// Supports `GREY`/`R8`, `NV12`/`I420`, `YUYV`/`UYVY`, `RGB3`/`RG24`/`BGR3`,
+/// `RGBA`/`BGRA` with **zero steady-state heap allocations once warm**, and
+/// automatically decodes compressed `MJPG` streams via pure-Rust `zune-jpeg`.
+#[node(
+    id = "eidos:stereo.split_sbs",
+    summary = "Splits a side-by-side (2W x H) stereo frame into pooled GREY left and right eye frames with optional swap and box downscale",
+    inputs("frame", config = SplitSbsConfig),
+    outputs("left", "right"),
+    metrics(split_ns = "ns"),
+    state(SplitSbsState)
+)]
+pub fn split_sbs(
+    ctx: &Ctx,
+    frame: &StyxFrame,
+    config: SplitSbsConfig,
+    state: &mut SplitSbsState,
+) -> Result<(StyxFrame, StyxFrame), Fault> {
+    let stamp = FrameStamp::of(frame);
+    ctx.timed(SplitSbsMetric::SplitNs, || {
+        let read = read_frame(frame).map_err(node_error)?;
+        let fref = read.frame_ref();
+        if fref.format().code == FourCc::MJPG {
+            let planes = fref.planes();
+            let plane = planes.first().ok_or(Fault {
+                code: 1,
+                reason: "split_sbs MJPG frame missing plane 0",
+            })?;
+            let decoded = eidos_io::decode_jpeg(plane.data()).map_err(node_error)?;
+            let rows = luma_source_ref(decoded.frame_ref(), LumaPolicy::PreferNative)
+                .and_then(|s| s.rows())
+                .map_err(node_error)?;
+            return split_luma_rows_into_eyes(rows, stamp, config, state);
+        }
+        let rows = luma_source_ref(fref, LumaPolicy::PreferNative)
+            .and_then(|s| s.rows())
+            .map_err(node_error)?;
+        split_luma_rows_into_eyes(rows, stamp, config, state)
+    })
 }
 
 #[cfg(test)]

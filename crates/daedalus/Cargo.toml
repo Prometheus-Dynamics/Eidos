@@ -33,7 +33,7 @@ eidos-features = { workspace = true, features = ["std"] }
 eidos-filter = { workspace = true, features = ["std"] }
 eidos-frame = { workspace = true, features = ["std"] }
 eidos-geometry = { workspace = true, features = ["std"] }
-eidos-io.workspace = true
+eidos-io = { workspace = true, features = ["jpeg"] }
 eidos-mapping.workspace = true
 eidos-mask = { workspace = true, features = ["std"] }
 eidos-motion = { workspace = true, features = ["std"] }

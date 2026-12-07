@@ -103,7 +103,9 @@ pub const STATIC_NODES: &[&NodeRecord] = &[
     &stereo_export::DEPTH_STEREO_NODE,
     &stereo_export::MAP_JSON_NODE,
     &stereo_export::DEPTH_JSON_NODE,
+    &stereo_export::SPLIT_SBS_NODE,
     &localization::IMU_FUSE_NODE,
+    &localization::MULTI_POSE_FUSE_NODE,
 ];
 
 /// Registers the internal zero-cost copy-conversion nodes used when a value
@@ -222,7 +224,9 @@ impl_config_typed! {
     stereo_export::StereoDepthConfig => "eidos:depth.stereo_config",
     stereo_export::MapJsonConfig => "eidos:export.map_json_config",
     stereo_export::DepthJsonConfig => "eidos:export.depth_json_config",
+    stereo_export::SplitSbsConfig => "eidos:stereo.split_sbs_config",
     localization::ImuFuseConfig => "eidos:localization.imu_fuse_config",
+    localization::MultiPoseFuseConfig => "eidos:localization.multi_pose_fuse_config",
 }
 
 mod copy_nodes {

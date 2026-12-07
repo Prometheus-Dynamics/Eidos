@@ -1,4 +1,5 @@
-//! Sensor-fused localization (`eidos:localization.imu_fuse`).
+//! Sensor-fused localization (`eidos:localization.imu_fuse` and
+//! `eidos:localization.multi_pose_fuse`).
 //!
 //! Combines visual multi-tag localization ([`MultiTagPose`], from
 //! `eidos:aruco.multi_tag_pose`) with live IMU readings ([`ImuSample`],
@@ -26,6 +27,7 @@
 
 use std::convert::Infallible;
 use std::f64::consts::PI;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use daedalus::host::HostValue;
@@ -755,6 +757,787 @@ pub fn imu_fuse(
         .expect("infallible pool fill");
 
     (fused, Arc::clone(&state.status_standby))
+}
+
+// ---------------------------------------------------------------------------
+// Multi-camera & external vision + IMU 6-DOF pose fusion
+// (`eidos:localization.multi_pose_fuse`)
+// ---------------------------------------------------------------------------
+
+/// Configuration of `eidos:localization.multi_pose_fuse`.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
+pub struct MultiPoseFuseConfig {
+    #[port(
+        default = 250,
+        min = 0,
+        max = 10000,
+        step = 10,
+        description = "Maximum pose age relative to the newest sensor/pose timestamp before discarding a stale source (0 = disabled).",
+        label = "Max pose age",
+        unit = "ms",
+        group = "Fusion",
+        advanced = false
+    )]
+    pub max_age_ms: u32,
+    #[port(
+        default = 0.20,
+        min = 0.0,
+        max = 1.0,
+        step = 0.01,
+        description = "Maximum single-tag pose ambiguity accepted into fusion (0 = disabled).",
+        label = "Max ambiguity",
+        group = "Fusion",
+        advanced = false
+    )]
+    pub max_ambiguity: f64,
+    #[port(
+        default = 1.5,
+        min = 0.1,
+        max = 20.0,
+        step = 0.1,
+        description = "Maximum Euclidean translation disagreement from the running state or peer consensus before rejecting an outlier source.",
+        label = "Outlier gate",
+        unit = "m",
+        group = "Fusion",
+        advanced = false
+    )]
+    pub outlier_gate_m: f64,
+    #[port(
+        default = 500,
+        min = 0,
+        max = 10000,
+        step = 50,
+        description = "Maximum occlusion coast duration using IMU orientation/gyro when all vision sources drop out.",
+        label = "Max coast",
+        unit = "ms",
+        group = "Fusion",
+        advanced = false
+    )]
+    pub max_coast_ms: u32,
+    #[port(
+        default = 4.0,
+        min = 1.0,
+        max = 20.0,
+        step = 0.5,
+        description = "Base inverse-variance weight multiplier favoring multi-tag solves (2+ inliers) over single-tag solves.",
+        label = "Multi-tag weight",
+        group = "Fusion",
+        advanced = false
+    )]
+    pub multi_tag_weight: f64,
+}
+
+impl Default for MultiPoseFuseConfig {
+    fn default() -> Self {
+        Self {
+            max_age_ms: 250,
+            max_ambiguity: 0.20,
+            outlier_gate_m: 1.5,
+            max_coast_ms: 500,
+            multi_tag_weight: 4.0,
+        }
+    }
+}
+
+/// Persistent filter state and pooled outputs for [`multi_pose_fuse`].
+pub struct MultiPoseFuseState {
+    pose_pool: OutputPool<MultiTagPose>,
+    status_pool: OutputPool<String>,
+    locked: bool,
+    has_yaw_offset: bool,
+    yaw_offset: f64,
+    last_visual_ns: u64,
+    last_imu_ns: u64,
+    last_quat: [f64; 4],
+    last_translation: [f64; 3],
+    last_rig_from_camera: Option<Se3Transform>,
+    last_cal_status: CalibrationStatus,
+}
+
+impl Default for MultiPoseFuseState {
+    fn default() -> Self {
+        Self {
+            pose_pool: OutputPool::default(),
+            status_pool: OutputPool::default(),
+            locked: false,
+            has_yaw_offset: false,
+            yaw_offset: 0.0,
+            last_visual_ns: 0,
+            last_imu_ns: 0,
+            last_quat: [1.0, 0.0, 0.0, 0.0],
+            last_translation: [0.0, 0.0, 0.0],
+            last_rig_from_camera: None,
+            last_cal_status: CalibrationStatus::Uncalibrated,
+        }
+    }
+}
+
+impl MultiPoseFuseState {
+    /// Clears temporal filter state while keeping pooled output buffers warm.
+    pub fn reset(&mut self) {
+        self.locked = false;
+        self.has_yaw_offset = false;
+        self.yaw_offset = 0.0;
+        self.last_visual_ns = 0;
+        self.last_imu_ns = 0;
+        self.last_quat = [1.0, 0.0, 0.0, 0.0];
+        self.last_translation = [0.0, 0.0, 0.0];
+        self.last_rig_from_camera = None;
+        self.last_cal_status = CalibrationStatus::Uncalibrated;
+    }
+}
+
+/// Antipodal-safe Markley weighted average of up to 4 unit quaternions via
+/// power iteration on the 4x4 weighted scatter matrix `M = sum_i w_i q_i q_i^T`.
+fn markley_weighted_quat_avg(quats: &[[f64; 4]], weights: &[f64]) -> [f64; 4] {
+    debug_assert_eq!(quats.len(), weights.len());
+    if quats.is_empty() {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    if quats.len() == 1 {
+        return quat_normalize(quats[0]).unwrap_or([1.0, 0.0, 0.0, 0.0]);
+    }
+
+    // Align hemispheres to the highest-weight quaternion for clean initialization.
+    let mut ref_idx = 0usize;
+    let mut best_w = weights[0];
+    for (i, &w) in weights.iter().enumerate().skip(1) {
+        if w > best_w {
+            best_w = w;
+            ref_idx = i;
+        }
+    }
+    let q_ref = quats[ref_idx];
+
+    let mut m = [[0.0f64; 4]; 4];
+    let mut init = [0.0f64; 4];
+    for (&q_raw, &w) in quats.iter().zip(weights.iter()) {
+        if w <= 0.0 {
+            continue;
+        }
+        let dot =
+            q_raw[0] * q_ref[0] + q_raw[1] * q_ref[1] + q_raw[2] * q_ref[2] + q_raw[3] * q_ref[3];
+        let q = if dot < 0.0 {
+            [-q_raw[0], -q_raw[1], -q_raw[2], -q_raw[3]]
+        } else {
+            q_raw
+        };
+        for a in 0..4 {
+            init[a] += w * q[a];
+            for b in 0..4 {
+                m[a][b] += w * q[a] * q[b];
+            }
+        }
+    }
+
+    let mut v = quat_normalize(init).unwrap_or(q_ref);
+    for _ in 0..12 {
+        let next = [
+            m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2] + m[0][3] * v[3],
+            m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2] + m[1][3] * v[3],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2] + m[2][3] * v[3],
+            m[3][0] * v[0] + m[3][1] * v[1] + m[3][2] * v[2] + m[3][3] * v[3],
+        ];
+        if let Some(unit) = quat_normalize(next) {
+            v = unit;
+        } else {
+            break;
+        }
+    }
+    v
+}
+
+#[inline]
+fn dist_3d(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+/// Estimates mean camera-to-tag distance in meters from `pose.tags`, falling
+/// back to a neutral `1.5 m` when tag transforms are absent or unpopulated.
+#[inline]
+fn estimate_avg_tag_distance_m(pose: &eidos_calibration::MultiTagPose) -> f64 {
+    let mut sum = 0.0f64;
+    let mut count = 0u32;
+    for tag in &pose.tags {
+        if !tag.inlier {
+            continue;
+        }
+        let t = tag.camera_from_tag.translation;
+        let d = (t.x * t.x + t.y * t.y + t.z * t.z).sqrt();
+        if d.is_finite() && d > 1e-4 {
+            sum += d;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        for tag in &pose.tags {
+            let t = tag.camera_from_tag.translation;
+            let d = (t.x * t.x + t.y * t.y + t.z * t.z).sqrt();
+            if d.is_finite() && d > 1e-4 {
+                sum += d;
+                count += 1;
+            }
+        }
+    }
+    if count > 0 {
+        (sum / f64::from(count)).clamp(0.25, 25.0)
+    } else {
+        1.5
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PoseCandidateEntry<'a> {
+    src: &'a MultiTagPose,
+    q: [f64; 4],
+    t: [f64; 3],
+    rig_from_camera: Option<Se3Transform>,
+    raw_weight: f64,
+}
+
+/// Fuses up to 4 independent 6-DOF visual pose streams (`pose_0..=pose_3`,
+/// e.g. multiple AprilTag cameras and/or external `helios-fusion-source`
+/// streams) with optional live IMU/AHRS readings using inverse-variance
+/// weighting, outlier gating, antipodal-safe Markley quaternion averaging, and
+/// short-term IMU occlusion coasting.
+#[node(
+    id = "eidos:localization.multi_pose_fuse",
+    summary = "Fuses up to 4 6-DOF visual pose streams with optional IMU/AHRS using inverse-variance weighting, outlier gating, Markley quaternion averaging, and occlusion coasting",
+    inputs(
+        "pose_0",
+        "pose_1",
+        "pose_2",
+        "pose_3",
+        "imu",
+        "orientation",
+        config = MultiPoseFuseConfig
+    ),
+    outputs("fused_pose", "status"),
+    state(MultiPoseFuseState)
+)]
+#[allow(clippy::too_many_arguments)]
+pub fn multi_pose_fuse(
+    pose_0: Option<&MultiTagPose>,
+    pose_1: Option<&MultiTagPose>,
+    pose_2: Option<&MultiTagPose>,
+    pose_3: Option<&MultiTagPose>,
+    imu: Option<&ImuSample>,
+    orientation: Option<&OrientationSample>,
+    config: MultiPoseFuseConfig,
+    state: &mut MultiPoseFuseState,
+) -> (Arc<MultiTagPose>, Arc<String>) {
+    let inputs = [pose_0, pose_1, pose_2, pose_3];
+    let orient_q = orientation.and_then(orientation_quat);
+    let valid_imu = imu.filter(|s| s.valid);
+    let accel_up = valid_imu.and_then(accel_up_body);
+    let imu_up = orient_q.map(up_body_from_quat).or(accel_up);
+    let has_sensor = orient_q.is_some() || valid_imu.is_some();
+
+    // Monotonic clock reference: newest valid timestamp across sensors and poses.
+    let mut now_ns = 0u64;
+    if let Some(o) = orientation.filter(|o| o.valid) {
+        now_ns = now_ns.max(o.timestamp_ns);
+    }
+    if let Some(s) = valid_imu {
+        now_ns = now_ns.max(s.timestamp_ns);
+    }
+    for p in inputs.into_iter().flatten() {
+        now_ns = now_ns.max(p.stamp.timestamp_ns);
+    }
+
+    let gyro_dt_s = match valid_imu {
+        Some(s) if s.timestamp_ns > 0 && state.last_imu_ns > 0 => {
+            let dt_ns = s.timestamp_ns.saturating_sub(state.last_imu_ns);
+            (dt_ns as f64 * 1e-9).clamp(0.0, 0.2)
+        }
+        _ => 0.0,
+    };
+    if let Some(s) = valid_imu.filter(|s| s.timestamp_ns > 0) {
+        state.last_imu_ns = s.timestamp_ns;
+    }
+
+    let max_age_ns = u64::from(config.max_age_ms).saturating_mul(1_000_000);
+    let max_ambiguity = if config.max_ambiguity.is_finite() {
+        config.max_ambiguity.clamp(0.0, 1.0)
+    } else {
+        0.20
+    };
+    let outlier_gate_m = if config.outlier_gate_m.is_finite() {
+        config.outlier_gate_m.max(0.05)
+    } else {
+        1.5
+    };
+    let multi_tag_weight = if config.multi_tag_weight.is_finite() {
+        config.multi_tag_weight.max(1.0)
+    } else {
+        4.0
+    };
+
+    // Stage 1: Per-source validity, age, ambiguity, and IMU tilt-flip screening.
+    let mut candidates: [Option<PoseCandidateEntry<'_>>; 4] = [None; 4];
+    let mut cand_count = 0usize;
+    let mut rejected = 0usize;
+
+    for p in inputs.into_iter().flatten() {
+        if !p.pose.valid {
+            continue;
+        }
+        if config.max_age_ms > 0
+            && p.stamp.timestamp_ns > 0
+            && now_ns > p.stamp.timestamp_ns
+            && now_ns - p.stamp.timestamp_ns > max_age_ns
+        {
+            rejected += 1;
+            continue;
+        }
+        if max_ambiguity > 0.0
+            && p.pose.inlier_tags <= 1
+            && p.pose.ambiguity.is_finite()
+            && p.pose.ambiguity > max_ambiguity
+        {
+            rejected += 1;
+            continue;
+        }
+
+        let (active_se3, rig_from_camera) = match p.pose.reference_from_rig {
+            Some(rig) => (
+                rig,
+                Some(se3_compose(se3_inverse(rig), p.pose.reference_from_camera)),
+            ),
+            None => (p.pose.reference_from_camera, None),
+        };
+        let t = [
+            active_se3.translation.x,
+            active_se3.translation.y,
+            active_se3.translation.z,
+        ];
+        if !t.iter().all(|v| v.is_finite()) {
+            rejected += 1;
+            continue;
+        }
+        let q = quat_from_se3(&active_se3);
+
+        if p.pose.inlier_tags <= 1
+            && let Some(ref_up) = imu_up
+        {
+            let vis_up = up_body_from_quat(q);
+            if tilt_error_deg(vis_up, ref_up) > 25.0 {
+                rejected += 1;
+                continue;
+            }
+        }
+
+        let tag_factor = if p.pose.inlier_tags >= 2 {
+            multi_tag_weight * (f64::from(p.pose.inlier_tags) * 0.5)
+        } else {
+            1.0
+        };
+        let avg_dist_m = estimate_avg_tag_distance_m(&p.pose);
+        let dist_factor = 1.0 / (avg_dist_m * avg_dist_m);
+        let amb = if p.pose.inlier_tags >= 2 {
+            0.05
+        } else if p.pose.ambiguity.is_finite() && p.pose.ambiguity > 0.0 {
+            p.pose.ambiguity.clamp(0.02, 1.0)
+        } else {
+            0.15
+        };
+        let amb_factor = 1.0 / amb;
+        let rms_factor = if p.pose.rms_px.is_finite() && p.pose.rms_px > 0.0 {
+            1.0 / (1.0 + p.pose.rms_px * p.pose.rms_px)
+        } else {
+            1.0
+        };
+        let raw_weight = (tag_factor * dist_factor * amb_factor * rms_factor).max(1e-6);
+
+        candidates[cand_count] = Some(PoseCandidateEntry {
+            src: p,
+            q,
+            t,
+            rig_from_camera,
+            raw_weight,
+        });
+        cand_count += 1;
+    }
+
+    // Stage 2: Translation outlier gating against running state and peer consensus.
+    let mut keep = [false; 4];
+    if cand_count > 0 {
+        if state.locked {
+            let mut in_gate = 0usize;
+            for i in 0..cand_count {
+                let c = candidates[i].unwrap();
+                if dist_3d(c.t, state.last_translation) <= outlier_gate_m {
+                    keep[i] = true;
+                    in_gate += 1;
+                }
+            }
+            if in_gate > 0 {
+                rejected += cand_count - in_gate;
+            } else if cand_count >= 2 {
+                // All sources jumped beyond gate: accept only if >=2 sources form a mutual consensus cluster.
+                let mut best_cluster_count = 0usize;
+                let mut best_cluster_weight = -1.0f64;
+                let mut best_mask = [false; 4];
+                for i in 0..cand_count {
+                    let ci = candidates[i].unwrap();
+                    let mut mask = [false; 4];
+                    let mut cnt = 0usize;
+                    let mut wsum = 0.0f64;
+                    for j in 0..cand_count {
+                        let cj = candidates[j].unwrap();
+                        if dist_3d(ci.t, cj.t) <= outlier_gate_m {
+                            mask[j] = true;
+                            cnt += 1;
+                            wsum += cj.raw_weight;
+                        }
+                    }
+                    if cnt >= 2
+                        && (cnt > best_cluster_count
+                            || (cnt == best_cluster_count && wsum > best_cluster_weight))
+                    {
+                        best_cluster_count = cnt;
+                        best_cluster_weight = wsum;
+                        best_mask = mask;
+                    }
+                }
+                if best_cluster_count >= 2 {
+                    keep = best_mask;
+                    rejected += cand_count - best_cluster_count;
+                } else {
+                    rejected += cand_count;
+                }
+            } else {
+                // Single-source teleport while locked: reject outlier rather than teleporting.
+                rejected += cand_count;
+            }
+        } else if cand_count >= 2 {
+            // Cold start with multiple sources: choose the highest-weight consistent cluster.
+            let mut best_cluster_count = 0usize;
+            let mut best_cluster_weight = -1.0f64;
+            let mut best_mask = [false; 4];
+            for i in 0..cand_count {
+                let ci = candidates[i].unwrap();
+                let mut mask = [false; 4];
+                let mut cnt = 0usize;
+                let mut wsum = 0.0f64;
+                for j in 0..cand_count {
+                    let cj = candidates[j].unwrap();
+                    if dist_3d(ci.t, cj.t) <= outlier_gate_m {
+                        mask[j] = true;
+                        cnt += 1;
+                        wsum += cj.raw_weight;
+                    }
+                }
+                if cnt > best_cluster_count
+                    || (cnt == best_cluster_count && wsum > best_cluster_weight)
+                {
+                    best_cluster_count = cnt;
+                    best_cluster_weight = wsum;
+                    best_mask = mask;
+                }
+            }
+            keep = best_mask;
+            rejected += cand_count - best_cluster_count;
+        } else {
+            keep[0] = true;
+        }
+    }
+
+    // Compact accepted candidates on the stack (zero allocations).
+    let mut accepted: [Option<PoseCandidateEntry<'_>>; 4] = [None; 4];
+    let mut active = 0usize;
+    let mut weight_sum = 0.0f64;
+    for i in 0..cand_count {
+        if keep[i] {
+            let c = candidates[i].unwrap();
+            accepted[active] = Some(c);
+            weight_sum += c.raw_weight;
+            active += 1;
+        }
+    }
+
+    if active > 0 && weight_sum > 0.0 {
+        let mut norm_weights = [0.0f64; 4];
+        let mut quats = [[1.0f64, 0.0, 0.0, 0.0]; 4];
+        let mut t_vis = [0.0f64; 3];
+        let mut best_idx = 0usize;
+        let mut best_w = -1.0f64;
+        let mut newest_stamp = FrameStamp::default();
+        let mut total_inliers = 0u32;
+        let mut weighted_rms = 0.0f64;
+        let mut weighted_amb = 0.0f64;
+        let mut any_rig: Option<Se3Transform> = None;
+        let mut cal_status = CalibrationStatus::Uncalibrated;
+
+        for i in 0..active {
+            let c = accepted[i].unwrap();
+            let nw = c.raw_weight / weight_sum;
+            norm_weights[i] = nw;
+            quats[i] = c.q;
+            t_vis[0] += nw * c.t[0];
+            t_vis[1] += nw * c.t[1];
+            t_vis[2] += nw * c.t[2];
+            total_inliers = total_inliers.saturating_add(c.src.pose.inlier_tags);
+            if c.src.pose.rms_px.is_finite() {
+                weighted_rms += nw * c.src.pose.rms_px;
+            }
+            if c.src.pose.ambiguity.is_finite() {
+                weighted_amb += nw * c.src.pose.ambiguity;
+            }
+            if nw > best_w {
+                best_w = nw;
+                best_idx = i;
+                cal_status = c.src.pose.status;
+                if c.rig_from_camera.is_some() {
+                    any_rig = c.rig_from_camera;
+                }
+            }
+            if any_rig.is_none() && c.rig_from_camera.is_some() {
+                any_rig = c.rig_from_camera;
+            }
+            if c.src.stamp.timestamp_ns >= newest_stamp.timestamp_ns {
+                newest_stamp = c.src.stamp;
+            }
+        }
+        let _ = best_idx;
+
+        let q_vis = markley_weighted_quat_avg(&quats[..active], &norm_weights[..active]);
+
+        // Stage 3: Complementary IMU fusion (when IMU/AHRS is wired and valid).
+        const ROT_ALPHA: f64 = 0.35;
+        const POS_ALPHA: f64 = 0.50;
+
+        let (q_fused, t_fused, mode_label) = if let Some(q_imu) = orient_q {
+            let vis_yaw = yaw_from_quat(q_vis);
+            let imu_yaw = yaw_from_quat(q_imu);
+            let meas_yaw_offset = wrap_pi(vis_yaw - imu_yaw);
+            if !state.locked || !state.has_yaw_offset {
+                state.yaw_offset = meas_yaw_offset;
+                state.has_yaw_offset = true;
+            } else {
+                let err = wrap_pi(meas_yaw_offset - state.yaw_offset);
+                state.yaw_offset = wrap_pi(state.yaw_offset + ROT_ALPHA * err);
+            }
+            let q_imu_field =
+                quat_normalize(quat_mul(quat_from_yaw(state.yaw_offset), q_imu)).unwrap_or(q_vis);
+            let q_out = quat_slerp(q_imu_field, q_vis, ROT_ALPHA);
+            let t_out = if state.locked {
+                [
+                    state.last_translation[0] + POS_ALPHA * (t_vis[0] - state.last_translation[0]),
+                    state.last_translation[1] + POS_ALPHA * (t_vis[1] - state.last_translation[1]),
+                    state.last_translation[2] + POS_ALPHA * (t_vis[2] - state.last_translation[2]),
+                ]
+            } else {
+                t_vis
+            };
+            let label = if active >= 2 {
+                "MultiVision+IMU"
+            } else {
+                "Vision+IMU"
+            };
+            (q_out, t_out, label)
+        } else if let Some(s) = valid_imu {
+            let q_pred = if state.locked && gyro_dt_s > 0.0 {
+                let dq = quat_from_gyro_delta(s.gx, s.gy, s.gz, gyro_dt_s);
+                quat_normalize(quat_mul(state.last_quat, dq)).unwrap_or(q_vis)
+            } else {
+                q_vis
+            };
+            let q_out = quat_slerp(q_pred, q_vis, ROT_ALPHA);
+            let t_out = if state.locked {
+                [
+                    state.last_translation[0] + POS_ALPHA * (t_vis[0] - state.last_translation[0]),
+                    state.last_translation[1] + POS_ALPHA * (t_vis[1] - state.last_translation[1]),
+                    state.last_translation[2] + POS_ALPHA * (t_vis[2] - state.last_translation[2]),
+                ]
+            } else {
+                t_vis
+            };
+            let label = if active >= 2 {
+                "MultiVision+IMU"
+            } else {
+                "Vision+IMU"
+            };
+            (q_out, t_out, label)
+        } else {
+            let label = if active >= 2 { "MultiVision" } else { "Vision" };
+            (q_vis, t_vis, label)
+        };
+
+        state.locked = true;
+        state.last_visual_ns = now_ns;
+        state.last_quat = q_fused;
+        state.last_translation = t_fused;
+        state.last_rig_from_camera = any_rig;
+        state.last_cal_status = cal_status;
+
+        let fused = state
+            .pose_pool
+            .fill::<Infallible>(
+                || Ok(MultiTagPose::default()),
+                |out| {
+                    out.stamp = newest_stamp;
+                    out.covariance = None;
+                    out.pose.status = cal_status;
+                    out.pose.valid = true;
+                    write_se3_into_multi_tag(&mut out.pose, q_fused, t_fused, any_rig);
+                    out.pose.rms_px = weighted_rms;
+                    out.pose.inlier_tags = total_inliers;
+                    out.pose.ambiguity = if total_inliers >= 2 {
+                        0.0
+                    } else {
+                        weighted_amb
+                    };
+                    out.pose.unknown_tags = 0;
+                    out.pose.unsolved_tags = 0;
+                    out.pose.tags.clear();
+                    for c in accepted[..active].iter().flatten() {
+                        for tag in &c.src.pose.tags {
+                            if out.pose.tags.len() >= 64 {
+                                break;
+                            }
+                            if !out.pose.tags.iter().any(|existing| existing.id == tag.id) {
+                                out.pose.tags.push(*tag);
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .expect("infallible pool fill");
+
+        let status = state
+            .status_pool
+            .fill::<Infallible>(
+                || Ok(String::with_capacity(160)),
+                |out| {
+                    out.clear();
+                    let _ = write!(
+                        out,
+                        "{mode_label} (sources={active}, rejected={rejected}, w=["
+                    );
+                    for (idx, &nw) in norm_weights[..active].iter().enumerate() {
+                        if idx > 0 {
+                            out.push(',');
+                        }
+                        let _ = write!(out, "{nw:.2}");
+                    }
+                    out.push_str("])");
+                    Ok(())
+                },
+            )
+            .expect("infallible pool fill");
+
+        return (fused, status);
+    }
+
+    // Stage 4: No accepted visual sources -> attempt IMU occlusion coasting.
+    let max_coast_ns = u64::from(config.max_coast_ms).saturating_mul(1_000_000);
+    let elapsed_ns = now_ns.saturating_sub(state.last_visual_ns);
+    if state.locked && has_sensor && config.max_coast_ms > 0 && elapsed_ns <= max_coast_ns {
+        let q_coast = if let Some(q_imu) = orient_q {
+            if !state.has_yaw_offset {
+                state.yaw_offset = wrap_pi(yaw_from_quat(state.last_quat) - yaw_from_quat(q_imu));
+                state.has_yaw_offset = true;
+            }
+            quat_normalize(quat_mul(quat_from_yaw(state.yaw_offset), q_imu))
+                .unwrap_or(state.last_quat)
+        } else if let Some(s) = valid_imu {
+            let dq = quat_from_gyro_delta(s.gx, s.gy, s.gz, gyro_dt_s);
+            quat_normalize(quat_mul(state.last_quat, dq)).unwrap_or(state.last_quat)
+        } else {
+            state.last_quat
+        };
+
+        state.last_quat = q_coast;
+        let t_coast = state.last_translation;
+        let rig_from_camera = state.last_rig_from_camera;
+        let cal_status = state.last_cal_status;
+
+        let fused = state
+            .pose_pool
+            .fill::<Infallible>(
+                || Ok(MultiTagPose::default()),
+                |out| {
+                    out.stamp = FrameStamp {
+                        timestamp_ns: now_ns,
+                        sequence: 0,
+                    };
+                    out.covariance = None;
+                    out.pose.status = cal_status;
+                    out.pose.valid = true;
+                    write_se3_into_multi_tag(&mut out.pose, q_coast, t_coast, rig_from_camera);
+                    out.pose.rms_px = 0.0;
+                    out.pose.inlier_tags = 0;
+                    out.pose.ambiguity = 0.0;
+                    out.pose.unknown_tags = 0;
+                    out.pose.unsolved_tags = 0;
+                    out.pose.tags.clear();
+                    Ok(())
+                },
+            )
+            .expect("infallible pool fill");
+
+        let status = state
+            .status_pool
+            .fill::<Infallible>(
+                || Ok(String::with_capacity(160)),
+                |out| {
+                    out.clear();
+                    let _ = write!(out, "IMU Coast (sources=0, rejected={rejected})");
+                    Ok(())
+                },
+            )
+            .expect("infallible pool fill");
+
+        return (fused, status);
+    }
+
+    // Stage 5: Standby.
+    state.locked = false;
+    state.has_yaw_offset = false;
+    let fused = state
+        .pose_pool
+        .fill::<Infallible>(
+            || Ok(MultiTagPose::default()),
+            |out| {
+                out.stamp = FrameStamp {
+                    timestamp_ns: now_ns,
+                    sequence: 0,
+                };
+                out.covariance = None;
+                out.pose.status = CalibrationStatus::Uncalibrated;
+                out.pose.valid = false;
+                out.pose.camera_from_reference = se3_identity();
+                out.pose.reference_from_camera = se3_identity();
+                out.pose.reference_from_rig = None;
+                out.pose.rms_px = 0.0;
+                out.pose.inlier_tags = 0;
+                out.pose.ambiguity = 0.0;
+                out.pose.unknown_tags = 0;
+                out.pose.unsolved_tags = 0;
+                out.pose.tags.clear();
+                Ok(())
+            },
+        )
+        .expect("infallible pool fill");
+
+    let status = state
+        .status_pool
+        .fill::<Infallible>(
+            || Ok(String::with_capacity(160)),
+            |out| {
+                out.clear();
+                let _ = write!(out, "Standby (sources=0, rejected={rejected})");
+                Ok(())
+            },
+        )
+        .expect("infallible pool fill");
+
+    (fused, status)
 }
 
 #[cfg(test)]

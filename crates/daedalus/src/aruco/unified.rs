@@ -1376,7 +1376,8 @@ pub fn format_apriltag_json_with_fusion_status(
             }
             out.push(']');
             if let Some(status) = fusion_status {
-                let imu_fused = matches!(status, "vision+imu" | "imu_coast");
+                let imu_fused =
+                    matches!(status, "vision+imu" | "imu_coast") || status.contains("IMU");
                 out.push_str(",\"source\":");
                 push_json_str(&mut out, status);
                 let _ = write!(out, ",\"imu_fused\":{imu_fused}");
@@ -1389,7 +1390,8 @@ pub fn format_apriltag_json_with_fusion_status(
                 mp.pose.status.name(),
             );
             if let Some(status) = fusion_status {
-                let imu_fused = matches!(status, "vision+imu" | "imu_coast");
+                let imu_fused =
+                    matches!(status, "vision+imu" | "imu_coast") || status.contains("IMU");
                 out.push_str(",\"source\":");
                 push_json_str(&mut out, status);
                 let _ = write!(out, ",\"imu_fused\":{imu_fused}");

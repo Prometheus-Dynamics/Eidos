@@ -265,6 +265,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "min_side",
         ],
     ),
+    (ids::STEREO_SPLIT_SBS, &["swap_eyes", "downscale"]),
     (
         ids::LOCALIZATION_IMU_FUSE,
         &[
@@ -273,6 +274,16 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "rot_alpha",
             "pos_alpha",
             "reject_flips",
+        ],
+    ),
+    (
+        ids::LOCALIZATION_MULTI_POSE_FUSE,
+        &[
+            "max_age_ms",
+            "max_ambiguity",
+            "outlier_gate_m",
+            "max_coast_ms",
+            "multi_tag_weight",
         ],
     ),
 ];
