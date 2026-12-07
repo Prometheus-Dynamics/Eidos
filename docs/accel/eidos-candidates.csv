@@ -631,3 +631,4 @@ eidos.detectors.tracked_window_masks,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa 
 eidos.contour.run_quad_tracer,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.aruco.aruco_decode,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.aruco.aruco_corner_refine,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.ml.ml_dot_i8,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
