@@ -1,0 +1,112 @@
+name: Next CI
+
+on:
+  push:
+    branches:
+      - next
+  pull_request:
+    branches:
+      - next
+  workflow_dispatch:
+
+concurrency:
+  group: next-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+  CARGO_PROFILE_TEST_DEBUG: "false"
+  CARGO_PROFILE_DEV_DEBUG: "false"
+  CARGO_PROFILE_TEST_LTO: "off"
+  RUSTUP_TOOLCHAIN: "1.100.1"
+
+jobs:
+  format-and-pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Check single revision of org git crates
+        run: ./scripts/check-one-dep-revision.sh
+
+  clippy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run clippy on core, CV, and Daedalus plugin crates
+        run: |
+          cargo clippy --locked -p eidos-aruco -p eidos-contour -p eidos-depth -p eidos-mask -p eidos-motion -p eidos-daedalus -p eidos-daedalus-plugin --all-targets -- -D warnings
+          cargo clippy --locked -p eidos-daedalus --features dylib --all-targets -- -D warnings
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests (aruco, contour, depth, mask, motion)
+        run: |
+          cargo test --locked -p eidos-aruco -p eidos-contour -p eidos-depth -p eidos-mask -p eidos-motion --lib
+          cargo test --locked -p eidos-depth -p eidos-mask -p eidos-motion --features simd,x86 --lib
+
+      - name: Run Daedalus node and graph integration tests
+        run: |
+          cargo test --locked -p eidos-daedalus --lib \
+            --test catalog \
+            --test config_defaults \
+            --test palette \
+            --test frame_stamp \
+            --test localization_imu_fuse \
+            --test monocular_keyframe_depth \
+            --test stereo_export \
+            --test wire_mirrors \
+            --test zero_alloc
+
+      - name: Run cdylib plugin load tests
+        run: cargo test --locked -p eidos-daedalus --features dylib --test dylib_load -- --ignored
+
+  nostd-rv32:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain (riscv32imac)
+        uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: riscv32imac-unknown-none-elf
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check no_std RV32IMAC MCU targets
+        run: cargo check --locked -p eidos-aruco -p eidos-contour -p eidos-mask -p eidos-motion -p eidos-nostd-smoke --target riscv32imac-unknown-none-elf --no-default-features
