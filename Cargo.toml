@@ -24,6 +24,7 @@ members = [
     "crates/macros",
     "crates/mapping",
     "crates/mask",
+    "crates/ml",
     "crates/motion",
     "crates/nostd-smoke",
     "crates/reconstruction",
@@ -63,6 +64,7 @@ eidos-io = { path = "crates/io", version = "1.0.1-dev" }
 eidos-macros = { path = "crates/macros", version = "1.0.1-dev" }
 eidos-mapping = { path = "crates/mapping", version = "1.0.1-dev" }
 eidos-mask = { path = "crates/mask", version = "1.0.1-dev", default-features = false }
+eidos-ml = { path = "crates/ml", version = "1.0.1-dev", default-features = false }
 eidos-motion = { path = "crates/motion", version = "1.0.1-dev", default-features = false }
 eidos-reconstruction = { path = "crates/reconstruction", version = "1.0.1-dev", default-features = false }
 eidos-sampling = { path = "crates/sampling", version = "1.0.1-dev", default-features = false }

@@ -43,6 +43,9 @@ pub const DEPTH_JSON: &str = "eidos:export.depth_json";
 pub const STEREO_SPLIT_SBS: &str = "eidos:stereo.split_sbs";
 pub const LOCALIZATION_IMU_FUSE: &str = "eidos:localization.imu_fuse";
 pub const LOCALIZATION_MULTI_POSE_FUSE: &str = "eidos:localization.multi_pose_fuse";
+pub const ML_YOLO_DETECT: &str = "eidos:ml.yolo_detect";
+pub const ML_CLASSIFY: &str = "eidos:ml.classify";
+pub const DETECTIONS_2D_JSON: &str = "eidos:export.detections_2d_json";
 
 /// Every id above.
 pub const ALL: &[&str] = &[
@@ -84,4 +87,7 @@ pub const ALL: &[&str] = &[
     STEREO_SPLIT_SBS,
     LOCALIZATION_IMU_FUSE,
     LOCALIZATION_MULTI_POSE_FUSE,
+    ML_YOLO_DETECT,
+    ML_CLASSIFY,
+    DETECTIONS_2D_JSON,
 ];

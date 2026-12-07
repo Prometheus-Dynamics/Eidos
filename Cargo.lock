@@ -647,6 +647,7 @@ dependencies = [
  "eidos-io",
  "eidos-mapping",
  "eidos-mask",
+ "eidos-ml",
  "eidos-motion",
  "eidos-reconstruction",
  "eidos-sampling",
@@ -847,6 +848,13 @@ dependencies = [
  "eidos-test-fixtures",
  "libc",
  "rayon",
+]
+
+[[package]]
+name = "eidos-ml"
+version = "1.0.1-dev"
+dependencies = [
+ "eidos-core",
 ]
 
 [[package]]

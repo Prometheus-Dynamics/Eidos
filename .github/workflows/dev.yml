@@ -61,7 +61,7 @@ jobs:
 
       - name: Run clippy on core, CV, and Daedalus plugin crates
         run: |
-          cargo clippy --locked -p eidos-aruco -p eidos-contour -p eidos-depth -p eidos-mask -p eidos-motion -p eidos-daedalus -p eidos-daedalus-plugin --all-targets -- -D warnings
+          cargo clippy --locked -p eidos-aruco -p eidos-contour -p eidos-depth -p eidos-mask -p eidos-ml -p eidos-motion -p eidos-daedalus -p eidos-daedalus-plugin --all-targets -- -D warnings
           cargo clippy --locked -p eidos-daedalus --features dylib --all-targets -- -D warnings
 
   tests:
@@ -79,9 +79,10 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run unit tests (aruco, contour, depth, mask, motion)
+      - name: Run unit tests (aruco, contour, depth, mask, ml, motion)
         run: |
           cargo test --locked -p eidos-aruco -p eidos-contour -p eidos-depth -p eidos-mask -p eidos-motion --lib
+          cargo test --locked -p eidos-ml
           cargo test --locked -p eidos-depth -p eidos-mask -p eidos-motion --features simd,x86 --lib
 
       - name: Run Daedalus node and graph integration tests
@@ -92,6 +93,7 @@ jobs:
             --test palette \
             --test frame_stamp \
             --test localization_imu_fuse \
+            --test ml_nodes \
             --test monocular_keyframe_depth \
             --test stereo_export \
             --test wire_mirrors \
@@ -117,4 +119,4 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check no_std RV32IMAC MCU targets
-        run: cargo check --locked -p eidos-aruco -p eidos-contour -p eidos-mask -p eidos-motion -p eidos-nostd-smoke --target riscv32imac-unknown-none-elf --no-default-features
+        run: cargo check --locked -p eidos-aruco -p eidos-contour -p eidos-mask -p eidos-ml -p eidos-motion -p eidos-nostd-smoke --target riscv32imac-unknown-none-elf --no-default-features

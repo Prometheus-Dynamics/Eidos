@@ -231,6 +231,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.contour.run_quad_tracer", "the tag quad tracer: outer contours traced on compact runs, then candidate quads", "crates/contour/src/candidate_quads.rs").wired_at(&[CallSite::new("crates/contour/src/candidate_quads.rs", "trace_run_outer_contours_with(")]),
     Op::new("eidos.aruco.aruco_decode", "marker decode (grid sampling and dictionary lookup) and corner refinement", "crates/aruco/src/detect/corner_refine.rs").wired_at(&[CallSite::new("crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into(")]),
     Op::new("eidos.aruco.aruco_corner_refine", "marker decode (grid sampling and dictionary lookup) and corner refinement", "crates/aruco/src/detect/corner_refine.rs").wired_at(&[CallSite::new("crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed(")]),
+    Op::new("eidos.ml.ml_dot_i8", "quantized INT8 inner dot product kernel for conv2d, pointwise, and fully connected ML layers", "crates/ml/src/lib.rs").wired_at(&[CallSite::new("crates/ml/src/ops.rs", "crate::neon::dot_i8_offset_neon(")]),
 ];
 
 const EXT_REASON_0: &str = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)";
@@ -2762,7 +2763,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.filter_local",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -2816,7 +2817,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.filter_local_range_radius2",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -2870,7 +2871,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.compute_gradient",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -3140,7 +3141,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.laplacian_of_gaussian",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -3194,7 +3195,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.difference_of_gaussians",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5790,7 +5791,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_adaptive_mean",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5844,7 +5845,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_adaptive_mean_radius5",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5897,7 +5898,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5950,7 +5951,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_adaptive_gaussian",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6659,7 +6660,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.morphology",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6713,7 +6714,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6767,7 +6768,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6821,7 +6822,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.hit_or_miss",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -7544,7 +7545,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.filter_majority",
         Backend::FixedFunction,
         Status::Deferred(
-            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -12326,6 +12327,55 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
     Kernel::implemented(
+        "eidos.ml.ml_dot_i8",
+        Backend::Scalar,
+        "crates/ml/src/tflite.rs",
+        "eidos_ml::tests/ml_core.rs::mcu_int8_cnn_pipeline_runs_with_zero_heap_allocations",
+    ),
+    Kernel::missing(
+        "eidos.ml.ml_dot_i8",
+        Backend::FixedFunction,
+        Status::Deferred(
+            "NPU, deferred: K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.ml.ml_dot_i8",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.ml.ml_dot_i8",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.ml.ml_dot_i8",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::implemented(
+        "eidos.ml.ml_dot_i8",
+        Backend::Neon64,
+        "crates/ml/src/neon.rs",
+        "eidos_ml::tests/ml_core.rs::mcu_int8_cnn_pipeline_runs_with_zero_heap_allocations",
+    ),
+    Kernel::missing(
+        "eidos.ml.ml_dot_i8",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.ml.ml_dot_i8",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.ml.ml_dot_i8",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
         Backend::Rvv,
         "crates/scratch/src/rvv.rs",
@@ -13575,6 +13625,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon64,
         "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
         "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
+    )),
+    in_order(Kernel::implemented(
+        "eidos.ml.ml_dot_i8",
+        Backend::Neon64,
+        "crates/ml/src/neon.rs",
+        "eidos_ml::tests/ml_core.rs::mcu_int8_cnn_pipeline_runs_with_zero_heap_allocations",
     )),
     in_order(Kernel::implemented(
         "eidos.motion.absolute_difference",

@@ -286,6 +286,28 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "multi_tag_weight",
         ],
     ),
+    (
+        ids::ML_YOLO_DETECT,
+        &[
+            "model_path",
+            "labels_path",
+            "confidence",
+            "iou_threshold",
+            "accelerator",
+            "npu_device",
+            "draw_overlay",
+        ],
+    ),
+    (
+        ids::ML_CLASSIFY,
+        &[
+            "model_path",
+            "labels_path",
+            "top_k",
+            "accelerator",
+            "npu_device",
+        ],
+    ),
 ];
 
 fn all_config_ports(decl: &daedalus_registry::NodeDecl) -> Vec<&PortDecl> {

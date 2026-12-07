@@ -1148,6 +1148,21 @@ x86_ops = ["aruco_decode", "aruco_corner_refine"]
 wired_ops.aruco_decode = [["crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into("]]
 wired_ops.aruco_corner_refine = [["crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed("]]
 
+[[family]]
+id = "ml.kernels"
+crate = "ml"
+summary = "quantized INT8 inner dot product kernel for conv2d, pointwise, and fully connected ML layers"
+claims = ["ml/src/**"]
+ops = ["ml_dot_i8"]
+inorder_shared = ["ml_dot_i8"]
+neon_ops = ["ml_dot_i8"]
+neon_own_ops = ["ml_dot_i8"]
+wired_ops.ml_dot_i8 = [["crates/ml/src/ops.rs", "crate::neon::dot_i8_offset_neon("]]
+
+[op_tests."eidos.ml.ml_dot_i8"]
+neon = ["ml/tests/ml_core.rs::mcu_int8_cnn_pipeline_runs_with_zero_heap_allocations"]
+scalar = ["ml/tests/ml_core.rs::mcu_int8_cnn_pipeline_runs_with_zero_heap_allocations"]
+
 [op_tests."eidos.color.adjust_color"]
 armv7 = ["color/src/rows/packed_rows/adjust_vector.rs::affine_rows_match_the_scalar_form_for_every_byte_and_tail"]
 neon = ["color/src/rows/packed_rows/adjust_vector.rs::affine_rows_match_the_scalar_form_for_every_byte_and_tail"]
@@ -2655,8 +2670,8 @@ ops = ["geometry.warp_affine_linear", "geometry.warp_perspective_linear", "sampl
 [[fixed_function.class]]
 verdict = "npu"
 owners = ["daedalus-k230"]
-reason = "K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)"
-ops = ["filter.compute_gradient", "filter.laplacian_of_gaussian", "filter.difference_of_gaussians", "filter.filter_local", "filter.filter_local_range_radius2", "mask.morphology", "mask.morphology_dilate_rect_radius2", "mask.morphology_erode_rect_radius2", "mask.filter_majority", "mask.hit_or_miss", "mask.threshold_adaptive_mean", "mask.threshold_adaptive_mean_radius5", "mask.threshold_adaptive_mean_radius8", "mask.threshold_adaptive_gaussian"]
+reason = "K230D KPU / EdgeTPU NPU: INT8 and INT16 convolution, inner dot products, and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)"
+ops = ["filter.compute_gradient", "filter.laplacian_of_gaussian", "filter.difference_of_gaussians", "filter.filter_local", "filter.filter_local_range_radius2", "mask.morphology", "mask.morphology_dilate_rect_radius2", "mask.morphology_erode_rect_radius2", "mask.filter_majority", "mask.hit_or_miss", "mask.threshold_adaptive_mean", "mask.threshold_adaptive_mean_radius5", "mask.threshold_adaptive_mean_radius8", "mask.threshold_adaptive_gaussian", "ml.ml_dot_i8"]
 
 [[fixed_function.class]]
 verdict = "impossible"

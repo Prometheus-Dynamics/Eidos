@@ -19,6 +19,7 @@ pub const CATEGORIES: &[&str] = &[
     "io",
     "mapping",
     "mask",
+    "ml",
     "motion",
     "sampling",
 ];
@@ -411,6 +412,14 @@ const ENTRIES: &[Entry] = &[
     node("sampling.grid", "Sample grid", "sampling"),
     node("sampling.patch", "Sample patch", "sampling"),
     node("sampling.remap", "Sample remap", "sampling"),
+    // Machine learning.
+    node("ml.yolo_detect", "YOLO 2D object detector", "ml"),
+    node("ml.classify", "Image classifier", "ml"),
+    node(
+        "export.detections_2d_json",
+        "Export 2D detections JSON",
+        "ml",
+    ),
 ];
 
 /// The palette entry of node `id` (with its `eidos:` prefix).

@@ -1069,6 +1069,38 @@ fn add_dense(checked: &mut Checked) {
             lost_volumes: 1,
         },
     ]);
+    checked.add(&[
+        crate::ml::Detections2d::default(),
+        crate::ml::Detections2d {
+            timestamp_ns: 123_456,
+            sequence: 7,
+            frame_width: 640,
+            frame_height: 480,
+            accelerator: "cpu".into(),
+            items: vec![crate::ml::MlDetection2d {
+                class_id: 1,
+                label: "note".into(),
+                confidence: 0.91,
+                x1: 10.0,
+                y1: 20.0,
+                x2: 110.0,
+                y2: 140.0,
+            }],
+        },
+    ]);
+    checked.add(&[
+        crate::ml::Classifications::default(),
+        crate::ml::Classifications {
+            timestamp_ns: 654_321,
+            sequence: 9,
+            accelerator: "cpu".into(),
+            items: vec![crate::ml::MlClassScore {
+                class_id: 2,
+                label: "cone".into(),
+                confidence: 0.87,
+            }],
+        },
+    ]);
 }
 
 fn has_opaque(expr: &TypeExpr) -> bool {

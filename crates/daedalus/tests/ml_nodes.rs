@@ -1,0 +1,428 @@
+//! End-to-end Daedalus graph and zero-warm-allocation tests for:
+//! - `eidos:ml.yolo_detect`
+//! - `eidos:ml.classify`
+//! - `eidos:export.detections_2d_json`
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
+use common::{TestGraph, compile, registry};
+use daedalus::layers::graph::Lit;
+use daedalus_cpu::Ctx;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, frame_from_visible_bytes,
+};
+use eidos_daedalus::ids;
+use eidos_daedalus::ml::{
+    ClassifyConfig, ClassifyState, YoloDetectConfig, YoloDetectState, classify, yolo_detect,
+};
+use eidos_ml::backend::DType;
+use eidos_ml::tflite::builder::serialize_tflite;
+use eidos_ml::tflite::{
+    BuiltinOp, FusedActivation, OpCode, OpOptions, PaddingKind, TfliteModel, TfliteOp,
+    TfliteSubgraph, TfliteTensor,
+};
+
+#[global_allocator]
+static GLOBAL: CountingAllocator = CountingAllocator;
+
+fn temp_file(name: &str) -> PathBuf {
+    let mut p = std::env::temp_dir();
+    p.push(format!("eidos_ml_test_{}_{}", std::process::id(), name));
+    p
+}
+
+fn solid_rgb_frame(w: u32, h: u32, rgb: [u8; 3], ts_ns: u64) -> Arc<FrameLease> {
+    let format = MediaFormat::new(
+        FourCc::RG24,
+        Resolution::new(w, h).unwrap(),
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
+    let mut bytes = vec![0u8; (w * h * 3) as usize];
+    for px in bytes.as_chunks_mut::<3>().0 {
+        *px = rgb;
+    }
+    Arc::new(frame_from_visible_bytes(format, ts_ns, &bytes).unwrap())
+}
+
+fn build_rgb_int8_classifier_bytes() -> Vec<u8> {
+    let fc_weights: Vec<u8> = vec![64u8, 0, 0, 0, 64, 0, 0, 0, 64];
+    let fc_bias: Vec<u8> = [0i32, 0, 0]
+        .into_iter()
+        .flat_map(i32::to_le_bytes)
+        .collect();
+    let model = TfliteModel {
+        version: 3,
+        description: "daedalus-test-classifier".to_owned(),
+        opcodes: vec![
+            OpCode {
+                builtin: BuiltinOp::AveragePool2d,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::FullyConnected,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Softmax,
+                custom_code: String::new(),
+                version: 1,
+            },
+        ],
+        buffers: vec![Vec::new(), fc_weights, fc_bias],
+        subgraphs: vec![TfliteSubgraph {
+            name: "main".to_owned(),
+            inputs: vec![0],
+            outputs: vec![5],
+            tensors: vec![
+                TfliteTensor {
+                    name: "input".to_owned(),
+                    shape: vec![1, 2, 2, 3],
+                    dtype: DType::I8,
+                    buffer: 0,
+                    scales: vec![1.0 / 255.0],
+                    zero_points: vec![-128],
+                },
+                TfliteTensor {
+                    name: "pooled".to_owned(),
+                    shape: vec![1, 1, 1, 3],
+                    dtype: DType::I8,
+                    buffer: 0,
+                    scales: vec![1.0 / 255.0],
+                    zero_points: vec![-128],
+                },
+                TfliteTensor {
+                    name: "fc_w".to_owned(),
+                    shape: vec![3, 3],
+                    dtype: DType::I8,
+                    buffer: 1,
+                    scales: vec![1.0 / 64.0],
+                    zero_points: vec![0],
+                },
+                TfliteTensor {
+                    name: "fc_b".to_owned(),
+                    shape: vec![3],
+                    dtype: DType::I32,
+                    buffer: 2,
+                    scales: vec![1.0 / (255.0 * 64.0)],
+                    zero_points: vec![0],
+                },
+                TfliteTensor {
+                    name: "logits".to_owned(),
+                    shape: vec![1, 3],
+                    dtype: DType::I8,
+                    buffer: 0,
+                    scales: vec![0.05],
+                    zero_points: vec![0],
+                },
+                TfliteTensor {
+                    name: "probs".to_owned(),
+                    shape: vec![1, 3],
+                    dtype: DType::I8,
+                    buffer: 0,
+                    scales: vec![1.0 / 256.0],
+                    zero_points: vec![-128],
+                },
+            ],
+            operators: vec![
+                TfliteOp {
+                    opcode_index: 0,
+                    inputs: vec![0],
+                    outputs: vec![1],
+                    options: OpOptions::Pool2d {
+                        padding: PaddingKind::Valid,
+                        stride_w: 2,
+                        stride_h: 2,
+                        filter_w: 2,
+                        filter_h: 2,
+                        activation: FusedActivation::None,
+                    },
+                    custom_options: Vec::new(),
+                },
+                TfliteOp {
+                    opcode_index: 1,
+                    inputs: vec![1, 2, 3],
+                    outputs: vec![4],
+                    options: OpOptions::ActivationOnly(FusedActivation::None),
+                    custom_options: Vec::new(),
+                },
+                TfliteOp {
+                    opcode_index: 2,
+                    inputs: vec![4],
+                    outputs: vec![5],
+                    options: OpOptions::Softmax { beta: 1.0 },
+                    custom_options: Vec::new(),
+                },
+            ],
+        }],
+    };
+    serialize_tflite(&model)
+}
+
+fn build_synthetic_yolo_f32_bytes() -> Vec<u8> {
+    // [1, 2, 2, 3] F32 -> FullyConnected(12 -> 7*8) -> Reshape [1, 7, 8] (YOLOv8 3 classes, 8 anchors).
+    // Bias encodes anchor 0 as a high-confidence detection (class 1, conf 0.90) centered in frame.
+    let out_c = 7 * 8;
+    let weights_f32 = vec![0.0f32; out_c * 12];
+    let mut bias_f32 = vec![0.0f32; out_c];
+    // Anchor 0 in [7, 8] layout: cx=0.5, cy=0.5, w=0.4, h=0.4, cls1=0.90.
+    bias_f32[0] = 0.5;
+    bias_f32[8] = 0.5;
+    bias_f32[16] = 0.4;
+    bias_f32[24] = 0.4;
+    bias_f32[(4 + 1) * 8] = 0.90;
+
+    let w_bytes: Vec<u8> = weights_f32.into_iter().flat_map(f32::to_le_bytes).collect();
+    let b_bytes: Vec<u8> = bias_f32.into_iter().flat_map(f32::to_le_bytes).collect();
+
+    let model = TfliteModel {
+        version: 3,
+        description: "daedalus-test-yolov8".to_owned(),
+        opcodes: vec![
+            OpCode {
+                builtin: BuiltinOp::FullyConnected,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Reshape,
+                custom_code: String::new(),
+                version: 1,
+            },
+        ],
+        buffers: vec![Vec::new(), w_bytes, b_bytes],
+        subgraphs: vec![TfliteSubgraph {
+            name: "main".to_owned(),
+            inputs: vec![0],
+            outputs: vec![4],
+            tensors: vec![
+                TfliteTensor {
+                    name: "images".to_owned(),
+                    shape: vec![1, 2, 2, 3],
+                    dtype: DType::F32,
+                    buffer: 0,
+                    scales: Vec::new(),
+                    zero_points: Vec::new(),
+                },
+                TfliteTensor {
+                    name: "fc_w".to_owned(),
+                    shape: vec![out_c, 12],
+                    dtype: DType::F32,
+                    buffer: 1,
+                    scales: Vec::new(),
+                    zero_points: Vec::new(),
+                },
+                TfliteTensor {
+                    name: "fc_b".to_owned(),
+                    shape: vec![out_c],
+                    dtype: DType::F32,
+                    buffer: 2,
+                    scales: Vec::new(),
+                    zero_points: Vec::new(),
+                },
+                TfliteTensor {
+                    name: "flat_out".to_owned(),
+                    shape: vec![1, out_c],
+                    dtype: DType::F32,
+                    buffer: 0,
+                    scales: Vec::new(),
+                    zero_points: Vec::new(),
+                },
+                TfliteTensor {
+                    name: "output0".to_owned(),
+                    shape: vec![1, 7, 8],
+                    dtype: DType::F32,
+                    buffer: 0,
+                    scales: Vec::new(),
+                    zero_points: Vec::new(),
+                },
+            ],
+            operators: vec![
+                TfliteOp {
+                    opcode_index: 0,
+                    inputs: vec![0, 1, 2],
+                    outputs: vec![3],
+                    options: OpOptions::ActivationOnly(FusedActivation::None),
+                    custom_options: Vec::new(),
+                },
+                TfliteOp {
+                    opcode_index: 1,
+                    inputs: vec![3],
+                    outputs: vec![4],
+                    options: OpOptions::None,
+                    custom_options: Vec::new(),
+                },
+            ],
+        }],
+    };
+    serialize_tflite(&model)
+}
+
+#[test]
+fn classify_and_yolo_detect_graphs_emit_json_and_overlay() {
+    let _exclusive = exclusive();
+    let reg = registry();
+
+    let cls_path = temp_file("cls.tflite");
+    let yolo_path = temp_file("yolo.tflite");
+    let lbl_path = temp_file("labels.txt");
+    fs::write(&cls_path, build_rgb_int8_classifier_bytes()).unwrap();
+    fs::write(&yolo_path, build_synthetic_yolo_f32_bytes()).unwrap();
+    fs::write(&lbl_path, "red_piece\ngreen_piece\nblue_piece\n").unwrap();
+
+    let mut b = TestGraph::new();
+    b.host_frame_input("frame", false);
+
+    b.add_node(ids::ML_CLASSIFY, "cls");
+    b.from_host("frame", "cls", "frame");
+    b.set_const(
+        "cls",
+        "model_path",
+        Lit::Str(cls_path.to_string_lossy().into()),
+    );
+    b.set_const(
+        "cls",
+        "labels_path",
+        Lit::Str(lbl_path.to_string_lossy().into()),
+    );
+    b.set_const("cls", "top_k", Lit::Int(3));
+    b.set_const("cls", "accelerator", Lit::Str("auto".to_owned()));
+
+    b.add_node(ids::ML_YOLO_DETECT, "yolo");
+    b.from_host("frame", "yolo", "frame");
+    b.set_const(
+        "yolo",
+        "model_path",
+        Lit::Str(yolo_path.to_string_lossy().into()),
+    );
+    b.set_const(
+        "yolo",
+        "labels_path",
+        Lit::Str(lbl_path.to_string_lossy().into()),
+    );
+    b.set_const("yolo", "confidence", Lit::Float(0.25));
+    b.set_const("yolo", "iou_threshold", Lit::Float(0.45));
+    b.set_const("yolo", "accelerator", Lit::Str("cpu".to_owned()));
+    b.set_const("yolo", "draw_overlay", Lit::Bool(true));
+
+    b.add_node(ids::DETECTIONS_2D_JSON, "export");
+    b.connect("yolo", "detections", "export", "detections");
+    b.connect("cls", "classes", "export", "classes");
+
+    b.to_host("export", "json", "json");
+    b.to_host("yolo", "overlay", "overlay");
+
+    let mut host = compile(&reg, b.build());
+    let frame = solid_rgb_frame(64, 64, [15, 235, 20], 100_000_000);
+    common::feed_frame(host.host(), "frame", &frame);
+    let report = host.step().expect("step");
+    assert_eq!(report.faults, 0, "ML graph faulted: {report:?}");
+
+    let overlay = host
+        .host()
+        .take_value("overlay")
+        .expect("take overlay")
+        .expect("overlay frame");
+    assert!(overlay.bytes().is_some() || overlay.foreign_handle().is_some());
+
+    let json_str = host
+        .host()
+        .take::<String>("json")
+        .expect("take json")
+        .expect("json");
+    let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("valid json");
+    assert_eq!(parsed["width"], 64);
+    assert_eq!(parsed["height"], 64);
+    assert_eq!(parsed["accelerator"], "cpu");
+    let dets = parsed["detections"].as_array().expect("detections");
+    assert_eq!(dets.len(), 1);
+    assert_eq!(dets[0]["class_id"], 1);
+    assert_eq!(dets[0]["label"], "green_piece");
+    let classes = parsed["classes"].as_array().expect("classes");
+    assert_eq!(classes.len(), 3);
+    assert_eq!(classes[0]["label"], "green_piece");
+    assert!(classes[0]["confidence"].as_f64().unwrap() > 0.5);
+
+    let _ = fs::remove_file(&cls_path);
+    let _ = fs::remove_file(&yolo_path);
+    let _ = fs::remove_file(&lbl_path);
+}
+
+#[test]
+fn ml_nodes_allocate_nothing_once_warm() {
+    let _exclusive = exclusive();
+    let cls_path = temp_file("cls_warm.tflite");
+    let yolo_path = temp_file("yolo_warm.tflite");
+    let lbl_path = temp_file("labels_warm.txt");
+    fs::write(&cls_path, build_rgb_int8_classifier_bytes()).unwrap();
+    fs::write(&yolo_path, build_synthetic_yolo_f32_bytes()).unwrap();
+    fs::write(&lbl_path, "red\ngreen\nblue\n").unwrap();
+
+    let lease = solid_rgb_frame(64, 64, [20, 230, 15], 200_000_000);
+    let frame = common::styx_frame(&lease);
+    let ctx = Ctx::new();
+
+    // Warm up classify.
+    let mut cls_state = ClassifyState::default();
+    let cls_cfg = ClassifyConfig {
+        model_path: cls_path.to_string_lossy().into(),
+        labels_path: lbl_path.to_string_lossy().into(),
+        top_k: 3,
+        ..ClassifyConfig::default()
+    };
+    for _ in 0..3 {
+        let out = classify(&ctx, &frame, cls_cfg.clone(), &mut cls_state).expect("warm cls");
+        drop(out);
+    }
+    // Pre-clone configs outside timed allocation check so String config cloning isn't counted.
+    let cls_cfgs: Vec<ClassifyConfig> = (0..5).map(|_| cls_cfg.clone()).collect();
+    let (cls_allocs, cls_res) = allocations_during(|| {
+        for cfg in cls_cfgs {
+            let out = classify(&ctx, &frame, cfg, &mut cls_state)?;
+            drop(out);
+        }
+        Ok::<(), daedalus_cpu_author::Fault>(())
+    });
+    assert!(cls_res.is_ok());
+    assert_eq!(
+        cls_allocs, 0,
+        "eidos:ml.classify must allocate 0 bytes once warm, got {cls_allocs}"
+    );
+
+    // Warm up yolo_detect (with overlay enabled!).
+    let mut yolo_state = YoloDetectState::default();
+    let yolo_cfg = YoloDetectConfig {
+        model_path: yolo_path.to_string_lossy().into(),
+        labels_path: lbl_path.to_string_lossy().into(),
+        draw_overlay: true,
+        ..YoloDetectConfig::default()
+    };
+    for _ in 0..3 {
+        let out = yolo_detect(&ctx, &frame, yolo_cfg.clone(), &mut yolo_state).expect("warm yolo");
+        drop(out);
+    }
+    let yolo_cfgs: Vec<YoloDetectConfig> = (0..5).map(|_| yolo_cfg.clone()).collect();
+    let (yolo_allocs, yolo_res) = allocations_during(|| {
+        for cfg in yolo_cfgs {
+            let out = yolo_detect(&ctx, &frame, cfg, &mut yolo_state)?;
+            drop(out);
+        }
+        Ok::<(), daedalus_cpu_author::Fault>(())
+    });
+    assert!(yolo_res.is_ok());
+    assert_eq!(
+        yolo_allocs, 0,
+        "eidos:ml.yolo_detect must allocate 0 bytes once warm, got {yolo_allocs}"
+    );
+
+    let _ = fs::remove_file(&cls_path);
+    let _ = fs::remove_file(&yolo_path);
+    let _ = fs::remove_file(&lbl_path);
+}

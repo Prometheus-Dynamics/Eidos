@@ -45,6 +45,7 @@ pub mod frames;
 pub mod ids;
 pub mod localization;
 pub mod mapping;
+pub mod ml;
 pub mod palette;
 #[cfg(feature = "dylib")]
 pub mod plugin;
@@ -106,6 +107,9 @@ pub const STATIC_NODES: &[&NodeRecord] = &[
     &stereo_export::SPLIT_SBS_NODE,
     &localization::IMU_FUSE_NODE,
     &localization::MULTI_POSE_FUSE_NODE,
+    &ml::YOLO_DETECT_NODE,
+    &ml::CLASSIFY_NODE,
+    &ml::DETECTIONS_2D_JSON_NODE,
 ];
 
 /// Registers the internal zero-cost copy-conversion nodes used when a value
@@ -188,6 +192,12 @@ pub fn register_serializers(serializers: &mut ValueSerializers) {
         serializers,
         localization::OrientationSample::to_host_value,
     );
+
+    // ML inference types.
+    reg::<ml::MlDetection2d>(serializers, ml::MlDetection2d::to_host_value);
+    reg::<ml::Detections2d>(serializers, ml::Detections2d::to_host_value);
+    reg::<ml::MlClassScore>(serializers, ml::MlClassScore::to_host_value);
+    reg::<ml::Classifications>(serializers, ml::Classifications::to_host_value);
 }
 
 macro_rules! impl_config_typed {
@@ -227,6 +237,8 @@ impl_config_typed! {
     stereo_export::SplitSbsConfig => "eidos:stereo.split_sbs_config",
     localization::ImuFuseConfig => "eidos:localization.imu_fuse_config",
     localization::MultiPoseFuseConfig => "eidos:localization.multi_pose_fuse_config",
+    ml::YoloDetectConfig => "eidos:ml.yolo_detect_config",
+    ml::ClassifyConfig => "eidos:ml.classify_config",
 }
 
 mod copy_nodes {
@@ -319,6 +331,16 @@ mod copy_nodes {
         "eidos_copy:orientation_sample",
         crate::localization::OrientationSample
     );
+    arc_copy_node!(
+        copy_detections_2d,
+        "eidos_copy:detections_2d",
+        crate::ml::Detections2d
+    );
+    arc_copy_node!(
+        copy_classifications,
+        "eidos_copy:classifications",
+        crate::ml::Classifications
+    );
 }
 
 pub(crate) const COPY_NODES: &[&NodeRecord] = &[
@@ -344,4 +366,6 @@ pub(crate) const COPY_NODES: &[&NodeRecord] = &[
     &copy_nodes::COPY_CALIBRATION_VIEW_IDS_NODE,
     &copy_nodes::COPY_IMU_SAMPLE_NODE,
     &copy_nodes::COPY_ORIENTATION_SAMPLE_NODE,
+    &copy_nodes::COPY_DETECTIONS_2D_NODE,
+    &copy_nodes::COPY_CLASSIFICATIONS_NODE,
 ];

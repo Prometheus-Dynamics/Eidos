@@ -36,6 +36,7 @@ eidos-geometry = { workspace = true, features = ["std"] }
 eidos-io = { workspace = true, features = ["jpeg"] }
 eidos-mapping.workspace = true
 eidos-mask = { workspace = true, features = ["std"] }
+eidos-ml = { workspace = true, features = ["std", "frame"] }
 eidos-motion = { workspace = true, features = ["std"] }
 eidos-reconstruction = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }
@@ -112,6 +113,7 @@ neon = [
     "eidos-geometry/neon",
     "eidos-mapping/neon",
     "eidos-mask/neon",
+    "eidos-ml/neon",
     "eidos-depth/neon",
     "eidos-motion/neon",
     "eidos-reconstruction/neon",
