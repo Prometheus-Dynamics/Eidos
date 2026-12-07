@@ -40,6 +40,9 @@ jobs:
       - name: Check single revision of org git crates
         run: ./scripts/check-one-dep-revision.sh
 
+      - name: Check acceleration inventory
+        run: python3 scripts/accel_inventory.py check
+
   clippy:
     runs-on: ubuntu-latest
     timeout-minutes: 25

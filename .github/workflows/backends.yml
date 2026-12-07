@@ -11,7 +11,6 @@ on:
     branches:
       - main
       - master
-      - dev
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -58,7 +57,7 @@ jobs:
     # tools/ci/aarch64-native.sh with EIDOS_AARCH64_RUNNER=qemu, which is what
     # the local lane runs without a test board. The launcher the script stages
     # on a board (tools/ci/runpin.rs) is not used here.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -89,7 +88,7 @@ jobs:
   armv7-neon:
     # Clippy, then the tests on a Cortex-A7 with NEON on and with
     # EIDOS_ARMV7_NEON=0 (the scalar fallback), under qemu-arm.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -122,7 +121,7 @@ jobs:
     # Clippy, then the tests with the V extension at VLEN 128, 256 and 512 and
     # with V off, under qemu-riscv64. rust-lld cannot link the riscv64 musl
     # startup objects, so the linker is zig cc (from the ziglang wheel).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
