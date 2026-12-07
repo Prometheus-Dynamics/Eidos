@@ -125,7 +125,7 @@ pub const DENSE_STATUS_TYPE_KEY: &str = "eidos:dense_status";
 /// at most, `MAX_PENDING` keyframes queued (a safety net; adaptive spacing
 /// keeps the queue short), and `ADAPTIVE_SPACING` spaces keyframes by the
 /// measured cost so the work fits the budget (`DenseConfig::budget_ms`).
-const WINDOW: u32 = 45;
+const WINDOW: u32 = 20;
 const CAUSAL: bool = false;
 const VIEWS: u32 = 2;
 const HALVINGS: u32 = 2;
@@ -867,15 +867,15 @@ fn view_change(a: &Se3Transform, b: &Se3Transform) -> (f64, f64) {
 
 /// Posed frames this far apart (metres) are kept in the sparse neighbour ring,
 /// the newest `SPARSE_KEPT` of them.
-const SPARSE_M: f64 = 0.10;
+const SPARSE_M: f64 = 0.04;
 const SPARSE_KEPT: usize = 64;
 /// A keyframe is novel (preferred) when its view is this far from the last
 /// keyframe's, in metres or degrees.
-const NOVEL_M: f64 = 0.05;
+const NOVEL_M: f64 = 0.04;
 /// A keyframe is queued only once the camera has moved this far (metres) from
 /// the last keyframe: the nearest neighbour `pick` accepts is this far away,
 /// so a camera parked closer than this has no neighbour to sweep against.
-const MIN_BASELINE_M: f64 = 0.10;
+const MIN_BASELINE_M: f64 = 0.04;
 const NOVEL_DEG: f64 = 5.0;
 /// Weight of the newest keyframe in the measured cost (EWMA).
 const COST_ALPHA: f64 = 0.25;
@@ -1004,8 +1004,9 @@ fn fusion_weights(map: &DepthMap, width: usize, height: usize, m: f64, out: &mut
     }
 }
 
-/// Up to `count` candidates, each 10 to 80 cm from the keyframe and within 25
-/// degrees of its view, the ones nearest 35 cm away first (as the bench).
+/// Up to `count` candidates, each 4 cm to 1.2 m from the keyframe and within
+/// 30 degrees of its view, the ones nearest 35 cm away first (wide baselines
+/// preferred when available, while handheld/bench motion >= 4 cm still sweeps).
 fn pick(key: &Se3Transform, candidates: &[(u64, Se3Transform)], count: usize) -> Vec<u64> {
     let distance = |p: &Se3Transform| {
         let (a, b) = (key.translation, p.translation);
@@ -1020,7 +1021,8 @@ fn pick(key: &Se3Transform, candidates: &[(u64, Se3Transform)], count: usize) ->
         .iter()
         .filter_map(|(frame, pose)| {
             let d = distance(pose);
-            ((0.10..=0.80).contains(&d) && angle(pose) < 25.0).then_some(((d - 0.35).abs(), *frame))
+            ((MIN_BASELINE_M..=1.20).contains(&d) && angle(pose) < 30.0)
+                .then_some(((d - 0.35).abs(), *frame))
         })
         .collect();
     fit.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2101,20 +2103,41 @@ impl DenseMapper {
     }
 
     /// The preview of the last keyframe, if one is ready: its frame and its
-    /// inverse depth at half the sweep size.
+    /// inverse depth at half the sweep size, encoded over `[min_depth_m, max_depth_m]`
+    /// to match `eidos:export.depth_json`.
     pub fn take_preview(&mut self, out: &mut Vec<u8>) -> Option<(u64, usize, usize)> {
         let map = self.preview.take()?;
-        let (w, h) = (map.width() / 2, map.height() / 2);
+        let mw = map.width();
+        let (w, h) = (mw / 2, map.height() / 2);
         out.clear();
         out.resize(w * h, 0);
-        let max_depth = self.config.max_depth_m as f32;
-        let (far, near) = (1.0 / max_depth, 1.0f32 / 0.8);
+        let min_depth = (self.config.min_depth_m as f32).max(0.05);
+        let max_depth = (self.config.max_depth_m as f32).max(min_depth + 0.05);
+        let (far, near) = (1.0 / max_depth, 1.0 / min_depth);
+        let inv_span = 1.0 / (near - far);
         for y in 0..h {
+            let row0 = (2 * y) * mw;
+            let row1 = row0 + mw;
             for x in 0..w {
-                let d = map.depth[(2 * y) * map.width() + 2 * x];
-                if d > 0.0 {
-                    out[y * w + x] =
-                        (1.0 + 254.0 * ((1.0 / d - far) / (near - far)).clamp(0.0, 1.0)) as u8;
+                let x2 = 2 * x;
+                let samples = [
+                    map.depth[row0 + x2],
+                    map.depth[row0 + x2 + 1],
+                    map.depth[row1 + x2],
+                    map.depth[row1 + x2 + 1],
+                ];
+                let mut sum = 0.0f32;
+                let mut count = 0u32;
+                for d in samples {
+                    if d.is_finite() && d > 0.0 {
+                        sum += d;
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    let mean_d = sum / count as f32;
+                    let t = ((1.0 / mean_d - far) * inv_span).clamp(0.0, 1.0);
+                    out[y * w + x] = (1.0 + 254.0 * t).round() as u8;
                 }
             }
         }
@@ -2363,8 +2386,18 @@ fn dense_map_tick_with_level1<'a>(
         .map_err(node_error)?;
     let t_ns = frame.timestamp_ns() as i64;
 
-    // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.
-    let Some(calibration) = calibration.filter(CameraCalibration::is_calibrated) else {
+    // Prefer an explicit calibrated `calibration` input; fall back to the
+    // known or self-calibrated camera intrinsics carried by `pose.camera`
+    // (from `mapping.live_map`), so single-camera graphs work without needing
+    // a separate calibration wire on `dense.map`.
+    let camera = calibration
+        .filter(CameraCalibration::is_calibrated)
+        .map(|c| c.calibration())
+        .or_else(|| {
+            pose.camera
+                .filter(|c| c.intrinsics.fx > 0.0 && c.intrinsics.fy > 0.0)
+        });
+    let Some(camera) = camera else {
         state.built = None;
         if state.mapper.take().is_some() {
             bump_epoch(state);
@@ -2378,7 +2411,6 @@ fn dense_map_tick_with_level1<'a>(
         width: image.width() as u32,
         height: image.height() as u32,
     };
-    let camera = calibration.calibration();
     if state.built.as_ref() != Some(&key) {
         // A new config or frame size: a new mapper, so a new run.
         let mut mapper = DenseMapper::new(config, &camera, key.width as usize, key.height as usize)

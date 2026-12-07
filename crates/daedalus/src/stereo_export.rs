@@ -839,25 +839,55 @@ pub fn format_depth_json(
     );
 
     if w > 0 && h > 0 && depth.inverse_depth.len() >= w * h {
-        let (fx, fy, cx, cy) = match camera {
-            Some(cam) if cam.is_calibrated() && cam.fx > 0.0 && cam.fy > 0.0 => {
-                let sx = if cam.width > 0 {
-                    w as f64 / f64::from(cam.width)
-                } else {
-                    1.0
-                };
-                let sy = if cam.height > 0 {
-                    h as f64 / f64::from(cam.height)
-                } else {
-                    1.0
-                };
-                (cam.fx * sx, cam.fy * sy, cam.cx * sx, cam.cy * sy)
-            }
-            _ => {
-                let f = config.focal_px.max(1.0);
-                (f, f, w as f64 * 0.5, h as f64 * 0.5)
-            }
-        };
+        let (fx, fy, cx, cy) =
+            match camera.filter(|c| c.is_calibrated() && c.fx > 0.0 && c.fy > 0.0) {
+                Some(cam) => {
+                    let sx = if cam.width > 0 {
+                        w as f64 / f64::from(cam.width)
+                    } else {
+                        1.0
+                    };
+                    let sy = if cam.height > 0 {
+                        h as f64 / f64::from(cam.height)
+                    } else {
+                        1.0
+                    };
+                    (cam.fx * sx, cam.fy * sy, cam.cx * sx, cam.cy * sy)
+                }
+                None => match pose.and_then(|p| {
+                    p.camera
+                        .as_ref()
+                        .filter(|c| c.intrinsics.fx > 0.0 && c.intrinsics.fy > 0.0)
+                        .map(|c| (c, p.calibration.width, p.calibration.height))
+                }) {
+                    Some((cam, cal_w, cal_h)) => {
+                        let sx = if cal_w > 0 {
+                            w as f64 / cal_w as f64
+                        } else if cam.intrinsics.cx > 0.0 {
+                            w as f64 / (cam.intrinsics.cx * 2.0)
+                        } else {
+                            1.0
+                        };
+                        let sy = if cal_h > 0 {
+                            h as f64 / cal_h as f64
+                        } else if cam.intrinsics.cy > 0.0 {
+                            h as f64 / (cam.intrinsics.cy * 2.0)
+                        } else {
+                            1.0
+                        };
+                        (
+                            cam.intrinsics.fx * sx,
+                            cam.intrinsics.fy * sy,
+                            cam.intrinsics.cx * sx,
+                            cam.intrinsics.cy * sy,
+                        )
+                    }
+                    None => {
+                        let f = config.focal_px.max(1.0);
+                        (f, f, w as f64 * 0.5, h as f64 * 0.5)
+                    }
+                },
+            };
         let inv_fx = 1.0 / fx;
         let inv_fy = 1.0 / fy;
         let far = 1.0 / max_m;
