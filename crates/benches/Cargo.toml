@@ -388,3 +388,7 @@ path = "src/bin/mesh_post.rs"
 [[bin]]
 name = "vision_benchmark_catalog"
 path = "src/bin/vision_benchmark_catalog.rs"
+
+[[bin]]
+name = "napa_corpus_eval"
+path = "src/bin/napa_corpus_eval.rs"
