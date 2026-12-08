@@ -67,54 +67,129 @@ fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// Encodes `bytes` as standard RFC 4648 base64 directly into `out`.
+/// Appends an unsigned integer directly to `out` via stack `NumBuffer`.
+#[inline]
+fn push_u64(out: &mut String, v: u64) {
+    let mut num = core::fmt::NumBuffer::new();
+    out.push_str(v.format_into(&mut num));
+}
+
+/// Appends a `u8` (`0..=255`) directly to `out` via stack `NumBuffer`.
+#[inline]
+fn push_u8(out: &mut String, v: u8) {
+    let mut num = core::fmt::NumBuffer::new();
+    out.push_str(v.format_into(&mut num));
+}
+
+/// Appends a finite `f64` formatted with 3 fixed decimal digits (`{:.3}`) using
+/// stack integer arithmetic + `NumBuffer` instead of `core::fmt::Write`.
+#[inline]
+fn push_f64_fixed3(out: &mut String, raw: f64) {
+    let v = finite_f64(raw);
+    if v.abs() > 9.0e12 {
+        let _ = write!(out, "{v:.3}");
+        return;
+    }
+    let scaled = (v * 1000.0).round() as i64;
+    let abs = if scaled < 0 {
+        out.push('-');
+        scaled.unsigned_abs()
+    } else {
+        scaled as u64
+    };
+    let int_part = abs / 1000;
+    let frac = (abs % 1000) as usize;
+    let mut num = core::fmt::NumBuffer::new();
+    out.push_str(int_part.format_into(&mut num));
+    let frac_bytes = [
+        b'.',
+        b'0' + (frac / 100) as u8,
+        b'0' + ((frac / 10) % 10) as u8,
+        b'0' + (frac % 10) as u8,
+    ];
+    if let Ok(s) = core::str::from_utf8(&frac_bytes) {
+        out.push_str(s);
+    }
+}
+
+/// Encodes `bytes` as standard RFC 4648 base64 directly into `out` in batched
+/// 256-byte ASCII stack chunks (avoiding per-character `String::push` overhead).
 fn encode_base64_into(bytes: &[u8], out: &mut String) {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut i = 0;
+    let mut chunk = [0u8; 256];
+    let mut pos = 0usize;
+    let mut i = 0usize;
     while i + 3 <= bytes.len() {
         let n =
             (u32::from(bytes[i]) << 16) | (u32::from(bytes[i + 1]) << 8) | u32::from(bytes[i + 2]);
-        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
-        out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
-        out.push(TABLE[(n & 0x3F) as usize] as char);
+        chunk[pos] = TABLE[((n >> 18) & 0x3F) as usize];
+        chunk[pos + 1] = TABLE[((n >> 12) & 0x3F) as usize];
+        chunk[pos + 2] = TABLE[((n >> 6) & 0x3F) as usize];
+        chunk[pos + 3] = TABLE[(n & 0x3F) as usize];
+        pos += 4;
+        if pos == chunk.len() {
+            if let Ok(s) = core::str::from_utf8(&chunk) {
+                out.push_str(s);
+            }
+            pos = 0;
+        }
         i += 3;
     }
     match bytes.len() - i {
         1 => {
             let n = u32::from(bytes[i]) << 16;
-            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
-            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
-            out.push('=');
-            out.push('=');
+            chunk[pos] = TABLE[((n >> 18) & 0x3F) as usize];
+            chunk[pos + 1] = TABLE[((n >> 12) & 0x3F) as usize];
+            chunk[pos + 2] = b'=';
+            chunk[pos + 3] = b'=';
+            pos += 4;
         }
         2 => {
             let n = (u32::from(bytes[i]) << 16) | (u32::from(bytes[i + 1]) << 8);
-            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
-            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
-            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
-            out.push('=');
+            chunk[pos] = TABLE[((n >> 18) & 0x3F) as usize];
+            chunk[pos + 1] = TABLE[((n >> 12) & 0x3F) as usize];
+            chunk[pos + 2] = TABLE[((n >> 6) & 0x3F) as usize];
+            chunk[pos + 3] = b'=';
+            pos += 4;
         }
         _ => {}
     }
+    if pos > 0
+        && let Ok(s) = core::str::from_utf8(&chunk[..pos])
+    {
+        out.push_str(s);
+    }
 }
+
+/// Precomputed 256-entry RGB8 colormap LUT (blue far -> cyan -> green -> yellow
+/// -> red near, `0` = invalid black) eliminating 10 float ops per preview pixel.
+const DEPTH_COLORMAP_LUT: [[u8; 3]; 256] = {
+    const fn chan(t: f64, center: f64) -> u8 {
+        let d = 4.0 * t - center;
+        let abs_d = if d < 0.0 { -d } else { d };
+        let mut v = 1.5 - abs_d;
+        if v < 0.0 {
+            v = 0.0;
+        } else if v > 1.0 {
+            v = 1.0;
+        }
+        (v * 255.0 + 0.5) as u8
+    }
+    let mut lut = [[0u8; 3]; 256];
+    let mut i = 1usize;
+    while i < 256 {
+        let t = (i as f64 - 1.0) / 254.0;
+        lut[i] = [chan(t, 3.0), chan(t, 2.0), chan(t, 1.0)];
+        i += 1;
+    }
+    lut
+};
 
 /// Maps normalized inverse depth `t` in `[0, 1]` (`0` = far, `1` = near) to an
 /// RGB8 color (blue far -> cyan -> green -> yellow -> red near).
 #[inline]
 fn depth_colormap_rgb(byte: u8) -> [u8; 3] {
-    if byte == 0 {
-        return [0, 0, 0];
-    }
-    let t = (f32::from(byte) - 1.0) / 254.0;
-    let r = (1.5 - (4.0 * t - 3.0).abs()).clamp(0.0, 1.0);
-    let g = (1.5 - (4.0 * t - 2.0).abs()).clamp(0.0, 1.0);
-    let b = (1.5 - (4.0 * t - 1.0).abs()).clamp(0.0, 1.0);
-    [
-        (r * 255.0).round() as u8,
-        (g * 255.0).round() as u8,
-        (b * 255.0).round() as u8,
-    ]
+    DEPTH_COLORMAP_LUT[usize::from(byte)]
 }
 
 // ---------------------------------------------------------------------------
@@ -527,10 +602,42 @@ const BILATERAL_RANGE_LUT: [i32; 256] = {
     lut
 };
 
+/// Branchless 9-element median via optimal 19-comparator sorting network.
+#[inline(always)]
+fn median9_i16(mut a: [i16; 9]) -> i16 {
+    #[inline(always)]
+    fn sort2(a: &mut [i16; 9], i: usize, j: usize) {
+        let (x, y) = (a[i], a[j]);
+        a[i] = x.min(y);
+        a[j] = x.max(y);
+    }
+    sort2(&mut a, 1, 2);
+    sort2(&mut a, 4, 5);
+    sort2(&mut a, 7, 8);
+    sort2(&mut a, 0, 1);
+    sort2(&mut a, 3, 4);
+    sort2(&mut a, 6, 7);
+    sort2(&mut a, 1, 2);
+    sort2(&mut a, 4, 5);
+    sort2(&mut a, 7, 8);
+    sort2(&mut a, 0, 3);
+    sort2(&mut a, 5, 8);
+    sort2(&mut a, 4, 7);
+    sort2(&mut a, 3, 6);
+    sort2(&mut a, 1, 4);
+    sort2(&mut a, 2, 5);
+    sort2(&mut a, 4, 7);
+    sort2(&mut a, 4, 2);
+    sort2(&mut a, 6, 4);
+    sort2(&mut a, 4, 2);
+    a[4]
+}
+
 /// Pass 1: Valid-only 3x3 median filter on fixed-point (`1/16 px`) disparity.
 ///
 /// Removes isolated 1-2 px outlier speckles without blurring silhouettes or
-/// filling invalid pixels.
+/// filling invalid pixels. Uses a branchless 9-element median sorting network
+/// when all 9 neighbors are valid (the common interior case).
 fn median3x3_valid_only(
     src: &[i16],
     w: usize,
@@ -539,42 +646,62 @@ fn median3x3_valid_only(
     invalid_val: i16,
     dst: &mut [i16],
 ) {
-    dst.copy_from_slice(src);
     if w < 3 || h < 3 {
+        dst.copy_from_slice(src);
         return;
     }
+    let thresh = invalid_thresh.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+    // Copy only the 1-px top and bottom borders instead of the entire buffer.
+    dst[..w].copy_from_slice(&src[..w]);
+    dst[(h - 1) * w..h * w].copy_from_slice(&src[(h - 1) * w..h * w]);
+
     for y in 1..(h - 1) {
-        let row_p = (y - 1) * w;
-        let row_c = y * w;
-        let row_n = (y + 1) * w;
+        let rp = &src[(y - 1) * w..y * w];
+        let rc = &src[y * w..(y + 1) * w];
+        let rn = &src[(y + 1) * w..(y + 2) * w];
+        let out = &mut dst[y * w..(y + 1) * w];
+        out[0] = rc[0];
+        out[w - 1] = rc[w - 1];
         for x in 1..(w - 1) {
-            let center = src[row_c + x];
-            if i32::from(center) <= invalid_thresh {
-                dst[row_c + x] = invalid_val;
+            let center = rc[x];
+            if center <= thresh {
+                out[x] = invalid_val;
+                continue;
+            }
+            let nb = [
+                rp[x - 1],
+                rp[x],
+                rp[x + 1],
+                rc[x - 1],
+                center,
+                rc[x + 1],
+                rn[x - 1],
+                rn[x],
+                rn[x + 1],
+            ];
+            let min_nb = nb[0]
+                .min(nb[1])
+                .min(nb[2])
+                .min(nb[3])
+                .min(nb[5])
+                .min(nb[6])
+                .min(nb[7])
+                .min(nb[8]);
+            if min_nb > thresh {
+                out[x] = median9_i16(nb);
                 continue;
             }
             let mut vals = [0i16; 9];
             let mut n = 0usize;
-            for &v in &[
-                src[row_p + x - 1],
-                src[row_p + x],
-                src[row_p + x + 1],
-                src[row_c + x - 1],
-                center,
-                src[row_c + x + 1],
-                src[row_n + x - 1],
-                src[row_n + x],
-                src[row_n + x + 1],
-            ] {
-                if i32::from(v) > invalid_thresh {
+            for v in nb {
+                if v > thresh {
                     vals[n] = v;
                     n += 1;
                 }
             }
             if n < 3 {
-                dst[row_c + x] = invalid_val;
+                out[x] = invalid_val;
             } else {
-                // Insertion sort on tiny 3..=9 stack array.
                 for i in 1..n {
                     let key = vals[i];
                     let mut j = i;
@@ -584,7 +711,7 @@ fn median3x3_valid_only(
                     }
                     vals[j] = key;
                 }
-                dst[row_c + x] = vals[n / 2];
+                out[x] = vals[n / 2];
             }
         }
     }
@@ -604,31 +731,6 @@ fn edge_guided_hole_fill(
     invalid_thresh: i32,
     dst: &mut [i16],
 ) {
-    const OFFSETS: [(isize, isize, i32); 20] = [
-        // Radius 1 (weight 4)
-        (-1, 0, 4),
-        (1, 0, 4),
-        (0, -1, 4),
-        (0, 1, 4),
-        (-1, -1, 3),
-        (1, -1, 3),
-        (-1, 1, 3),
-        (1, 1, 3),
-        // Radius 2 (weight 2)
-        (-2, 0, 2),
-        (2, 0, 2),
-        (0, -2, 2),
-        (0, 2, 2),
-        (-2, -2, 2),
-        (2, -2, 2),
-        (-2, 2, 2),
-        (2, 2, 2),
-        // Radius 3 cardinals (weight 1)
-        (-3, 0, 1),
-        (3, 0, 1),
-        (0, -3, 1),
-        (0, 3, 1),
-    ];
     const MAX_LUMA_DIFF: i32 = 20;
     const JUMP_GUARD: i32 = 6 * DISP_SCALE;
     const BG_BAND: i32 = 3 * DISP_SCALE;
@@ -637,30 +739,58 @@ fn edge_guided_hole_fill(
     if w < 7 || h < 7 {
         return;
     }
+    let thresh = invalid_thresh.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+    let wi = w as isize;
+    let offsets: [(isize, i32); 20] = [
+        // Radius 1 (weight 4 / 3)
+        (-1, 4),
+        (1, 4),
+        (-wi, 4),
+        (wi, 4),
+        (-wi - 1, 3),
+        (-wi + 1, 3),
+        (wi - 1, 3),
+        (wi + 1, 3),
+        // Radius 2 (weight 2)
+        (-2, 2),
+        (2, 2),
+        (-2 * wi, 2),
+        (2 * wi, 2),
+        (-2 * wi - 2, 2),
+        (-2 * wi + 2, 2),
+        (2 * wi - 2, 2),
+        (2 * wi + 2, 2),
+        // Radius 3 cardinals (weight 1)
+        (-3, 1),
+        (3, 1),
+        (-3 * wi, 1),
+        (3 * wi, 1),
+    ];
+
     for y in 3..(h - 3) {
         let row = y * w;
         for x in 3..(w - 3) {
             let idx = row + x;
-            if i32::from(src[idx]) > invalid_thresh {
+            if src[idx] > thresh {
                 continue;
             }
-            let i0 = i32::from(guide[idx]);
             // Quick skip for interior of large invalid voids (e.g. left blind strip).
-            if i32::from(src[idx - 1]) <= invalid_thresh
-                && i32::from(src[idx + 1]) <= invalid_thresh
-                && i32::from(src[idx - w]) <= invalid_thresh
-                && i32::from(src[idx + w]) <= invalid_thresh
-                && i32::from(src[idx - 2]) <= invalid_thresh
-                && i32::from(src[idx + 2]) <= invalid_thresh
-                && i32::from(src[idx - 2 * w]) <= invalid_thresh
-                && i32::from(src[idx + 2 * w]) <= invalid_thresh
-                && i32::from(src[idx - 3]) <= invalid_thresh
-                && i32::from(src[idx + 3]) <= invalid_thresh
-                && i32::from(src[idx - 3 * w]) <= invalid_thresh
-                && i32::from(src[idx + 3 * w]) <= invalid_thresh
+            if src[idx - 1] <= thresh
+                && src[idx + 1] <= thresh
+                && src[idx - w] <= thresh
+                && src[idx + w] <= thresh
+                && src[idx - 2] <= thresh
+                && src[idx + 2] <= thresh
+                && src[idx - 2 * w] <= thresh
+                && src[idx + 2 * w] <= thresh
+                && src[idx - 3] <= thresh
+                && src[idx + 3] <= thresh
+                && src[idx - 3 * w] <= thresh
+                && src[idx + 3 * w] <= thresh
             {
                 continue;
             }
+            let i0 = i32::from(guide[idx]);
             let mut d_sum = 0i32;
             let mut w_sum = 0i32;
             let mut count = 0u32;
@@ -669,16 +799,15 @@ fn edge_guided_hole_fill(
             let mut samples = [(0i32, 0i32); 20];
             let mut n_samples = 0usize;
 
-            for &(dx, dy, sw) in &OFFSETS {
-                let nx = (x as isize + dx) as usize;
-                let ny = (y as isize + dy) as usize;
-                let nidx = ny * w + nx;
-                let nd = i32::from(src[nidx]);
-                if nd <= invalid_thresh {
+            for &(off, sw) in &offsets {
+                let nidx = idx.wrapping_add_signed(off);
+                let nd_raw = src[nidx];
+                if nd_raw <= thresh {
                     continue;
                 }
                 let diff = (i32::from(guide[nidx]) - i0).abs();
                 if diff <= MAX_LUMA_DIFF {
+                    let nd = i32::from(nd_raw);
                     let wt = sw * (24 - diff);
                     d_sum += nd * wt;
                     w_sum += wt;
@@ -714,9 +843,127 @@ fn edge_guided_hole_fill(
     }
 }
 
-/// Pass 3: Fast integer 5x5 joint bilateral filter guided by left-eye luma
-/// with a hard disparity-jump guard (`<= 4 px`) to prevent foreground/background
-/// bleeding across visual or geometric edges.
+/// Pass 3 (separable 1x5 horizontal + 5x1 vertical): Fast integer joint
+/// bilateral filter guided by left-eye luma with a hard disparity-jump guard
+/// (`<= 4 px`) — 10 taps/pixel instead of 25 (2.5x fewer ops) with L1-contiguous
+/// horizontal filtering and early range-LUT cutoff (`|ΔI| < 44`).
+fn joint_bilateral_5x5_sep(
+    src: &[i16],
+    guide: &[u8],
+    w: usize,
+    h: usize,
+    invalid_thresh: i32,
+    tmp: &mut [i16],
+    dst: &mut [i16],
+) {
+    const DISP_GUARD: i32 = 4 * DISP_SCALE;
+    const CENTER_W: i32 = 3 * 64;
+
+    if w < 5 || h < 5 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let thresh = invalid_thresh.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+
+    // Horizontal 1x5 pass (`src` -> `tmp`): 100% L1-contiguous row reads.
+    for y in 0..h {
+        let row = y * w;
+        let sr = &src[row..row + w];
+        let gr = &guide[row..row + w];
+        let tr = &mut tmp[row..row + w];
+        tr[0] = sr[0];
+        tr[1] = sr[1];
+        tr[w - 2] = sr[w - 2];
+        tr[w - 1] = sr[w - 1];
+        for x in 2..(w - 2) {
+            let dc_raw = sr[x];
+            if dc_raw <= thresh {
+                tr[x] = dc_raw;
+                continue;
+            }
+            let dc = i32::from(dc_raw);
+            let ic = gr[x];
+            let mut d_sum = dc * CENTER_W;
+            let mut w_sum = CENTER_W;
+            // Taps at x-2, x-1, x+1, x+2 with spatial weights [1, 2, 2, 1].
+            for (nx, sw) in [(x - 2, 1), (x - 1, 2), (x + 1, 2), (x + 2, 1)] {
+                let diff = usize::from(gr[nx].abs_diff(ic));
+                if diff >= 44 {
+                    continue;
+                }
+                let nd_raw = sr[nx];
+                if nd_raw <= thresh {
+                    continue;
+                }
+                let nd = i32::from(nd_raw);
+                if (nd - dc).abs() > DISP_GUARD {
+                    continue;
+                }
+                let wt = sw * BILATERAL_RANGE_LUT[diff];
+                d_sum += nd * wt;
+                w_sum += wt;
+            }
+            tr[x] = ((d_sum + (w_sum >> 1)) / w_sum) as i16;
+        }
+    }
+
+    // Vertical 5x1 pass (`tmp` -> `dst`).
+    dst[..2 * w].copy_from_slice(&tmp[..2 * w]);
+    dst[(h - 2) * w..h * w].copy_from_slice(&tmp[(h - 2) * w..h * w]);
+    for y in 2..(h - 2) {
+        let r0 = &tmp[(y - 2) * w..(y - 1) * w];
+        let r1 = &tmp[(y - 1) * w..y * w];
+        let r2 = &tmp[y * w..(y + 1) * w];
+        let r3 = &tmp[(y + 1) * w..(y + 2) * w];
+        let r4 = &tmp[(y + 2) * w..(y + 3) * w];
+        let g0 = &guide[(y - 2) * w..(y - 1) * w];
+        let g1 = &guide[(y - 1) * w..y * w];
+        let g2 = &guide[y * w..(y + 1) * w];
+        let g3 = &guide[(y + 1) * w..(y + 2) * w];
+        let g4 = &guide[(y + 2) * w..(y + 3) * w];
+        let out = &mut dst[y * w..(y + 1) * w];
+        out[0] = r2[0];
+        out[1] = r2[1];
+        out[w - 2] = r2[w - 2];
+        out[w - 1] = r2[w - 1];
+        for x in 2..(w - 2) {
+            let dc_raw = r2[x];
+            if dc_raw <= thresh {
+                out[x] = dc_raw;
+                continue;
+            }
+            let dc = i32::from(dc_raw);
+            let ic = g2[x];
+            let mut d_sum = dc * CENTER_W;
+            let mut w_sum = CENTER_W;
+            for (nd_raw, ng, sw) in [
+                (r0[x], g0[x], 1),
+                (r1[x], g1[x], 2),
+                (r3[x], g3[x], 2),
+                (r4[x], g4[x], 1),
+            ] {
+                let diff = usize::from(ng.abs_diff(ic));
+                if diff >= 44 {
+                    continue;
+                }
+                if nd_raw <= thresh {
+                    continue;
+                }
+                let nd = i32::from(nd_raw);
+                if (nd - dc).abs() > DISP_GUARD {
+                    continue;
+                }
+                let wt = sw * BILATERAL_RANGE_LUT[diff];
+                d_sum += nd * wt;
+                w_sum += wt;
+            }
+            out[x] = ((d_sum + (w_sum >> 1)) / w_sum) as i16;
+        }
+    }
+}
+
+/// Standalone 5x5 joint bilateral wrapper (used by unit tests).
+#[cfg(test)]
 fn joint_bilateral_5x5(
     src: &[i16],
     guide: &[u8],
@@ -725,64 +972,14 @@ fn joint_bilateral_5x5(
     invalid_thresh: i32,
     dst: &mut [i16],
 ) {
-    const SPATIAL_1D: [i32; 5] = [1, 2, 3, 2, 1];
-    const DISP_GUARD: i32 = 4 * DISP_SCALE;
-
-    dst.copy_from_slice(src);
-    if w < 5 || h < 5 {
-        return;
-    }
-    for y in 2..(h - 2) {
-        let row_c = y * w;
-        let s_rows = [
-            &src[(y - 2) * w..(y - 1) * w],
-            &src[(y - 1) * w..row_c],
-            &src[row_c..(y + 1) * w],
-            &src[(y + 1) * w..(y + 2) * w],
-            &src[(y + 2) * w..(y + 3) * w],
-        ];
-        let g_rows = [
-            &guide[(y - 2) * w..(y - 1) * w],
-            &guide[(y - 1) * w..row_c],
-            &guide[row_c..(y + 1) * w],
-            &guide[(y + 1) * w..(y + 2) * w],
-            &guide[(y + 2) * w..(y + 3) * w],
-        ];
-        let dst_row = &mut dst[row_c..(y + 1) * w];
-        for x in 2..(w - 2) {
-            let dc = i32::from(s_rows[2][x]);
-            if dc <= invalid_thresh {
-                continue;
-            }
-            let ic = i32::from(g_rows[2][x]);
-            let mut d_sum = 0i32;
-            let mut w_sum = 0i32;
-            for ky in 0..5 {
-                let wy = SPATIAL_1D[ky];
-                let sr = &s_rows[ky][x - 2..x + 3];
-                let gr = &g_rows[ky][x - 2..x + 3];
-                for kx in 0..5 {
-                    let nd = i32::from(sr[kx]);
-                    if nd <= invalid_thresh || (nd - dc).abs() > DISP_GUARD {
-                        continue;
-                    }
-                    let luma_diff = (i32::from(gr[kx]) - ic).unsigned_abs() as usize;
-                    let rw = BILATERAL_RANGE_LUT[luma_diff & 0xFF];
-                    let wt = wy * SPATIAL_1D[kx] * rw;
-                    d_sum += nd * wt;
-                    w_sum += wt;
-                }
-            }
-            if w_sum > 0 {
-                dst_row[x] = ((d_sum + w_sum / 2) / w_sum) as i16;
-            }
-        }
-    }
+    let mut tmp = vec![0i16; src.len()];
+    joint_bilateral_5x5_sep(src, guide, w, h, invalid_thresh, &mut tmp, dst);
 }
 
-/// Pass 4: Lightweight temporal IIR stabilizer (`alpha = 0.55`) across
-/// consecutive frames when both left-eye luma (`|ΔI| <= 12`) and disparity
-/// (`|Δd| <= 3 px`) are stable, with instantaneous reset on motion or scene change.
+/// Pass 4: Lightweight temporal IIR stabilizer (`alpha = 0.55`, fixed-point
+/// `141/256` with zero integer divisions) across consecutive frames when both
+/// left-eye luma (`|ΔI| <= 12`) and disparity (`|Δd| <= 3 px`) are stable,
+/// with instantaneous reset on motion or scene change.
 #[allow(clippy::too_many_arguments)]
 fn temporal_iir_stabilize(
     disp: &mut [i16],
@@ -794,7 +991,7 @@ fn temporal_iir_stabilize(
     h: usize,
     invalid_thresh: i32,
 ) {
-    const LUMA_STATIC_MAX: i32 = 12;
+    const LUMA_STATIC_MAX: u8 = 12;
     const DISP_STATIC_MAX: i32 = 3 * DISP_SCALE;
 
     let n = w * h;
@@ -807,23 +1004,27 @@ fn temporal_iir_stabilize(
         return;
     }
 
-    for i in 0..n {
-        let d_now = i32::from(disp[i]);
-        let d_prev = i32::from(prev_disp[i]);
-        let i_now = i32::from(guide[i]);
-        let i_prev = i32::from(prev_luma[i]);
-        let d_out = if d_now > invalid_thresh
-            && d_prev > invalid_thresh
-            && (i_now - i_prev).abs() <= LUMA_STATIC_MAX
-            && (d_now - d_prev).abs() <= DISP_STATIC_MAX
+    let thresh = invalid_thresh.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+    for (((d_slot, pd_slot), &i_now), pi_slot) in disp[..n]
+        .iter_mut()
+        .zip(prev_disp[..n].iter_mut())
+        .zip(&guide[..n])
+        .zip(prev_luma[..n].iter_mut())
+    {
+        let d_now_raw = *d_slot;
+        let d_prev_raw = *pd_slot;
+        let d_out = if d_now_raw > thresh
+            && d_prev_raw > thresh
+            && i_now.abs_diff(*pi_slot) <= LUMA_STATIC_MAX
+            && (i32::from(d_now_raw) - i32::from(d_prev_raw)).abs() <= DISP_STATIC_MAX
         {
-            ((d_now * 55 + d_prev * 45 + 50) / 100) as i16
+            ((i32::from(d_now_raw) * 141 + i32::from(d_prev_raw) * 115 + 128) >> 8) as i16
         } else {
-            d_now as i16
+            d_now_raw
         };
-        disp[i] = d_out;
-        prev_disp[i] = d_out;
-        prev_luma[i] = guide[i];
+        *d_slot = d_out;
+        *pd_slot = d_out;
+        *pi_slot = i_now;
     }
 }
 
@@ -1002,16 +1203,17 @@ pub fn depth_stereo(
                 invalid_thresh,
                 &mut state.disp_b,
             );
-            joint_bilateral_5x5(
+            joint_bilateral_5x5_sep(
                 &state.disp_b,
                 &state.guide_luma,
                 w,
                 h,
                 invalid_thresh,
                 &mut state.disp_a,
+                &mut state.disparity,
             );
             temporal_iir_stabilize(
-                &mut state.disp_a,
+                &mut state.disparity,
                 &state.guide_luma,
                 &mut state.prev_disp,
                 &mut state.prev_luma,
@@ -1020,7 +1222,6 @@ pub fn depth_stereo(
                 h,
                 invalid_thresh,
             );
-            state.disparity.copy_from_slice(&state.disp_a);
         } else if !config.post_filter {
             state.prev_dims = (0, 0);
         }
@@ -1667,19 +1868,24 @@ pub fn format_depth_json(
     let mut out = String::with_capacity(
         (384 + grid_b64_len + max_points.min(1536) * 34).min(DEPTH_JSON_MAX_BYTES),
     );
-    let _ = write!(
-        out,
-        "{{\"frame\":{},\"width\":{},\"height\":{},\"min_m\":{:.3},\"max_m\":{:.3},\"fx\":{:.3},\"fy\":{:.3},\"cx\":{:.3},\"cy\":{:.3}",
-        depth.frame,
-        depth.width,
-        depth.height,
-        finite_f64(min_m),
-        finite_f64(max_m),
-        finite_f64(fx),
-        finite_f64(fy),
-        finite_f64(cx),
-        finite_f64(cy),
-    );
+    out.push_str("{\"frame\":");
+    push_u64(&mut out, depth.frame);
+    out.push_str(",\"width\":");
+    push_u64(&mut out, depth.width);
+    out.push_str(",\"height\":");
+    push_u64(&mut out, depth.height);
+    out.push_str(",\"min_m\":");
+    push_f64_fixed3(&mut out, min_m);
+    out.push_str(",\"max_m\":");
+    push_f64_fixed3(&mut out, max_m);
+    out.push_str(",\"fx\":");
+    push_f64_fixed3(&mut out, fx);
+    out.push_str(",\"fy\":");
+    push_f64_fixed3(&mut out, fy);
+    out.push_str(",\"cx\":");
+    push_f64_fixed3(&mut out, cx);
+    out.push_str(",\"cy\":");
+    push_f64_fixed3(&mut out, cy);
     if let Some(xf) = world_xform {
         let m = xf.rotation.m;
         let t = xf.translation;
@@ -1700,11 +1906,11 @@ pub fn format_depth_json(
             finite_f64(t.z),
         );
     }
-    let _ = write!(
-        out,
-        ",\"grid_w\":{},\"grid_h\":{},\"grid_b64\":\"",
-        grid_w, grid_h
-    );
+    out.push_str(",\"grid_w\":");
+    push_u64(&mut out, grid_w as u64);
+    out.push_str(",\"grid_h\":");
+    push_u64(&mut out, grid_h as u64);
+    out.push_str(",\"grid_b64\":\"");
     if grid_len > 0 {
         encode_base64_into(&grid_buf[..grid_len], &mut out);
     }
@@ -1769,16 +1975,19 @@ pub fn format_depth_json(
                 if emitted > 0 {
                     out.push(',');
                 }
-                let _ = write!(
-                    out,
-                    "[{:.3},{:.3},{:.3},{},{},{}]",
-                    finite_f64(p.x),
-                    finite_f64(p.y),
-                    finite_f64(p.z),
-                    r,
-                    g,
-                    b,
-                );
+                out.push('[');
+                push_f64_fixed3(&mut out, p.x);
+                out.push(',');
+                push_f64_fixed3(&mut out, p.y);
+                out.push(',');
+                push_f64_fixed3(&mut out, p.z);
+                out.push(',');
+                push_u8(&mut out, r);
+                out.push(',');
+                push_u8(&mut out, g);
+                out.push(',');
+                push_u8(&mut out, b);
+                out.push(']');
                 emitted += 1;
                 if emitted >= effective_max_points {
                     break 'rows;

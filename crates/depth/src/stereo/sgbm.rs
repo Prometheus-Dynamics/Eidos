@@ -206,12 +206,17 @@ impl StereoSgbm {
         let hh = self.config.mode == SgbmMode::Hh;
 
         let ring = 2 * r.half_block + 2;
-        self.hsum.clear();
-        self.hsum.resize(ring * row_len, 0);
-        self.costs.clear();
-        self.costs.resize(row_len * if hh { height } else { 1 }, 0);
-        self.sums.clear();
-        self.sums.resize(row_len * if hh { height } else { 1 }, 0);
+        let hsum_len = ring * row_len;
+        if self.hsum.len() != hsum_len {
+            self.hsum.resize(hsum_len, 0);
+        }
+        let vol_len = row_len * if hh { height } else { 1 };
+        if self.costs.len() != vol_len {
+            self.costs.resize(vol_len, 0);
+        }
+        if self.sums.len() != vol_len {
+            self.sums.resize(vol_len, 0);
+        }
 
         let block_side = 2 * r.half_block + 1;
         let max_cost = (block_side * block_side) as i32 * (2 * r.ftzero + 63);
@@ -495,23 +500,48 @@ impl StereoSgbm {
             return;
         }
         let clip = |v: i32| (v.clamp(-ftzero, ftzero) + ftzero) as u8;
+        let ftz = ftzero as u8;
         for buffer in &mut self.prefiltered {
-            buffer.clear();
-            buffer.resize(width, ftzero as u8);
+            if buffer.len() != width {
+                buffer.resize(width, ftz);
+            }
+            if width > 0 {
+                buffer[0] = ftz;
+                buffer[width - 1] = ftz;
+            }
         }
         for (image, sobel_at, reversed) in [(left, 0, false), (right, 2, true)] {
             let row = image.line(y);
             let north = image.line(y.saturating_sub(1));
             let south = image.line((y + 1).min(image.height() - 1));
-            for x in 1..width.saturating_sub(1) {
-                let g = |r: &[u8]| i32::from(r[x + 1]) - i32::from(r[x - 1]);
-                let at = if reversed { width - 1 - x } else { x };
-                self.prefiltered[sobel_at][at] = clip(g(row) * 2 + g(north) + g(south));
-                self.prefiltered[sobel_at + 1][at] = row[x];
+            let (sobel_dst, raw_dst) = {
+                let (_, rest) = self.prefiltered.split_at_mut(sobel_at);
+                let (s, r) = rest.split_at_mut(1);
+                (&mut s[0], &mut r[0])
+            };
+            if reversed {
+                for x in 1..width.saturating_sub(1) {
+                    let g_r = i32::from(row[x + 1]) - i32::from(row[x - 1]);
+                    let g_n = i32::from(north[x + 1]) - i32::from(north[x - 1]);
+                    let g_s = i32::from(south[x + 1]) - i32::from(south[x - 1]);
+                    let at = width - 1 - x;
+                    sobel_dst[at] = clip(g_r * 2 + g_n + g_s);
+                    raw_dst[at] = row[x];
+                }
+            } else {
+                for x in 1..width.saturating_sub(1) {
+                    let g_r = i32::from(row[x + 1]) - i32::from(row[x - 1]);
+                    let g_n = i32::from(north[x + 1]) - i32::from(north[x - 1]);
+                    let g_s = i32::from(south[x + 1]) - i32::from(south[x - 1]);
+                    sobel_dst[x] = clip(g_r * 2 + g_n + g_s);
+                    raw_dst[x] = row[x];
+                }
             }
         }
-        self.pixel_cost.clear();
-        self.pixel_cost.resize(width1 * labels, 0);
+        let total = width1 * labels;
+        if self.pixel_cost.len() != total {
+            self.pixel_cost.resize(total, 0);
+        }
         for channel in 0..2 {
             let shift = if channel == 0 { 0 } else { 2 };
             let p1 = &self.prefiltered[channel];
@@ -567,18 +597,37 @@ impl StereoSgbm {
                 );
                 let costs = &mut self.pixel_cost[i * labels..(i + 1) * labels];
                 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-                if super::rvv::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
-                    continue;
+                {
+                    if channel == 0 {
+                        costs.fill(0);
+                    }
+                    if super::rvv::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
+                        continue;
+                    }
                 }
                 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-                if super::x86::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
-                    continue;
+                {
+                    if channel == 0 {
+                        costs.fill(0);
+                    }
+                    if super::x86::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
+                        continue;
+                    }
                 }
-                for k in 0..labels {
-                    let (v, v0, v1) = (i32::from(v[k]), i32::from(v0[k]), i32::from(v1[k]));
-                    let c0 = (u - v1).max(v0 - u).max(0);
-                    let c1 = (v - u1).max(u0 - v).max(0);
-                    costs[k] += (c0.min(c1) >> shift) as u16;
+                if channel == 0 {
+                    for k in 0..labels {
+                        let (vk, v0k, v1k) = (i32::from(v[k]), i32::from(v0[k]), i32::from(v1[k]));
+                        let c0 = (u - v1k).max(v0k - u).max(0);
+                        let c1 = (vk - u1).max(u0 - vk).max(0);
+                        costs[k] = c0.min(c1) as u16;
+                    }
+                } else {
+                    for k in 0..labels {
+                        let (vk, v0k, v1k) = (i32::from(v[k]), i32::from(v0[k]), i32::from(v1[k]));
+                        let c0 = (u - v1k).max(v0k - u).max(0);
+                        let c1 = (vk - u1).max(u0 - vk).max(0);
+                        costs[k] += (c0.min(c1) >> shift) as u16;
+                    }
                 }
             }
         }

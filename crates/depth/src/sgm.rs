@@ -253,11 +253,258 @@ impl PathRows {
             });
             return;
         }
+        #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+        if p1 >= 0 && p2 >= p1 && (0..=8191).contains(&max_cost) && p2 <= 8191 {
+            let (width, labels) = (self.width, self.labels);
+            let stride = labels + 2;
+            let column = 4 * stride;
+            let (current, previous) = if self.current == 0 {
+                let [a, b] = &mut self.rows;
+                (a.as_mut_slice(), b.as_slice())
+            } else {
+                let [a, b] = &mut self.rows;
+                (b.as_mut_slice(), a.as_slice())
+            };
+            let (minima, previous_minima) = if self.current == 0 {
+                let [a, b] = &mut self.minima;
+                (a.as_mut_slice(), b.as_slice())
+            } else {
+                let [a, b] = &mut self.minima;
+                (b.as_mut_slice(), a.as_slice())
+            };
+            for border in [0, width + 1] {
+                for slot in current[border * column..(border + 1) * column].chunks_exact_mut(stride)
+                {
+                    slot[1..stride - 1].fill(0);
+                }
+                minima[border * 4..border * 4 + 4].fill(0);
+            }
+            let p1 = p1 as i16;
+            let p2 = p2 as i16;
+            if directions == Directions::ALL {
+                if zero_sums {
+                    path_row_all_i16::<true>(
+                        width,
+                        labels,
+                        stride,
+                        cost,
+                        sums,
+                        current,
+                        previous,
+                        minima,
+                        previous_minima,
+                        forward,
+                        p1,
+                        p2,
+                    );
+                } else {
+                    path_row_all_i16::<false>(
+                        width,
+                        labels,
+                        stride,
+                        cost,
+                        sums,
+                        current,
+                        previous,
+                        minima,
+                        previous_minima,
+                        forward,
+                        p1,
+                        p2,
+                    );
+                }
+                return;
+            }
+            if directions == Directions::ROW {
+                if zero_sums {
+                    path_row_single_i16::<true>(
+                        width, labels, stride, cost, sums, current, minima, forward, p1, p2,
+                    );
+                } else {
+                    path_row_single_i16::<false>(
+                        width, labels, stride, cost, sums, current, minima, forward, p1, p2,
+                    );
+                }
+                return;
+            }
+        }
         let _ = max_cost;
         if zero_sums {
             sums.fill(0);
         }
         self.row(cost, sums, forward, directions, p1, p2);
+    }
+}
+
+/// Fused 4-direction `i16` SGM row pass for targets without explicit SIMD
+/// feature flags; equal-length slices allow LLVM auto-vectorization with
+/// 8x/16x `i16` SIMD ops while eliminating 4x redundant cost reads and the
+/// intermediate `i32` sum buffer.
+#[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+#[allow(clippy::too_many_arguments)]
+fn path_row_all_i16<const ZERO_SUMS: bool>(
+    width: usize,
+    labels: usize,
+    stride: usize,
+    cost: &[u16],
+    sums: &mut [i16],
+    current: &mut [i16],
+    previous: &[i16],
+    minima: &mut [i16],
+    previous_minima: &[i16],
+    forward: bool,
+    p1: i16,
+    p2: i16,
+) {
+    let step: isize = if forward { 1 } else { -1 };
+    for i in 0..width {
+        let x = if forward { i } else { width - 1 - i };
+        let at = x + 1;
+        let c_src = &cost[x * labels..(x + 1) * labels];
+        let from0 = (at as isize - step) as usize;
+        let d0 = minima[from0 * 4] + p2;
+        let d1 = previous_minima[(at - 1) * 4 + 1] + p2;
+        let d2 = previous_minima[at * 4 + 2] + p2;
+        let d3 = previous_minima[(at + 1) * 4 + 3] + p2;
+
+        let (prev0, out_all) = two_slots_span_i16(
+            current,
+            (from0 * 4) * stride,
+            stride,
+            (at * 4) * stride,
+            4 * stride,
+        );
+        let (out0, rest) = out_all.split_at_mut(stride);
+        let (out1, rest) = rest.split_at_mut(stride);
+        let (out2, out3) = rest.split_at_mut(stride);
+        let prev1 = &previous[((at - 1) * 4 + 1) * stride..][..stride];
+        let prev2 = &previous[(at * 4 + 2) * stride..][..stride];
+        let prev3 = &previous[((at + 1) * 4 + 3) * stride..][..stride];
+        let s_row = &mut sums[x * labels..(x + 1) * labels];
+
+        let (p0_l, p0_s, p0_u) = (
+            &prev0[..labels],
+            &prev0[1..labels + 1],
+            &prev0[2..labels + 2],
+        );
+        let (p1_l, p1_s, p1_u) = (
+            &prev1[..labels],
+            &prev1[1..labels + 1],
+            &prev1[2..labels + 2],
+        );
+        let (p2_l, p2_s, p2_u) = (
+            &prev2[..labels],
+            &prev2[1..labels + 1],
+            &prev2[2..labels + 2],
+        );
+        let (p3_l, p3_s, p3_u) = (
+            &prev3[..labels],
+            &prev3[1..labels + 1],
+            &prev3[2..labels + 2],
+        );
+        let o0 = &mut out0[1..labels + 1];
+        let o1 = &mut out1[1..labels + 1];
+        let o2 = &mut out2[1..labels + 1];
+        let o3 = &mut out3[1..labels + 1];
+
+        let (mut m0, mut m1, mut m2, mut m3) = (i16::MAX, i16::MAX, i16::MAX, i16::MAX);
+        for d in 0..labels {
+            let cv = c_src[d] as i16;
+
+            let b0 = p0_l[d].min(p0_u[d]).saturating_add(p1).min(p0_s[d]).min(d0);
+            let v0 = cv.wrapping_add(b0).wrapping_sub(d0);
+            o0[d] = v0;
+            m0 = m0.min(v0);
+
+            let b1 = p1_l[d].min(p1_u[d]).saturating_add(p1).min(p1_s[d]).min(d1);
+            let v1 = cv.wrapping_add(b1).wrapping_sub(d1);
+            o1[d] = v1;
+            m1 = m1.min(v1);
+
+            let b2 = p2_l[d].min(p2_u[d]).saturating_add(p1).min(p2_s[d]).min(d2);
+            let v2 = cv.wrapping_add(b2).wrapping_sub(d2);
+            o2[d] = v2;
+            m2 = m2.min(v2);
+
+            let b3 = p3_l[d].min(p3_u[d]).saturating_add(p1).min(p3_s[d]).min(d3);
+            let v3 = cv.wrapping_add(b3).wrapping_sub(d3);
+            o3[d] = v3;
+            m3 = m3.min(v3);
+
+            let add = v0.wrapping_add(v1).wrapping_add(v2).wrapping_add(v3);
+            s_row[d] = if ZERO_SUMS {
+                add
+            } else {
+                s_row[d].saturating_add(add)
+            };
+        }
+        minima[at * 4] = m0;
+        minima[at * 4 + 1] = m1;
+        minima[at * 4 + 2] = m2;
+        minima[at * 4 + 3] = m3;
+    }
+}
+
+#[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+#[allow(clippy::too_many_arguments)]
+fn path_row_single_i16<const ZERO_SUMS: bool>(
+    width: usize,
+    labels: usize,
+    stride: usize,
+    cost: &[u16],
+    sums: &mut [i16],
+    current: &mut [i16],
+    minima: &mut [i16],
+    forward: bool,
+    p1: i16,
+    p2: i16,
+) {
+    let step: isize = if forward { 1 } else { -1 };
+    for i in 0..width {
+        let x = if forward { i } else { width - 1 - i };
+        let at = x + 1;
+        let c_src = &cost[x * labels..(x + 1) * labels];
+        let from0 = (at as isize - step) as usize;
+        let d0 = minima[from0 * 4] + p2;
+        let (prev0, out0) = two_slots(current, (from0 * 4) * stride, (at * 4) * stride, stride);
+        let s_row = &mut sums[x * labels..(x + 1) * labels];
+        let (p0_l, p0_s, p0_u) = (
+            &prev0[..labels],
+            &prev0[1..labels + 1],
+            &prev0[2..labels + 2],
+        );
+        let o0 = &mut out0[1..labels + 1];
+        let mut m0 = i16::MAX;
+        for d in 0..labels {
+            let b0 = p0_l[d].min(p0_u[d]).saturating_add(p1).min(p0_s[d]).min(d0);
+            let v0 = (c_src[d] as i16).wrapping_add(b0).wrapping_sub(d0);
+            o0[d] = v0;
+            m0 = m0.min(v0);
+            s_row[d] = if ZERO_SUMS {
+                v0
+            } else {
+                s_row[d].saturating_add(v0)
+            };
+        }
+        minima[at * 4] = m0;
+    }
+}
+
+#[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+#[inline(always)]
+fn two_slots_span_i16(
+    buffer: &mut [i16],
+    prev: usize,
+    prev_len: usize,
+    out: usize,
+    out_len: usize,
+) -> (&[i16], &mut [i16]) {
+    if prev < out {
+        let (a, b) = buffer.split_at_mut(out);
+        (&a[prev..prev + prev_len], &mut b[..out_len])
+    } else {
+        let (a, b) = buffer.split_at_mut(prev);
+        (&b[..prev_len], &mut a[out..out + out_len])
     }
 }
 
