@@ -1401,7 +1401,41 @@ fn peak_from_q22(
     ))
 }
 
-#[cold]
+#[inline]
+fn centroid_from_q22(q22: &[i32], radius: f32, min_step: f32) -> Option<(f32, f32, f32)> {
+    const Q22_SCALE: f32 = 4_194_304.0;
+    const INV_Q11: f32 = 1.0 / 2048.0;
+    let tail = q22.get(2..)?;
+    if tail.is_empty() {
+        return None;
+    }
+    let min_step_q22 = (min_step * Q22_SCALE) as i32;
+    let mut peak = i32::MIN;
+    let mut sum_q11 = 0i32;
+    let mut moment_q11 = 0i32;
+    for (g, (&va, &vb)) in q22.iter().zip(tail).enumerate() {
+        let diff = vb - va;
+        if diff > peak {
+            peak = diff;
+        }
+        if diff > 0 {
+            // Q22 -> Q11 (max 255 << 11 = 522,240): sum over <= 62 steps <= 3.2e7,
+            // weighted moment <= 1.02e9 < i32::MAX/2 (zero i64, zero soft-float).
+            let g11 = diff >> 11;
+            sum_q11 += g11;
+            moment_q11 += g11 * (g as i32 + 1);
+        }
+    }
+    if peak < min_step_q22 || sum_q11 <= 0 {
+        return None;
+    }
+    Some((
+        -radius + (moment_q11 as f32 / sum_q11 as f32) * PROFILE_STEP,
+        sum_q11 as f32 * INV_Q11,
+        0.0,
+    ))
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn edge_offset_q22_wide(
@@ -1430,7 +1464,6 @@ fn edge_offset_q22_wide(
     peak_from_q22(&q22[..len], hs, radius, PROFILE_STEP, min_step)
 }
 
-#[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn edge_offset_f32_slow(
@@ -1531,6 +1564,18 @@ fn edge_offset(
     let last = (n - 1) as f32;
     let end = (step.x * last + start.x, step.y * last + start.y);
     let interior = plane.segment_is_interior((start.x, start.y), end);
+    // Pure integer Q22 fast-path for `Pass::Centroid` polish (`interior && centroid && !ramp`),
+    // avoiding f32 per-sample bilinear conversions and stack zeroing of `[f32; 64]`.
+    if interior && centroid && !ramp {
+        if n <= 32 {
+            let mut q22 = [0i32; 32];
+            plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
+            return centroid_from_q22(&q22[..n], radius, min_step);
+        }
+        let mut q22 = [0i32; MAX_PROFILE];
+        plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
+        return centroid_from_q22(&q22[..n], radius, min_step);
+    }
     // Pure integer Q22 fast-path for `CornerRefinerConfig::FAST` (`!centroid && !ramp`):
     // - On non-Bayer formats with `radius >= 3.0`, step by 1.0 px with 1D
     //   dominant-axis linear interpolation (`fast_1d_interior_steps_q22`),
@@ -1586,20 +1631,23 @@ fn edge_offset(
 fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
     let (mut total, mut sum_x, mut sum_y) = (0.0f32, 0.0f32, 0.0f32);
     for (point, &w) in points.iter().zip(weights) {
-        total += w;
-        sum_x += w * point.x;
-        sum_y += w * point.y;
+        total = total.algebraic_add(w);
+        sum_x = sum_x.algebraic_add(w.algebraic_mul(point.x));
+        sum_y = sum_y.algebraic_add(w.algebraic_mul(point.y));
     }
+    let inv_total = 1.0 / total;
     let mean = PointF {
-        x: sum_x / total,
-        y: sum_y / total,
+        x: sum_x.algebraic_mul(inv_total),
+        y: sum_y.algebraic_mul(inv_total),
     };
     let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
     for (point, &w) in points.iter().zip(weights) {
         let (dx, dy) = (point.x - mean.x, point.y - mean.y);
-        sxx += w * dx * dx;
-        sxy += w * dx * dy;
-        syy += w * dy * dy;
+        let wdx = w.algebraic_mul(dx);
+        let wdy = w.algebraic_mul(dy);
+        sxx = sxx.algebraic_add(wdx.algebraic_mul(dx));
+        sxy = sxy.algebraic_add(wdx.algebraic_mul(dy));
+        syy = syy.algebraic_add(wdy.algebraic_mul(dy));
     }
     Line {
         point: mean,
@@ -1612,8 +1660,8 @@ fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
 fn fit_line_unweighted(points: &[PointF]) -> Line {
     let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
     for point in points {
-        sum_x += point.x;
-        sum_y += point.y;
+        sum_x = sum_x.algebraic_add(point.x);
+        sum_y = sum_y.algebraic_add(point.y);
     }
     const INV_N: [f32; 9] = [
         0.0,
@@ -1633,15 +1681,15 @@ fn fit_line_unweighted(points: &[PointF]) -> Line {
         1.0 / n as f32
     };
     let mean = PointF {
-        x: sum_x * inv_n,
-        y: sum_y * inv_n,
+        x: sum_x.algebraic_mul(inv_n),
+        y: sum_y.algebraic_mul(inv_n),
     };
     let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
     for point in points {
         let (dx, dy) = (point.x - mean.x, point.y - mean.y);
-        sxx += dx * dx;
-        sxy += dx * dy;
-        syy += dy * dy;
+        sxx = sxx.algebraic_add(dx.algebraic_mul(dx));
+        sxy = sxy.algebraic_add(dx.algebraic_mul(dy));
+        syy = syy.algebraic_add(dy.algebraic_mul(dy));
     }
     Line {
         point: mean,

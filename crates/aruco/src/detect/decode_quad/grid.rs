@@ -117,13 +117,33 @@ pub(crate) fn projective_weights(corners: [PointF; 4]) -> Option<[f32; 3]> {
     // Algebraic simplification: `dx = rx / sum`, `dy = ry / sum`, so
     // `d^2 / (s^2 + d^2) = (rx^2 + ry^2) / ((s * sum)^2 + rx^2 + ry^2)` —
     // eliminates both `/ sum` divisions (5 -> 2 divisions total).
-    let mean_x = 0.25 * (p00.x + p10.x + p11.x + p01.x);
-    let mean_y = 0.25 * (p00.y + p10.y + p11.y + p01.y);
-    let rx = (p00.x + w1 * p10.x + w2 * p11.x + w3 * p01.x) - sum * mean_x;
-    let ry = (p00.y + w1 * p10.y + w2 * p11.y + w3 * p01.y) - sum * mean_y;
-    let r2 = rx * rx + ry * ry;
-    let s_sum = PERSPECTIVE_SHIFT_PX * sum;
-    let k = r2 / (s_sum * s_sum + r2);
+    let mean_x = 0.25f32.algebraic_mul(
+        p00.x
+            .algebraic_add(p10.x)
+            .algebraic_add(p11.x)
+            .algebraic_add(p01.x),
+    );
+    let mean_y = 0.25f32.algebraic_mul(
+        p00.y
+            .algebraic_add(p10.y)
+            .algebraic_add(p11.y)
+            .algebraic_add(p01.y),
+    );
+    let rx = p00
+        .x
+        .algebraic_add(w1.algebraic_mul(p10.x))
+        .algebraic_add(w2.algebraic_mul(p11.x))
+        .algebraic_add(w3.algebraic_mul(p01.x))
+        - sum.algebraic_mul(mean_x);
+    let ry = p00
+        .y
+        .algebraic_add(w1.algebraic_mul(p10.y))
+        .algebraic_add(w2.algebraic_mul(p11.y))
+        .algebraic_add(w3.algebraic_mul(p01.y))
+        - sum.algebraic_mul(mean_y);
+    let r2 = rx.algebraic_mul(rx).algebraic_add(ry.algebraic_mul(ry));
+    let s_sum = PERSPECTIVE_SHIFT_PX.algebraic_mul(sum);
+    let k = r2 / s_sum.algebraic_mul(s_sum).algebraic_add(r2);
     Some([
         k * (w1 - 1.0) + 1.0,
         k * (w2 - 1.0) + 1.0,

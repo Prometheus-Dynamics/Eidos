@@ -783,9 +783,7 @@ pub fn apriltag_pose(
                 full_search_every: config.full_search_every,
                 ..TrackedGroupConfig::default()
             };
-            let mut det = group_cfg
-                .staged_mask_detector()
-                .with_level_shift(config.pyramid_level);
+            let mut det = group_cfg.detector().with_level_shift(config.pyramid_level);
             if config.discovery_slices >= 2 {
                 det = det.with_discovery_slices(config.discovery_slices);
                 // Seed cold-start frame 0 across the full FOV once so single-frame
@@ -1002,7 +1000,7 @@ pub fn apriltag_pose(
                 out.reprojection_errors.clear();
                 out.ambiguities.clear();
                 out.decision_margins.clear();
-                for item in f32_items {
+                for (pose_idx, item) in f32_items.iter().enumerate() {
                     let t = item.solution.best.camera_from_object.translation;
                     out.poses.items.push(TagPose {
                         id: item.id,
@@ -1014,13 +1012,26 @@ pub fn apriltag_pose(
                     out.corners.push(item.corners);
                     out.reprojection_errors.push(item.solution.best.rms_px);
                     out.ambiguities.push(item.solution.ambiguity);
-                    let margin = detections
+                    let margin = if detections
                         .detections
                         .items
-                        .iter()
-                        .position(|d| d.id == item.id)
-                        .and_then(|idx| detections.decision_margins.get(idx).copied())
-                        .unwrap_or(0.0);
+                        .get(pose_idx)
+                        .is_some_and(|d| d.id == item.id)
+                    {
+                        detections
+                            .decision_margins
+                            .get(pose_idx)
+                            .copied()
+                            .unwrap_or(0.0)
+                    } else {
+                        detections
+                            .detections
+                            .items
+                            .iter()
+                            .position(|d| d.id == item.id)
+                            .and_then(|idx| detections.decision_margins.get(idx).copied())
+                            .unwrap_or(0.0)
+                    };
                     out.decision_margins.push(margin);
                 }
                 Ok(())
