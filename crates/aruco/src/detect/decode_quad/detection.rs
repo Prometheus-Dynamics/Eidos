@@ -1812,16 +1812,18 @@ fn decode_quads_into(
                 if let Some(res) = fast_result {
                     res
                 } else {
-                    // A perspective grid of cells under PERSPECTIVE_POINT_MAX_CELL_PX
-                    // reads their exact centres: a 3x3 window is wider than a cell.
+                    // A grid whose cells are narrower than a 3x3 box (< 2.25 px on
+                    // bilinear, or < PERSPECTIVE_POINT_MAX_CELL_PX on perspective)
+                    // reads their exact centres: a 3x3 window bleeds across
+                    // neighbouring bits on tiny 12-16 px tags.
+                    let point_cell_limit = if placement == CellPlacement::Perspective {
+                        PERSPECTIVE_POINT_MAX_CELL_PX
+                    } else {
+                        2.25
+                    };
                     grid_count = match source.plane() {
                         Some(plane)
-                            if placement == CellPlacement::Perspective
-                                && cell_pitch_lt(
-                                    sample_corners,
-                                    sample_size,
-                                    PERSPECTIVE_POINT_MAX_CELL_PX,
-                                ) =>
+                            if cell_pitch_lt(sample_corners, sample_size, point_cell_limit) =>
                         {
                             sample_full_grid_point_at(
                                 plane,
@@ -2458,9 +2460,15 @@ fn cross_placement_read(
     ) else {
         return Ok(CrossRead::Keep);
     };
-    if read.id == decoded.id
-        || u16::from(read.hamming_distance) + u16::from(CROSS_READ_MARGIN_BITS)
-            > u16::from(decoded.hamming_distance)
+    if read.id == decoded.id {
+        if read.hamming_distance < decoded.hamming_distance {
+            grid[..count].copy_from_slice(&cells[..count]);
+            return Ok(CrossRead::Replace(read, other, count));
+        }
+        return Ok(CrossRead::Keep);
+    }
+    if u16::from(read.hamming_distance) + u16::from(CROSS_READ_MARGIN_BITS)
+        > u16::from(decoded.hamming_distance)
     {
         return Ok(CrossRead::Keep);
     }

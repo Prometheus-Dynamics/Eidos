@@ -427,12 +427,15 @@ type GroupDetOutputs = (Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorner
 
 impl DirectUntrackedEngine {
     fn new(cfg: &TrackedGroupConfig) -> Self {
+        let decoder = cfg.decode().decoder();
+        let marker_cells = decoder.marker_cells();
         Self {
             mask: ArucoMaskPrep::new(cfg.mask().stage_config()),
             quads: CandidateQuadFinder::new(cfg.quads().stage_config()),
-            decoder: cfg.decode().decoder(),
+            decoder,
             validator: cfg.validate().validator(),
-            refiner: CornerRefiner::new(cfg.refine().stage_config()),
+            refiner: CornerRefiner::new(cfg.refine().stage_config())
+                .with_marker_cells(marker_cells),
             runs: CompactRunImage::default(),
             quad_out: ArucoQuads::default(),
             subpixel_quads: InnerRefinedCorners::default(),

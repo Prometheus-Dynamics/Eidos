@@ -491,12 +491,14 @@ impl UntrackedEngine {
             ..ValidateConfig::default()
         };
         let ref_cfg = RefineConfig::default();
+        let decoder = decode_cfg.decoder();
+        let marker_cells = decoder.marker_cells();
         Self {
             mask: ArucoMaskPrep::new(mask_cfg.stage_config()),
             quads: CandidateQuadFinder::new(quad_cfg.stage_config()),
-            decoder: decode_cfg.decoder(),
+            decoder,
             validator: val_cfg.validator(),
-            refiner: CornerRefiner::new(ref_cfg.stage_config()),
+            refiner: CornerRefiner::new(ref_cfg.stage_config()).with_marker_cells(marker_cells),
             runs: CompactRunImage::default(),
             quad_out: ArucoQuads::default(),
             subpixel_quads: InnerRefinedCorners::default(),

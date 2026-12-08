@@ -694,7 +694,8 @@ impl FullFrameDetector {
                 decode_policy,
             ),
             validator: MarkerValidator::new(dict, MarkerValidationConfig::DEFAULT),
-            refiner: CornerRefiner::new(CornerRefinerConfig::default()),
+            refiner: CornerRefiner::new(CornerRefinerConfig::default())
+                .with_marker_cells(dict.marker_size + 2),
             runs: CompactRunImage::default(),
             quad_out: ArucoQuads::default(),
             subpixel_quads: RefinedCorners::default(),
