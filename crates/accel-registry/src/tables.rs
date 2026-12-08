@@ -12342,12 +12342,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.ml.ml_dot_i8",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap("kernel exists (crates/ml/src/x86.rs) but no test checks it against scalar"),
     ),
     Kernel::missing(
         "eidos.ml.ml_dot_i8",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap("kernel exists (crates/ml/src/x86.rs) but no test checks it against scalar"),
     ),
     Kernel::missing(
         "eidos.ml.ml_dot_i8",
@@ -14148,6 +14148,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/mask/src/tile_mean/tile_mean_neon.rs",
         reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/ml/src/x86.rs",
+        reason: "dispatch or helper code of ml.kernels; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/motion/src/flow/block_matching/x86.rs",

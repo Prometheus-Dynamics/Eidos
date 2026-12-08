@@ -36,13 +36,8 @@ use serde::{Deserialize, Serialize};
 use crate::dense::DenseDepth;
 use crate::frames::{StyxFrame, read_frame, styx_frame};
 use crate::mapping::{MapDelta, MapPose, MapSnapshot};
-use crate::support::{OutputPool, node_error};
+use crate::support::{OutputPool, fast_fmt, node_error};
 use crate::types::{CameraCalibration, FrameStamp};
-
-#[inline]
-fn finite_f32(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
 
 #[inline]
 fn finite_f64(v: f64) -> f64 {
@@ -1378,17 +1373,21 @@ impl Default for MapJsonConfig {
 
 fn write_se3_fields(out: &mut String, se3: &Se3Transform) {
     let q = se3_quaternion(se3);
-    let _ = write!(
-        out,
-        "\"translation\":[{:.4},{:.4},{:.4}],\"quat\":[{:.5},{:.5},{:.5},{:.5}]",
-        finite_f64(se3.translation.x),
-        finite_f64(se3.translation.y),
-        finite_f64(se3.translation.z),
-        finite_f64(q.w),
-        finite_f64(q.x),
-        finite_f64(q.y),
-        finite_f64(q.z),
-    );
+    out.push_str("\"translation\":[");
+    fast_fmt::push_f64_fixed(out, se3.translation.x, 4);
+    out.push(',');
+    fast_fmt::push_f64_fixed(out, se3.translation.y, 4);
+    out.push(',');
+    fast_fmt::push_f64_fixed(out, se3.translation.z, 4);
+    out.push_str("],\"quat\":[");
+    fast_fmt::push_f64_fixed(out, q.w, 5);
+    out.push(',');
+    fast_fmt::push_f64_fixed(out, q.x, 5);
+    out.push(',');
+    fast_fmt::push_f64_fixed(out, q.y, 5);
+    out.push(',');
+    fast_fmt::push_f64_fixed(out, q.z, 5);
+    out.push(']');
 }
 
 fn write_points_subsampled(out: &mut String, xyz: &[f32], max_points: usize) {
@@ -1404,13 +1403,13 @@ fn write_points_subsampled(out: &mut String, xyz: &[f32], max_points: usize) {
             out.push(',');
         }
         let off = i * 3;
-        let _ = write!(
-            out,
-            "[{:.4},{:.4},{:.4}]",
-            finite_f32(xyz[off]),
-            finite_f32(xyz[off + 1]),
-            finite_f32(xyz[off + 2]),
-        );
+        out.push('[');
+        fast_fmt::push_f32_fixed(out, xyz[off], 4);
+        out.push(',');
+        fast_fmt::push_f32_fixed(out, xyz[off + 1], 4);
+        out.push(',');
+        fast_fmt::push_f32_fixed(out, xyz[off + 2], 4);
+        out.push(']');
         emitted += 1;
         i += step;
     }
@@ -1889,22 +1888,31 @@ pub fn format_depth_json(
     if let Some(xf) = world_xform {
         let m = xf.rotation.m;
         let t = xf.translation;
-        let _ = write!(
-            out,
-            ",\"world_from_cam\":[{:.5},{:.5},{:.5},{:.4},{:.5},{:.5},{:.5},{:.4},{:.5},{:.5},{:.5},{:.4}]",
-            finite_f64(m[0][0]),
-            finite_f64(m[0][1]),
-            finite_f64(m[0][2]),
-            finite_f64(t.x),
-            finite_f64(m[1][0]),
-            finite_f64(m[1][1]),
-            finite_f64(m[1][2]),
-            finite_f64(t.y),
-            finite_f64(m[2][0]),
-            finite_f64(m[2][1]),
-            finite_f64(m[2][2]),
-            finite_f64(t.z),
-        );
+        out.push_str(",\"world_from_cam\":[");
+        fast_fmt::push_f64_fixed(&mut out, m[0][0], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[0][1], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[0][2], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, t.x, 4);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[1][0], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[1][1], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[1][2], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, t.y, 4);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[2][0], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[2][1], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, m[2][2], 5);
+        out.push(',');
+        fast_fmt::push_f64_fixed(&mut out, t.z, 4);
+        out.push(']');
     }
     out.push_str(",\"grid_w\":");
     push_u64(&mut out, grid_w as u64);

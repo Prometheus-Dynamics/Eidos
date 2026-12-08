@@ -184,6 +184,7 @@ fn invalid_pose(timestamp_ns: u64) -> MultiTagPose {
 
 #[test]
 fn lemnos_types_have_exact_canonical_keys_and_wire_form_round_trip() {
+    let _exclusive = exclusive();
     assert_eq!(ImuSample::KEY.as_str(), "lemnos:imu_sample");
     assert_eq!(OrientationSample::KEY.as_str(), "lemnos:orientation");
 

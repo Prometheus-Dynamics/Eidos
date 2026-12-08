@@ -1631,23 +1631,23 @@ fn edge_offset(
 fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
     let (mut total, mut sum_x, mut sum_y) = (0.0f32, 0.0f32, 0.0f32);
     for (point, &w) in points.iter().zip(weights) {
-        total = total.algebraic_add(w);
-        sum_x = sum_x.algebraic_add(w.algebraic_mul(point.x));
-        sum_y = sum_y.algebraic_add(w.algebraic_mul(point.y));
+        total += w;
+        sum_x += w * point.x;
+        sum_y += w * point.y;
     }
     let inv_total = 1.0 / total;
     let mean = PointF {
-        x: sum_x.algebraic_mul(inv_total),
-        y: sum_y.algebraic_mul(inv_total),
+        x: sum_x * inv_total,
+        y: sum_y * inv_total,
     };
     let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
     for (point, &w) in points.iter().zip(weights) {
         let (dx, dy) = (point.x - mean.x, point.y - mean.y);
-        let wdx = w.algebraic_mul(dx);
-        let wdy = w.algebraic_mul(dy);
-        sxx = sxx.algebraic_add(wdx.algebraic_mul(dx));
-        sxy = sxy.algebraic_add(wdx.algebraic_mul(dy));
-        syy = syy.algebraic_add(wdy.algebraic_mul(dy));
+        let wdx = w * dx;
+        let wdy = w * dy;
+        sxx += wdx * dx;
+        sxy += wdx * dy;
+        syy += wdy * dy;
     }
     Line {
         point: mean,
@@ -1660,8 +1660,8 @@ fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
 fn fit_line_unweighted(points: &[PointF]) -> Line {
     let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
     for point in points {
-        sum_x = sum_x.algebraic_add(point.x);
-        sum_y = sum_y.algebraic_add(point.y);
+        sum_x += point.x;
+        sum_y += point.y;
     }
     const INV_N: [f32; 9] = [
         0.0,
@@ -1681,15 +1681,15 @@ fn fit_line_unweighted(points: &[PointF]) -> Line {
         1.0 / n as f32
     };
     let mean = PointF {
-        x: sum_x.algebraic_mul(inv_n),
-        y: sum_y.algebraic_mul(inv_n),
+        x: sum_x * inv_n,
+        y: sum_y * inv_n,
     };
     let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
     for point in points {
         let (dx, dy) = (point.x - mean.x, point.y - mean.y);
-        sxx = sxx.algebraic_add(dx.algebraic_mul(dx));
-        sxy = sxy.algebraic_add(dx.algebraic_mul(dy));
-        syy = syy.algebraic_add(dy.algebraic_mul(dy));
+        sxx += dx * dx;
+        sxy += dx * dy;
+        syy += dy * dy;
     }
     Line {
         point: mean,

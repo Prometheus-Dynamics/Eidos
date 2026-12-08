@@ -140,3 +140,99 @@ pub(crate) fn frame_size(frame: &impl FrameFormat) -> (u32, u32) {
     let resolution = frame.media_format().resolution;
     (resolution.width.get(), resolution.height.get())
 }
+
+/// Zero-allocation stack-buffer JSON/scalar formatters backed by Rust 1.100
+/// `core::fmt::NumBuffer`, eliminating `core::fmt::Write` dispatch on hot
+/// per-frame IPC JSON exporters (`apriltag_json`, `depth_json`, `map_json`,
+/// `detections_2d_json`, `imu_fuse`).
+pub(crate) mod fast_fmt {
+    use core::fmt::{NumBuffer, Write as _};
+
+    #[inline]
+    pub(crate) fn push_u64(out: &mut String, v: u64) {
+        let mut buf = NumBuffer::new();
+        out.push_str(v.format_into(&mut buf));
+    }
+
+    #[inline]
+    pub(crate) fn push_u32(out: &mut String, v: u32) {
+        let mut buf = NumBuffer::new();
+        out.push_str(v.format_into(&mut buf));
+    }
+
+    #[inline]
+    pub(crate) fn push_u8(out: &mut String, v: u8) {
+        let mut buf = NumBuffer::new();
+        out.push_str(v.format_into(&mut buf));
+    }
+
+    #[inline]
+    pub(crate) fn push_json_str(out: &mut String, s: &str) {
+        out.push('"');
+        if !s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
+            out.push_str(s);
+            out.push('"');
+            return;
+        }
+        for ch in s.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+
+    #[inline]
+    pub(crate) fn push_f64_fixed(out: &mut String, raw: f64, decimals: u8) {
+        let v = if raw.is_finite() { raw } else { 0.0 };
+        let (scale_f, scale_u, d): (f64, u64, usize) = match decimals {
+            2 => (100.0, 100, 2),
+            3 => (1_000.0, 1_000, 3),
+            4 => (10_000.0, 10_000, 4),
+            5 => (100_000.0, 100_000, 5),
+            6 => (1_000_000.0, 1_000_000, 6),
+            _ => (10_000_000.0, 10_000_000, 7),
+        };
+        if v.abs() > 9.0e9 {
+            let _ = write!(out, "{v:.d$}");
+            return;
+        }
+        let scaled = (v * scale_f).round() as i64;
+        let abs = if scaled < 0 {
+            out.push('-');
+            scaled.unsigned_abs()
+        } else {
+            scaled as u64
+        };
+        let int_part = abs / scale_u;
+        let mut frac = (abs % scale_u) as usize;
+        let mut num = NumBuffer::new();
+        out.push_str(int_part.format_into(&mut num));
+        let mut fbuf = [b'0'; 8];
+        fbuf[0] = b'.';
+        for i in (1..=d).rev() {
+            fbuf[i] = b'0' + (frac % 10) as u8;
+            frac /= 10;
+        }
+        if let Ok(s) = core::str::from_utf8(&fbuf[..=d]) {
+            out.push_str(s);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push_f32_fixed(out: &mut String, raw: f32, decimals: u8) {
+        push_f64_fixed(
+            out,
+            f64::from(if raw.is_finite() { raw } else { 0.0 }),
+            decimals,
+        );
+    }
+}

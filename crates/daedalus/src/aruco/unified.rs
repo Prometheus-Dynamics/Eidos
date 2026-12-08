@@ -9,7 +9,6 @@
 //!   dropdown enum (`apriltag_36h11`, `apriltag_16h5`, `apriltag_25h9`,
 //!   `apriltag_36h10`, `aruco_4x4_50`, ...).
 
-use std::fmt::Write as _;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -43,7 +42,7 @@ use super::{
     DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, TrackedGroupConfig, ValidateConfig,
 };
 use crate::frames::{StyxFrame, read_frame, styx_frame};
-use crate::support::{OutputPool, frame_size, node_error};
+use crate::support::{OutputPool, fast_fmt, frame_size, node_error};
 use crate::types::{
     CameraCalibration, CameraExtrinsics, Detections, FrameStamp, KnownTagPoses, MultiTagPose,
     PyramidPlacement, RefinedCorners, TagPoseSolutions, TagPoses,
@@ -1230,31 +1229,8 @@ pub fn apriltag_pose(
     ))
 }
 
-fn push_json_str(out: &mut String, s: &str) {
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 #[inline]
 fn finite_f32(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
-
-#[inline]
-fn finite_f64(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
 }
 
@@ -1303,15 +1279,16 @@ pub fn format_apriltag_json_with_fusion_status(
     // The source frame's stamp first: a host pairs the detections with that
     // frame (its preview among them) by `timestamp_ns`; `sequence` counts the
     // camera's dropped frames.
-    let _ = write!(
-        out,
-        "{{\"timestamp_ns\":{},\"sequence\":{},\"frame_width\":{},\"frame_height\":{},\"family\":",
-        detections.stamp.timestamp_ns,
-        detections.stamp.sequence,
-        detections.frame_width,
-        detections.frame_height
-    );
-    push_json_str(&mut out, family);
+    out.push_str("{\"timestamp_ns\":");
+    fast_fmt::push_u64(&mut out, detections.stamp.timestamp_ns);
+    out.push_str(",\"sequence\":");
+    fast_fmt::push_u64(&mut out, detections.stamp.sequence);
+    out.push_str(",\"frame_width\":");
+    fast_fmt::push_u32(&mut out, detections.frame_width);
+    out.push_str(",\"frame_height\":");
+    fast_fmt::push_u32(&mut out, detections.frame_height);
+    out.push_str(",\"family\":");
+    fast_fmt::push_json_str(&mut out, family);
     out.push_str(",\"detections\":[");
 
     for (idx, det) in detections.detections.items.iter().enumerate() {
@@ -1326,21 +1303,24 @@ pub fn format_apriltag_json_with_fusion_status(
             det.quad.corners.map(|c| [c.x as f32, c.y as f32])
         };
         let margin = finite_f32(detections.decision_margins.get(idx).copied().unwrap_or(0.0));
-        let _ = write!(
-            out,
-            "{{\"id\":{},\"corners\":[[{},{}],[{},{}],[{},{}],[{},{}]],\"decision_margin\":{},\"hamming\":{}}}",
-            det.id,
-            corners[0][0],
-            corners[0][1],
-            corners[1][0],
-            corners[1][1],
-            corners[2][0],
-            corners[2][1],
-            corners[3][0],
-            corners[3][1],
-            margin,
-            det.hamming_distance,
-        );
+        out.push_str("{\"id\":");
+        fast_fmt::push_u32(&mut out, det.id);
+        out.push_str(",\"corners\":[");
+        for (ci, [cx, cy]) in corners.iter().enumerate() {
+            if ci > 0 {
+                out.push(',');
+            }
+            out.push('[');
+            fast_fmt::push_f32_fixed(&mut out, *cx, 4);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, *cy, 4);
+            out.push(']');
+        }
+        out.push_str("],\"decision_margin\":");
+        fast_fmt::push_f32_fixed(&mut out, margin, 3);
+        out.push_str(",\"hamming\":");
+        fast_fmt::push_u8(&mut out, det.hamming_distance);
+        out.push('}');
     }
 
     out.push_str("],\"poses\":[");
@@ -1354,11 +1334,27 @@ pub fn format_apriltag_json_with_fusion_status(
             let [qx, qy, qz, qw] = pose.rotation.map(finite_f32);
             let reproj = finite_f32(poses.reprojection_errors.get(idx).copied().unwrap_or(0.0));
             let ambiguity = finite_f32(poses.ambiguities.get(idx).copied().unwrap_or(0.0));
-            let _ = write!(
-                out,
-                "{{\"id\":{},\"translation\":[{},{},{}],\"quat\":[{},{},{},{}],\"reprojection_error\":{},\"ambiguity\":{}}}",
-                pose.id, tx, ty, tz, qw, qx, qy, qz, reproj, ambiguity,
-            );
+            out.push_str("{\"id\":");
+            fast_fmt::push_u32(&mut out, pose.id);
+            out.push_str(",\"translation\":[");
+            fast_fmt::push_f32_fixed(&mut out, tx, 4);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, ty, 4);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, tz, 4);
+            out.push_str("],\"quat\":[");
+            fast_fmt::push_f32_fixed(&mut out, qw, 5);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, qx, 5);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, qy, 5);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, qz, 5);
+            out.push_str("],\"reprojection_error\":");
+            fast_fmt::push_f32_fixed(&mut out, reproj, 4);
+            out.push_str(",\"ambiguity\":");
+            fast_fmt::push_f32_fixed(&mut out, ambiguity, 4);
+            out.push('}');
         }
     }
     out.push(']');
@@ -1371,20 +1367,29 @@ pub fn format_apriltag_json_with_fusion_status(
                 None => ("camera", mp.pose.reference_from_camera),
             };
             let q = eidos_calibration::se3_quaternion(&se3);
-            let tx = finite_f64(se3.translation.x);
-            let ty = finite_f64(se3.translation.y);
-            let tz = finite_f64(se3.translation.z);
-            let qw = finite_f64(q.w);
-            let qx = finite_f64(q.x);
-            let qy = finite_f64(q.y);
-            let qz = finite_f64(q.z);
-            let rms_px = finite_f64(mp.pose.rms_px);
-            let ambiguity = finite_f64(mp.pose.ambiguity);
-            let _ = write!(
-                out,
-                "{{\"valid\":true,\"frame\":\"{}\",\"translation\":[{},{},{}],\"quat\":[{},{},{},{}],\"rms_px\":{},\"ambiguity\":{},\"inlier_tags\":{},\"inlier_ids\":[",
-                frame_name, tx, ty, tz, qw, qx, qy, qz, rms_px, ambiguity, mp.pose.inlier_tags,
-            );
+            out.push_str("{\"valid\":true,\"frame\":\"");
+            out.push_str(frame_name);
+            out.push_str("\",\"translation\":[");
+            fast_fmt::push_f64_fixed(&mut out, se3.translation.x, 7);
+            out.push(',');
+            fast_fmt::push_f64_fixed(&mut out, se3.translation.y, 7);
+            out.push(',');
+            fast_fmt::push_f64_fixed(&mut out, se3.translation.z, 7);
+            out.push_str("],\"quat\":[");
+            fast_fmt::push_f64_fixed(&mut out, q.w, 7);
+            out.push(',');
+            fast_fmt::push_f64_fixed(&mut out, q.x, 7);
+            out.push(',');
+            fast_fmt::push_f64_fixed(&mut out, q.y, 7);
+            out.push(',');
+            fast_fmt::push_f64_fixed(&mut out, q.z, 7);
+            out.push_str("],\"rms_px\":");
+            fast_fmt::push_f64_fixed(&mut out, mp.pose.rms_px, 6);
+            out.push_str(",\"ambiguity\":");
+            fast_fmt::push_f64_fixed(&mut out, mp.pose.ambiguity, 6);
+            out.push_str(",\"inlier_tags\":");
+            fast_fmt::push_u32(&mut out, mp.pose.inlier_tags);
+            out.push_str(",\"inlier_ids\":[");
             let mut first = true;
             for tag in &mp.pose.tags {
                 if tag.inlier {
@@ -1392,7 +1397,7 @@ pub fn format_apriltag_json_with_fusion_status(
                         out.push(',');
                     }
                     first = false;
-                    let _ = write!(out, "{}", tag.id);
+                    fast_fmt::push_u32(&mut out, tag.id);
                 }
             }
             out.push_str("],\"outlier_ids\":[");
@@ -1403,7 +1408,7 @@ pub fn format_apriltag_json_with_fusion_status(
                         out.push(',');
                     }
                     first = false;
-                    let _ = write!(out, "{}", tag.id);
+                    fast_fmt::push_u32(&mut out, tag.id);
                 }
             }
             out.push(']');
@@ -1411,22 +1416,28 @@ pub fn format_apriltag_json_with_fusion_status(
                 let imu_fused =
                     matches!(status, "vision+imu" | "imu_coast") || status.contains("IMU");
                 out.push_str(",\"source\":");
-                push_json_str(&mut out, status);
-                let _ = write!(out, ",\"imu_fused\":{imu_fused}");
+                fast_fmt::push_json_str(&mut out, status);
+                out.push_str(if imu_fused {
+                    ",\"imu_fused\":true"
+                } else {
+                    ",\"imu_fused\":false"
+                });
             }
             out.push('}');
         } else {
-            let _ = write!(
-                out,
-                "{{\"valid\":false,\"status\":\"{}\",\"inlier_tags\":0",
-                mp.pose.status.name(),
-            );
+            out.push_str("{\"valid\":false,\"status\":\"");
+            out.push_str(mp.pose.status.name());
+            out.push_str("\",\"inlier_tags\":0");
             if let Some(status) = fusion_status {
                 let imu_fused =
                     matches!(status, "vision+imu" | "imu_coast") || status.contains("IMU");
                 out.push_str(",\"source\":");
-                push_json_str(&mut out, status);
-                let _ = write!(out, ",\"imu_fused\":{imu_fused}");
+                fast_fmt::push_json_str(&mut out, status);
+                out.push_str(if imu_fused {
+                    ",\"imu_fused\":true"
+                } else {
+                    ",\"imu_fused\":false"
+                });
             }
             out.push('}');
         }

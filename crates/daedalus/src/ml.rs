@@ -10,7 +10,6 @@
 //!   2D detections and/or classifications into compact JSON for Atlas and PDLib
 //!   `<resource>.outputs`.
 
-use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
 use std::time::Instant;
@@ -32,7 +31,7 @@ use eidos_ml::vision::{
 use serde::{Deserialize, Serialize};
 
 use crate::frames::{StyxFrame, read_frame, styx_frame};
-use crate::support::{OutputPool, node_error};
+use crate::support::{OutputPool, fast_fmt, node_error};
 use crate::types::FrameStamp;
 
 /// Accelerator selection for Eidos ML nodes (`"auto"`, `"cpu"`, `"npu"`).
@@ -457,7 +456,8 @@ fn write_label_into(dst: &mut String, labels: &[String], class_id: u32) {
     if let Some(lbl) = labels.get(class_id as usize) {
         dst.push_str(lbl);
     } else {
-        let _ = write!(dst, "class_{class_id}");
+        dst.push_str("class_");
+        fast_fmt::push_u32(dst, class_id);
     }
 }
 
@@ -1112,24 +1112,6 @@ pub fn classify(
 // 3. eidos:export.detections_2d_json
 // ---------------------------------------------------------------------------
 
-fn push_json_str(out: &mut String, s: &str) {
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 /// Formats [`Detections2d`] and/or [`Classifications`] into a compact JSON
 /// payload for Atlas and PDLib `<resource>.outputs`.
 pub fn format_detections_2d_json(
@@ -1149,45 +1131,53 @@ pub fn format_detections_2d_json(
         .map(|d| d.timing_us)
         .or_else(|| classes.map(|c| c.timing_us))
         .unwrap_or_default();
+    let det_count = detections.map_or(0, |d| d.items.len());
+    let cls_count = classes.map_or(0, |c| c.items.len());
 
-    let mut out = String::with_capacity(384);
-    let _ = write!(
-        out,
-        "{{\"sequence\":{},\"timestamp_ns\":{},\"width\":{},\"height\":{},\"accelerator\":",
-        sequence, timestamp_ns, w, h
-    );
-    push_json_str(&mut out, accel);
-    let _ = write!(
-        out,
-        ",\"timing_us\":{{\"preprocess_us\":{},\"h2d_us\":{},\"invoke_us\":{},\"d2h_us\":{},\"postprocess_us\":{},\"total_us\":{}}}",
-        timing.preprocess_us,
-        timing.h2d_us,
-        timing.invoke_us,
-        timing.d2h_us,
-        timing.postprocess_us,
-        timing.total_us,
-    );
-    out.push_str(",\"detections\":[");
+    let mut out = String::with_capacity(256 + det_count * 128 + cls_count * 96);
+    out.push_str("{\"sequence\":");
+    fast_fmt::push_u64(&mut out, sequence);
+    out.push_str(",\"timestamp_ns\":");
+    fast_fmt::push_u64(&mut out, timestamp_ns);
+    out.push_str(",\"width\":");
+    fast_fmt::push_u32(&mut out, w);
+    out.push_str(",\"height\":");
+    fast_fmt::push_u32(&mut out, h);
+    out.push_str(",\"accelerator\":");
+    fast_fmt::push_json_str(&mut out, accel);
+    out.push_str(",\"timing_us\":{\"preprocess_us\":");
+    fast_fmt::push_u64(&mut out, timing.preprocess_us);
+    out.push_str(",\"h2d_us\":");
+    fast_fmt::push_u64(&mut out, timing.h2d_us);
+    out.push_str(",\"invoke_us\":");
+    fast_fmt::push_u64(&mut out, timing.invoke_us);
+    out.push_str(",\"d2h_us\":");
+    fast_fmt::push_u64(&mut out, timing.d2h_us);
+    out.push_str(",\"postprocess_us\":");
+    fast_fmt::push_u64(&mut out, timing.postprocess_us);
+    out.push_str(",\"total_us\":");
+    fast_fmt::push_u64(&mut out, timing.total_us);
+    out.push_str("},\"detections\":[");
     if let Some(d) = detections {
         for (i, item) in d.items.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
-            let _ = write!(out, "{{\"class_id\":{},\"label\":", item.class_id);
-            push_json_str(&mut out, &item.label);
-            let _ = write!(
-                out,
-                ",\"confidence\":{:.4},\"bbox\":[{:.2},{:.2},{:.2},{:.2}]}}",
-                if item.confidence.is_finite() {
-                    item.confidence
-                } else {
-                    0.0
-                },
-                if item.x1.is_finite() { item.x1 } else { 0.0 },
-                if item.y1.is_finite() { item.y1 } else { 0.0 },
-                if item.x2.is_finite() { item.x2 } else { 0.0 },
-                if item.y2.is_finite() { item.y2 } else { 0.0 },
-            );
+            out.push_str("{\"class_id\":");
+            fast_fmt::push_u32(&mut out, item.class_id);
+            out.push_str(",\"label\":");
+            fast_fmt::push_json_str(&mut out, &item.label);
+            out.push_str(",\"confidence\":");
+            fast_fmt::push_f32_fixed(&mut out, item.confidence, 4);
+            out.push_str(",\"bbox\":[");
+            fast_fmt::push_f32_fixed(&mut out, item.x1, 2);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, item.y1, 2);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, item.x2, 2);
+            out.push(',');
+            fast_fmt::push_f32_fixed(&mut out, item.y2, 2);
+            out.push_str("]}");
         }
     }
     out.push_str("],\"classes\":[");
@@ -1196,17 +1186,13 @@ pub fn format_detections_2d_json(
             if i > 0 {
                 out.push(',');
             }
-            let _ = write!(out, "{{\"class_id\":{},\"label\":", item.class_id);
-            push_json_str(&mut out, &item.label);
-            let _ = write!(
-                out,
-                ",\"confidence\":{:.4}}}",
-                if item.confidence.is_finite() {
-                    item.confidence
-                } else {
-                    0.0
-                },
-            );
+            out.push_str("{\"class_id\":");
+            fast_fmt::push_u32(&mut out, item.class_id);
+            out.push_str(",\"label\":");
+            fast_fmt::push_json_str(&mut out, &item.label);
+            out.push_str(",\"confidence\":");
+            fast_fmt::push_f32_fixed(&mut out, item.confidence, 4);
+            out.push('}');
         }
     }
     out.push_str("]}");
