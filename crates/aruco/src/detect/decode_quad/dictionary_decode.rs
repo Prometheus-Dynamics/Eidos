@@ -446,7 +446,7 @@ fn build_pop_index(exact_keys: &[u64]) -> (u8, u8, u8, [u16; 66], Vec<u16>) {
         max_pop = max_pop.max(pop);
         counts[usize::from(pop)] = counts[usize::from(pop)].saturating_add(1);
     }
-    let key_bits = (64 - used.leading_zeros()) as u8;
+    let key_bits = used.bit_width() as u8;
     if exact_keys.len() < 64 || exact_keys.len() > usize::from(u16::MAX) {
         return (min_pop, max_pop, key_bits, [0u16; 66], Vec::new());
     }
@@ -836,7 +836,7 @@ impl CorrectionIndex {
             return None;
         }
         let low = used.trailing_zeros();
-        let span = 64 - used.leading_zeros() - low;
+        let span = used.bit_width() - low;
         let chunk_count = u32::from(max_correction_bits) + 2;
         if span / chunk_count < 4 {
             return None;

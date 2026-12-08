@@ -947,15 +947,15 @@ fn dot_f32_1x4(a: &[f32], b: [&[f32]; 4], out: &mut [f32; 4]) {
     let mut acc3 = 0.0f32;
     for k in 0..n {
         let av = a[k];
-        acc0 += av * b0[k];
-        acc1 += av * b1[k];
-        acc2 += av * b2[k];
-        acc3 += av * b3[k];
+        acc0 = acc0.algebraic_add(av.algebraic_mul(b0[k]));
+        acc1 = acc1.algebraic_add(av.algebraic_mul(b1[k]));
+        acc2 = acc2.algebraic_add(av.algebraic_mul(b2[k]));
+        acc3 = acc3.algebraic_add(av.algebraic_mul(b3[k]));
     }
-    out[0] += acc0;
-    out[1] += acc1;
-    out[2] += acc2;
-    out[3] += acc3;
+    out[0] = out[0].algebraic_add(acc0);
+    out[1] = out[1].algebraic_add(acc1);
+    out[2] = out[2].algebraic_add(acc2);
+    out[3] = out[3].algebraic_add(acc3);
 }
 
 #[inline(always)]
@@ -974,13 +974,13 @@ fn dot_f32_4x4(a: [&[f32]; 4], b: [&[f32]; 4], out: &mut [[f32; 4]; 4]) {
         let bv = [b[0][k], b[1][k], b[2][k], b[3][k]];
         for r in 0..4 {
             for c in 0..4 {
-                acc[r][c] += av[r] * bv[c];
+                acc[r][c] = acc[r][c].algebraic_add(av[r].algebraic_mul(bv[c]));
             }
         }
     }
     for r in 0..4 {
         for c in 0..4 {
-            out[r][c] += acc[r][c];
+            out[r][c] = out[r][c].algebraic_add(acc[r][c]);
         }
     }
 }
@@ -1273,7 +1273,7 @@ pub fn depthwise_conv2d_f32(
                             let in_s = &input[(iy_off + ix as usize) * c + ic..][..8];
                             let w_s = &weights[(w_ky_off + kx) * c + ic..][..8];
                             for k in 0..8 {
-                                acc[k] += in_s[k] * w_s[k];
+                                acc[k] = acc[k].algebraic_add(in_s[k].algebraic_mul(w_s[k]));
                             }
                         }
                     }
@@ -1338,6 +1338,7 @@ pub fn depthwise_conv2d_f32(
 }
 
 /// F32 fully connected layer (`weights [out_c, in_c]`).
+#[inline]
 pub fn fully_connected_f32(
     input: &[f32],
     weights: &[f32],
@@ -1349,18 +1350,9 @@ pub fn fully_connected_f32(
     act_max: f32,
     output: &mut [f32],
 ) {
-    for b in 0..batches {
-        let in_row = &input[b * in_c..(b + 1) * in_c];
-        let out_row = &mut output[b * out_c..(b + 1) * out_c];
-        for oc in 0..out_c {
-            let w_row = &weights[oc * in_c..(oc + 1) * in_c];
-            let mut acc = bias.map_or(0.0, |bi| bi[oc]);
-            for ic in 0..in_c {
-                acc += in_row[ic] * w_row[ic];
-            }
-            out_row[oc] = acc.clamp(act_min, act_max);
-        }
-    }
+    pointwise_conv2d_f32(
+        input, weights, bias, batches, in_c, out_c, act_min, act_max, output,
+    );
 }
 
 /// F32 2D max pooling (`NHWC`).

@@ -70,6 +70,12 @@ impl Scratch {
         &mut self.bytes
     }
 
+    /// Reserves `capacity_bytes` in the scratch byte buffer and wraps it as a
+    /// [`crate::ScratchBumpArena`] implementing [`core::alloc::Allocator`].
+    pub fn bump_arena(&mut self, capacity_bytes: usize) -> crate::ScratchBumpArena<'_> {
+        crate::ScratchBumpArena::from_slice(self.reserve_bytes(capacity_bytes))
+    }
+
     pub fn try_reserve_bytes(
         &mut self,
         len: usize,

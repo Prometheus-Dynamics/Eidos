@@ -41,7 +41,7 @@ edition = "2024"
 version = "1.0.1-dev"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/Prometheus-Dynamics/eidos"
-rust-version = "1.100.1"
+rust-version = "1.100"
 
 [workspace.dependencies]
 eidos = { path = "crates/eidos", version = "1.0.1-dev", default-features = false }

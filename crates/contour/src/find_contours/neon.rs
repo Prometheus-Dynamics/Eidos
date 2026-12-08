@@ -110,11 +110,11 @@ unsafe fn suzuki_loop(row: &[u8], mut x: usize, end: usize, lnbd: &mut i32) -> u
         let before = if zeros == 0 {
             u64::MAX
         } else {
-            (1u64 << zeros.trailing_zeros()) - 1
+            zeros.isolate_lowest_one() - 1
         };
         let above = nibbles(vcgtq_u8(low, one)) & before;
-        if above != 0 {
-            let last = (63 - above.leading_zeros() as usize) / 4;
+        if let Some(hi) = above.highest_one() {
+            let last = hi as usize / 4;
             *lnbd = i32::from(row[x + last] & 0x7f);
         }
         if zeros != 0 {

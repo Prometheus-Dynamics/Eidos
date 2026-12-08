@@ -28,21 +28,14 @@ use eidos_core::CvBackendKind;
 /// spinlock or 64-bit atomic counters (critical on 32-bit `no_std` targets).
 static ACTIVE_TALLIES: AtomicUsize = AtomicUsize::new(0);
 
-struct ActiveTallyGuard;
+type ActiveTallyGuard = core::mem::DropGuard<(), fn(())>;
 
-impl ActiveTallyGuard {
-    #[inline]
-    fn enter() -> Self {
-        ACTIVE_TALLIES.fetch_add(1, Ordering::Relaxed);
-        Self
-    }
-}
-
-impl Drop for ActiveTallyGuard {
-    #[inline]
-    fn drop(&mut self) {
+#[inline]
+fn enter_active_tally() -> ActiveTallyGuard {
+    ACTIVE_TALLIES.fetch_add(1, Ordering::Relaxed);
+    core::mem::DropGuard::new((), |_| {
         ACTIVE_TALLIES.fetch_sub(1, Ordering::Relaxed);
-    }
+    })
 }
 
 /// Every kind, in id order (`kind as usize` indexes the counts).
@@ -157,7 +150,7 @@ pub fn tally<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, CvBack
 
 /// [`tally`], also returning how many output pixels were noted.
 pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, TallySummary) {
-    let _active = ActiveTallyGuard::enter();
+    let _active = enter_active_tally();
     let counts = fresh_counts();
     let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&counts))));
     let value = work();
@@ -241,7 +234,7 @@ impl TallyContext {
                 _active: None,
             };
         };
-        let active = ActiveTallyGuard::enter();
+        let active = enter_active_tally();
         let local = fresh_counts();
         let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&local))));
         TallyTask {
@@ -257,7 +250,7 @@ impl TallyContext {
         if self.0.is_none() {
             return work();
         }
-        let _active = ActiveTallyGuard::enter();
+        let _active = enter_active_tally();
         let outer = CURRENT.with(|current| current.replace(self.0.clone()));
         let value = work();
         CURRENT.with(|current| *current.borrow_mut() = outer);

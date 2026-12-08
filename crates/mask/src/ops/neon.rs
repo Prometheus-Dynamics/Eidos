@@ -202,8 +202,8 @@ unsafe fn last_unmarked_gap_loop(mask: *const u8, marks: *const u8, n: usize) ->
             vld1q_u8(mask.add(at)),
             vld1q_u8(marks.add(at)),
         ));
-        if hits != 0 {
-            return (at + (63 - hits.leading_zeros() as usize) / 4) as isize;
+        if let Some(hi) = hits.highest_one() {
+            return (at + hi as usize / 4) as isize;
         }
         i = at;
     }

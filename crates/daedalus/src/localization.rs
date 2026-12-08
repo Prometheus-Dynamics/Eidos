@@ -25,7 +25,6 @@
 //! reused via [`OutputPool<MultiTagPose>`] (preserving `tags` capacity) and
 //! `status` returns clones of pre-allocated `Arc<String>` labels.
 
-use std::convert::Infallible;
 use std::f64::consts::PI;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -642,7 +641,7 @@ pub fn imu_fuse(
 
         let fused = state
             .pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(MultiTagPose::default()),
                 |out| {
                     out.stamp = vis.stamp;
@@ -697,7 +696,7 @@ pub fn imu_fuse(
 
         let fused = state
             .pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(MultiTagPose::default()),
                 |out| {
                     out.stamp = stamp;
@@ -735,7 +734,7 @@ pub fn imu_fuse(
 
     let fused = state
         .pool
-        .fill::<Infallible>(
+        .fill::<!>(
             || Ok(MultiTagPose::default()),
             |out| {
                 out.stamp = stamp;
@@ -1376,7 +1375,7 @@ pub fn multi_pose_fuse(
 
         let fused = state
             .pose_pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(MultiTagPose::default()),
                 |out| {
                     out.stamp = newest_stamp;
@@ -1411,7 +1410,7 @@ pub fn multi_pose_fuse(
 
         let status = state
             .status_pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(String::with_capacity(160)),
                 |out| {
                     out.clear();
@@ -1459,7 +1458,7 @@ pub fn multi_pose_fuse(
 
         let fused = state
             .pose_pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(MultiTagPose::default()),
                 |out| {
                     out.stamp = FrameStamp {
@@ -1483,7 +1482,7 @@ pub fn multi_pose_fuse(
 
         let status = state
             .status_pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(String::with_capacity(160)),
                 |out| {
                     out.clear();
@@ -1501,7 +1500,7 @@ pub fn multi_pose_fuse(
     state.has_yaw_offset = false;
     let fused = state
         .pose_pool
-        .fill::<Infallible>(
+        .fill::<!>(
             || Ok(MultiTagPose::default()),
             |out| {
                 out.stamp = FrameStamp {
@@ -1527,7 +1526,7 @@ pub fn multi_pose_fuse(
 
     let status = state
         .status_pool
-        .fill::<Infallible>(
+        .fill::<!>(
             || Ok(String::with_capacity(160)),
             |out| {
                 out.clear();

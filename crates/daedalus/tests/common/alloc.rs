@@ -69,23 +69,18 @@ static HELD: AtomicBool = AtomicBool::new(false);
 
 /// This binary's tests one at a time: held from the first line of every test
 /// in a binary that installs [`CountingAllocator`], to its end.
-pub struct Exclusive {
-    _guard: MutexGuard<'static, ()>,
-}
-
-impl Drop for Exclusive {
-    fn drop(&mut self) {
-        // Cleared before the guard (the field) is released.
-        HELD.store(false, Ordering::Release);
-    }
-}
+pub type Exclusive = core::mem::DropGuard<MutexGuard<'static, ()>, fn(MutexGuard<'static, ()>)>;
 
 /// Waits for the other tests of this binary to finish, and keeps them out
 /// until the returned guard drops.
 pub fn exclusive() -> Exclusive {
     let guard = EXCLUSIVE.lock().unwrap_or_else(PoisonError::into_inner);
     HELD.store(true, Ordering::Release);
-    Exclusive { _guard: guard }
+    core::mem::DropGuard::new(guard, |g| {
+        // Cleared before the mutex guard is released.
+        HELD.store(false, Ordering::Release);
+        drop(g);
+    })
 }
 
 /// Heap allocation calls made by `call` on this thread (zero unless the

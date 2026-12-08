@@ -45,7 +45,7 @@ fn u64_to_f32_exact(v: u64) -> f32 {
     if v <= u64::from(u32::MAX) {
         return (v as u32) as f32;
     }
-    let bit_len = 64 - v.leading_zeros();
+    let bit_len = v.bit_width();
     let shift = bit_len - 24;
     let mantissa = (v >> shift) as u32;
     let rem = v & ((1u64 << shift) - 1);
@@ -100,7 +100,7 @@ fn polygon_area_i128(points: &[PointI]) -> f32 {
     if abs <= u128::from(u64::MAX) {
         u64_to_f32_exact(abs as u64) * 0.5
     } else {
-        let bit_len = 128 - abs.leading_zeros();
+        let bit_len = abs.bit_width();
         let shift = bit_len - 24;
         let mantissa = (abs >> shift) as u32;
         let rem = abs & ((1u128 << shift) - 1);

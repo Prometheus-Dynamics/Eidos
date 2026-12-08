@@ -14,6 +14,7 @@ extern crate alloc;
 
 #[cfg(test)]
 mod accel;
+mod arena;
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
 mod armv7;
 #[cfg(any(
@@ -42,6 +43,7 @@ mod types;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+pub use arena::ScratchBumpArena;
 pub use types::*;
 
 #[cfg(test)]

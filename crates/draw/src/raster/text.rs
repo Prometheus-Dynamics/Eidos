@@ -86,26 +86,15 @@ fn glyph_5x7(ch: u8) -> [u8; 7] {
 
 /// Formats an unsigned integer with an optional `#` prefix into a stack buffer.
 pub(crate) fn format_id_stack(id: u32, with_hash: bool, buf: &mut [u8; 16]) -> &str {
-    let mut digits = [0u8; 10];
-    let mut count = 0usize;
-    let mut n = id;
-    loop {
-        digits[count] = b'0' + (n % 10) as u8;
-        count += 1;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
+    let mut num = core::fmt::NumBuffer::new();
+    let digits = id.format_into(&mut num).as_bytes();
     let mut pos = 0usize;
     if with_hash {
         buf[pos] = b'#';
         pos += 1;
     }
-    for i in (0..count).rev() {
-        buf[pos] = digits[i];
-        pos += 1;
-    }
+    buf[pos..pos + digits.len()].copy_from_slice(digits);
+    pos += digits.len();
     core::str::from_utf8(&buf[..pos]).unwrap_or("")
 }
 

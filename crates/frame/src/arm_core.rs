@@ -287,13 +287,6 @@ mod forced {
     }
 
     pub(super) fn with<R>(class: CoreClass, dotprod: bool, run: impl FnOnce() -> R) -> R {
-        /// Puts the previous state back, on return or unwind.
-        struct Restore(u8);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                FORCED.with(|f| f.set(self.0));
-            }
-        }
         let mut state = CLASS_SET;
         if class == CoreClass::InOrder {
             state |= IN_ORDER;
@@ -301,7 +294,9 @@ mod forced {
         if !dotprod {
             state |= DOT_HIDDEN;
         }
-        let _restore = Restore(FORCED.with(|f| f.replace(state)));
+        let _restore = core::mem::DropGuard::new(FORCED.with(|f| f.replace(state)), |prev| {
+            FORCED.with(|f| f.set(prev));
+        });
         run()
     }
 }

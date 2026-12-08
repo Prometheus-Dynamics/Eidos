@@ -10,7 +10,6 @@
 //!   2D detections and/or classifications into compact JSON for Atlas and PDLib
 //!   `<resource>.outputs`.
 
-use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
@@ -666,7 +665,7 @@ pub fn yolo_detect(
     if config.model_path.is_empty() {
         let empty = state
             .pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(Detections2d::default()),
                 |out| {
                     out.timestamp_ns = stamp.timestamp_ns;
@@ -791,7 +790,7 @@ pub fn yolo_detect(
     let dets = &state.det_scratch;
     let detections = state
         .pool
-        .fill::<Infallible>(
+        .fill::<!>(
             || Ok(Detections2d::default()),
             |out| {
                 out.timestamp_ns = stamp.timestamp_ns;
@@ -958,7 +957,7 @@ pub fn classify(
     if config.model_path.is_empty() {
         let empty = state
             .pool
-            .fill::<Infallible>(
+            .fill::<!>(
                 || Ok(Classifications::default()),
                 |out| {
                     out.timestamp_ns = stamp.timestamp_ns;
@@ -1083,7 +1082,7 @@ pub fn classify(
     let scores = &state.score_scratch;
     let out = state
         .pool
-        .fill::<Infallible>(
+        .fill::<!>(
             || Ok(Classifications::default()),
             |dst| {
                 dst.timestamp_ns = stamp.timestamp_ns;

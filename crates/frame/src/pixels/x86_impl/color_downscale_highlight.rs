@@ -281,8 +281,8 @@ unsafe fn last_nonzero_u8_sse2(values: &[u8]) -> Option<usize> {
         let chunk = unsafe { _mm_loadu_si128(values.as_ptr().add(index) as *const __m128i) };
         let zero_mask = _mm_movemask_epi8(_mm_cmpeq_epi8(chunk, zero)) as u32;
         let nonzero_mask = !zero_mask & 0xffff;
-        if nonzero_mask != 0 {
-            return Some(index + (31 - nonzero_mask.leading_zeros()) as usize);
+        if let Some(hi) = nonzero_mask.highest_one() {
+            return Some(index + hi as usize);
         }
     }
     values[..index].iter().rposition(|&value| value != 0)

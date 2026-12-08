@@ -2017,14 +2017,16 @@ fn band_pass(plane: StridedLuma<'_>, corners: [PointF; 4], radius: i32) -> Optio
                 if step <= 0.0 {
                     continue;
                 }
-                let w = step * step;
+                let w = step.algebraic_mul(step);
                 let (x, y) = (f64::from(q.x - mid.x), f64::from(q.y - mid.y));
-                total += w;
-                sum_x += w * x;
-                sum_y += w * y;
-                sum_xx += w * x * x;
-                sum_xy += w * x * y;
-                sum_yy += w * y * y;
+                let wx = w.algebraic_mul(x);
+                let wy = w.algebraic_mul(y);
+                total = total.algebraic_add(w);
+                sum_x = sum_x.algebraic_add(wx);
+                sum_y = sum_y.algebraic_add(wy);
+                sum_xx = sum_xx.algebraic_add(wx.algebraic_mul(x));
+                sum_xy = sum_xy.algebraic_add(wx.algebraic_mul(y));
+                sum_yy = sum_yy.algebraic_add(wy.algebraic_mul(y));
             }
         }
         if total <= 0.0 {
