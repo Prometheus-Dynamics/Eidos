@@ -288,6 +288,14 @@ pub struct StereoDepthConfig {
     )]
     pub max_depth_m: f64,
     #[port(
+        default = true,
+        description = "Automatically probe disparity sign and swap left/right inputs when a stereo camera outputs reversed (R|L) eyes.",
+        label = "Auto swap eyes",
+        group = "Stereo",
+        advanced = false
+    )]
+    pub auto_swap_eyes: bool,
+    #[port(
         default = false,
         description = "Emit a colorized RGB24 depth preview frame on the preview output.",
         label = "Color preview",
@@ -311,6 +319,7 @@ impl Default for StereoDepthConfig {
             focal_px: 600.0,
             min_depth_m: 0.2,
             max_depth_m: 6.0,
+            auto_swap_eyes: true,
             preview: false,
         }
     }
@@ -327,10 +336,18 @@ impl StereoDepthConfig {
         if block.is_multiple_of(2) {
             block = (block + 1).min(11);
         }
+        // Standard OpenCV single-channel smoothness penalties scaled by block^2
+        // (leaving p1/p2 at 0 would fall back to 2/5 — 100x too small for 5x5).
+        let p1 = (8 * block * block) as i32;
+        let p2 = (32 * block * block) as i32;
         StereoSgbmConfig {
             min_disparity: self.min_disparity.max(0),
             num_disparities: self.normalized_num_disparities(),
             block_size: block,
+            p1,
+            p2,
+            disp12_max_diff: 2,
+            pre_filter_cap: 63,
             uniqueness_ratio: self.uniqueness_ratio.max(0),
             speckle_window_size: self.speckle_window_size as usize,
             speckle_range: self.speckle_range.max(0),
@@ -356,6 +373,135 @@ impl StereoDepthConfig {
     }
 }
 
+/// Zero-allocation gradient-SAD disparity-sign probe to detect reversed `(R, L)`
+/// stereo pairs.
+///
+/// Uses a 3-row vertically summed horizontal gradient so it is invariant to
+/// left/right camera brightness offsets and tolerant of ±1 px vertical epipolar
+/// misalignment. Returns `Some(true)` if negative disparities decisively win
+/// (eyes are reversed), `Some(false)` if positive disparities decisively win
+/// (normal L/R), or `None` when the frame lacks sufficient texture to decide.
+fn probe_reversed_eyes(
+    left: &BorrowedLuma<'_>,
+    right: &BorrowedLuma<'_>,
+    max_disp: usize,
+) -> Option<bool> {
+    let (w, h) = (left.width(), left.height());
+    let d_max = max_disp.min(w / 4).min(48);
+    if d_max < 4 || w < 2 * d_max + 12 || h < 12 {
+        return None;
+    }
+    let y_start = (h / 6).max(2);
+    let y_end = (h * 5 / 6).min(h - 2);
+    let y_step = (h / 20).max(4);
+    let x_start = d_max + 4;
+    let x_end = w - d_max - 4;
+    let x_step = (w / 40).max(4);
+    let d_step = if d_max > 28 { 2 } else { 1 };
+
+    let mut pos_votes = 0u32;
+    let mut neg_votes = 0u32;
+
+    let mut y = y_start;
+    while y < y_end {
+        let (Some(l_prev), Some(l_curr), Some(l_next)) =
+            (left.row(y - 1), left.row(y), left.row(y + 1))
+        else {
+            y += y_step;
+            continue;
+        };
+        let (Some(r_prev), Some(r_curr), Some(r_next)) =
+            (right.row(y - 1), right.row(y), right.row(y + 1))
+        else {
+            y += y_step;
+            continue;
+        };
+
+        let mut x = x_start;
+        while x < x_end {
+            let tex = (i32::from(l_curr[x + 1]) - i32::from(l_curr[x - 1])).abs()
+                + (i32::from(l_curr[x + 2]) - i32::from(l_curr[x - 2])).abs()
+                + (i32::from(l_prev[x + 1]) - i32::from(l_prev[x - 1])).abs()
+                + (i32::from(l_next[x + 1]) - i32::from(l_next[x - 1])).abs();
+            if tex < 32 {
+                x += x_step;
+                continue;
+            }
+
+            let mut gx_l = [0i32; 7];
+            for (ki, k) in (-3isize..=3).enumerate() {
+                let xx = (x as isize + k) as usize;
+                gx_l[ki] = (i32::from(l_prev[xx + 1])
+                    + i32::from(l_curr[xx + 1])
+                    + i32::from(l_next[xx + 1]))
+                    - (i32::from(l_prev[xx - 1])
+                        + i32::from(l_curr[xx - 1])
+                        + i32::from(l_next[xx - 1]));
+            }
+
+            let mut best_pos = i32::MAX;
+            let mut best_neg = i32::MAX;
+            let mut d = 2usize;
+            while d <= d_max {
+                let xr_pos = x - d;
+                let mut cost_pos = 0i32;
+                for (ki, k) in (-3isize..=3).enumerate() {
+                    let xx = (xr_pos as isize + k) as usize;
+                    let gx_r = (i32::from(r_prev[xx + 1])
+                        + i32::from(r_curr[xx + 1])
+                        + i32::from(r_next[xx + 1]))
+                        - (i32::from(r_prev[xx - 1])
+                            + i32::from(r_curr[xx - 1])
+                            + i32::from(r_next[xx - 1]));
+                    cost_pos += (gx_l[ki] - gx_r).abs();
+                }
+                if cost_pos < best_pos {
+                    best_pos = cost_pos;
+                }
+
+                let xr_neg = x + d;
+                let mut cost_neg = 0i32;
+                for (ki, k) in (-3isize..=3).enumerate() {
+                    let xx = (xr_neg as isize + k) as usize;
+                    let gx_r = (i32::from(r_prev[xx + 1])
+                        + i32::from(r_curr[xx + 1])
+                        + i32::from(r_next[xx + 1]))
+                        - (i32::from(r_prev[xx - 1])
+                            + i32::from(r_curr[xx - 1])
+                            + i32::from(r_next[xx - 1]));
+                    cost_neg += (gx_l[ki] - gx_r).abs();
+                }
+                if cost_neg < best_neg {
+                    best_neg = cost_neg;
+                }
+
+                d += d_step;
+            }
+
+            if best_pos.saturating_mul(100) < best_neg.saturating_mul(85) {
+                pos_votes += 1;
+            } else if best_neg.saturating_mul(100) < best_pos.saturating_mul(85) {
+                neg_votes += 1;
+            }
+
+            x += x_step;
+        }
+        y += y_step;
+    }
+
+    let total = pos_votes + neg_votes;
+    if total < 8 {
+        return None;
+    }
+    if neg_votes * 100 >= total * 60 {
+        Some(true)
+    } else if pos_votes * 100 >= total * 60 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Persistent scratch and pools of `eidos:depth.stereo`.
 #[derive(Default)]
 pub struct StereoDepthState {
@@ -365,6 +511,8 @@ pub struct StereoDepthState {
     depths: OutputPool<DenseDepth>,
     preview_pool: Option<((u32, u32), FramePool<()>)>,
     frame_counter: u64,
+    eye_order_locked: Option<bool>,
+    low_coverage_streak: u32,
 }
 
 impl StereoDepthState {
@@ -408,7 +556,7 @@ impl StereoDepthState {
     summary = "Rectified stereo depth estimation (StereoSGBM / StereoBM) producing inverse depth and optional colorized preview",
     inputs("left", "right", "camera", config = StereoDepthConfig),
     outputs("depth", "preview"),
-    metrics(stereo_ns = "ns", valid_pixels = "count"),
+    metrics(stereo_ns = "ns", valid_pixels = "count", eyes_swapped = "count"),
     state(StereoDepthState)
 )]
 pub fn depth_stereo(
@@ -432,6 +580,24 @@ pub fn depth_stereo(
         });
     }
 
+    let swapped = if config.auto_swap_eyes {
+        if state.eye_order_locked.is_none()
+            && let Some(detected_swap) =
+                probe_reversed_eyes(&left_luma, &right_luma, config.normalized_num_disparities())
+        {
+            state.eye_order_locked = Some(detected_swap);
+        }
+        state.eye_order_locked.unwrap_or(false)
+    } else {
+        state.low_coverage_streak = 0;
+        false
+    };
+    let (match_left, match_right) = if swapped {
+        (right_luma, left_luma)
+    } else {
+        (left_luma, right_luma)
+    };
+
     let min_disp = config.min_disparity.max(0);
     ctx.timed(DepthStereoMetric::StereoNs, || -> Result<(), Fault> {
         match config.algorithm {
@@ -445,7 +611,7 @@ pub fn depth_stereo(
                     }
                 };
                 matcher
-                    .compute(left_luma, right_luma, &mut state.disparity)
+                    .compute(match_left, match_right, &mut state.disparity)
                     .map_err(node_error)
             }
             StereoAlgorithm::Bm => {
@@ -458,7 +624,7 @@ pub fn depth_stereo(
                     }
                 };
                 matcher
-                    .compute(left_luma, right_luma, &mut state.disparity)
+                    .compute(match_left, match_right, &mut state.disparity)
                     .map_err(node_error)
             }
         }
@@ -513,6 +679,27 @@ pub fn depth_stereo(
         },
     )?;
     ctx.metric(DepthStereoMetric::ValidPixels, valid_pixels);
+    ctx.metric(DepthStereoMetric::EyesSwapped, u64::from(swapped));
+
+    if config.auto_swap_eyes {
+        let total_px = (w * h) as u64;
+        if valid_pixels.saturating_mul(100) < total_px.saturating_mul(15) {
+            state.low_coverage_streak = state.low_coverage_streak.saturating_add(1);
+            if state.low_coverage_streak >= 8 {
+                if let (Ok(ll), Ok(rl)) = (
+                    BorrowedLuma::from_frame_ref(left_read.frame_ref()),
+                    BorrowedLuma::from_frame_ref(right_read.frame_ref()),
+                ) && let Some(detected_swap) =
+                    probe_reversed_eyes(&ll, &rl, config.normalized_num_disparities())
+                {
+                    state.eye_order_locked = Some(detected_swap);
+                }
+                state.low_coverage_streak = 0;
+            }
+        } else {
+            state.low_coverage_streak = 0;
+        }
+    }
 
     let preview = if config.preview {
         let mut lease = state
@@ -1539,6 +1726,57 @@ mod tests {
         assert!(
             (mean_z - 2.0).abs() < 0.25,
             "expected stereo plane depth near 2.0 m, got {mean_z:.3} m"
+        );
+    }
+
+    #[test]
+    fn auto_swap_eyes_recovers_reversed_stereo_pair() {
+        // Feed (right, left) in reversed order to simulate an R|L SBS camera.
+        let (true_left, true_right) = textured_stereo_pair(160, 120, 12);
+        let ctx = Ctx::new();
+        let base_cfg = StereoDepthConfig {
+            algorithm: StereoAlgorithm::Sgbm,
+            num_disparities: 32,
+            block_size: 5,
+            baseline_m: 0.1,
+            focal_px: 240.0,
+            min_depth_m: 0.2,
+            max_depth_m: 6.0,
+            ..StereoDepthConfig::default()
+        };
+
+        // Without auto_swap_eyes, reversed eyes yield almost no valid depth.
+        let mut no_swap_state = StereoDepthState::default();
+        let (bad_depth, _) = depth_stereo(
+            &ctx,
+            &true_right,
+            &true_left,
+            None,
+            StereoDepthConfig {
+                auto_swap_eyes: false,
+                ..base_cfg
+            },
+            &mut no_swap_state,
+        )
+        .expect("no-swap stereo");
+        let bad_valid = bad_depth.inverse_depth.iter().filter(|&&b| b > 0).count();
+
+        // With default auto_swap_eyes = true, eye order is automatically flipped.
+        let mut auto_state = StereoDepthState::default();
+        let (good_depth, _) = depth_stereo(
+            &ctx,
+            &true_right,
+            &true_left,
+            None,
+            base_cfg,
+            &mut auto_state,
+        )
+        .expect("auto-swap stereo");
+        let good_valid = good_depth.inverse_depth.iter().filter(|&&b| b > 0).count();
+        assert_eq!(auto_state.eye_order_locked, Some(true));
+        assert!(
+            good_valid > 10_000 && good_valid > bad_valid * 5,
+            "auto_swap_eyes should recover dense depth: good={good_valid}, bad={bad_valid}"
         );
     }
 

@@ -738,3 +738,93 @@ fn sbs_live_stereo_3d_reconstruction_fuses_world_frame_point_cloud_with_slam_pos
         "expected stereo depth_json to emit world-frame 3D point clouds (>=4 frames), got {world_point_clouds}"
     );
 }
+
+#[test]
+#[ignore = "requires live Raze #2 stereo frame at EIDOS_USB_STEREO_JPG"]
+#[allow(clippy::print_stdout)]
+fn real_usb_stereo_auto_swap_and_sgbm_quality() {
+    let _exclusive = exclusive();
+    let jpg_path = std::env::var("EIDOS_USB_STEREO_JPG")
+        .unwrap_or_else(|_| "/mnt/nvme-wd/agy/target/helios/diag/usb_stereo.jpg".to_owned());
+    let jpg_bytes = std::fs::read(&jpg_path).expect("read usb_stereo.jpg");
+    let sbs_lease = Arc::new(eidos_io::decode_jpeg(&jpg_bytes).expect("decode usb_stereo.jpg"));
+    let sbs_frame = common::styx_frame(&sbs_lease);
+
+    let ctx = Ctx::new();
+    let mut split_state = SplitSbsState::default();
+    let (left, right) = split_sbs(
+        &ctx,
+        &sbs_frame,
+        SplitSbsConfig::default(),
+        &mut split_state,
+    )
+    .expect("split_sbs");
+
+    let mut no_swap_state = StereoDepthState::default();
+    let (no_swap_depth, _) = depth_stereo(
+        &ctx,
+        &left,
+        &right,
+        None,
+        StereoDepthConfig {
+            auto_swap_eyes: false,
+            ..StereoDepthConfig::default()
+        },
+        &mut no_swap_state,
+    )
+    .expect("no-swap depth");
+    let no_swap_valid = no_swap_depth
+        .inverse_depth
+        .iter()
+        .filter(|&&b| b > 0)
+        .count();
+
+    let mut auto_state = StereoDepthState::default();
+    let (auto_depth, _) = depth_stereo(
+        &ctx,
+        &left,
+        &right,
+        None,
+        StereoDepthConfig::default(),
+        &mut auto_state,
+    )
+    .expect("auto-swap depth");
+    let auto_valid = auto_depth.inverse_depth.iter().filter(|&&b| b > 0).count();
+
+    let mut auto_320_state = StereoDepthState::default();
+    let (auto_320_depth, _) = depth_stereo(
+        &ctx,
+        &left,
+        &right,
+        None,
+        StereoDepthConfig {
+            focal_px: 320.0,
+            ..StereoDepthConfig::default()
+        },
+        &mut auto_320_state,
+    )
+    .expect("auto-swap depth fx=320");
+    let auto_320_valid = auto_320_depth
+        .inverse_depth
+        .iter()
+        .filter(|&&b| b > 0)
+        .count();
+
+    let total = (auto_depth.width * auto_depth.height) as usize;
+    println!(
+        "usb_stereo.jpg ({}x{}): no_swap(fx=600)={no_swap_valid}/{total} ({:.1}%), auto_swap(fx=600)={auto_valid}/{total} ({:.1}%), auto_swap(fx=320)={auto_320_valid}/{total} ({:.1}%)",
+        auto_depth.width,
+        auto_depth.height,
+        100.0 * no_swap_valid as f64 / total as f64,
+        100.0 * auto_valid as f64 / total as f64,
+        100.0 * auto_320_valid as f64 / total as f64,
+    );
+    assert!(
+        auto_valid > 15_000 && auto_valid > no_swap_valid,
+        "expected auto_swap_eyes to improve real usb_stereo.jpg coverage: auto={auto_valid}, no_swap={no_swap_valid}"
+    );
+    assert!(
+        auto_320_valid > 24_000,
+        "expected auto_swap_eyes + SGBM P1/P2 at 320px focal length to recover >31% valid depth: got {auto_320_valid}"
+    );
+}
