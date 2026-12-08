@@ -1077,6 +1077,14 @@ fn add_dense(checked: &mut Checked) {
             frame_width: 640,
             frame_height: 480,
             accelerator: "cpu".into(),
+            timing_us: crate::ml::MlStageTimingUs {
+                preprocess_us: 120,
+                h2d_us: 45,
+                invoke_us: 8_400,
+                d2h_us: 30,
+                postprocess_us: 85,
+                total_us: 8_680,
+            },
             items: vec![crate::ml::MlDetection2d {
                 class_id: 1,
                 label: "note".into(),
@@ -1094,6 +1102,14 @@ fn add_dense(checked: &mut Checked) {
             timestamp_ns: 654_321,
             sequence: 9,
             accelerator: "cpu".into(),
+            timing_us: crate::ml::MlStageTimingUs {
+                preprocess_us: 90,
+                h2d_us: 25,
+                invoke_us: 3_200,
+                d2h_us: 10,
+                postprocess_us: 15,
+                total_us: 3_340,
+            },
             items: vec![crate::ml::MlClassScore {
                 class_id: 2,
                 label: "cone".into(),

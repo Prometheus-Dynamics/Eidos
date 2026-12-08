@@ -14,6 +14,7 @@ use std::convert::Infallible;
 use std::fmt::Write as _;
 use std::fs;
 use std::sync::Arc;
+use std::time::Instant;
 
 use daedalus::host::HostValue;
 use daedalus::prelude::{NodeConfig, Type, WireForm, node};
@@ -114,6 +115,46 @@ impl MlDetection2d {
     }
 }
 
+/// Per-stage microsecond breakdown for an ML inference frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Type, WireForm)]
+#[type_key("eidos:ml_stage_timing_us")]
+pub struct MlStageTimingUs {
+    /// Styx frame -> RGB letterbox/resize time in microseconds.
+    pub preprocess_us: u64,
+    /// Input tensor pack/quantize + host-to-device transfer time in microseconds.
+    pub h2d_us: u64,
+    /// Pure model execution time (CPU/NEON or NPU/Coral delegate) in microseconds.
+    pub invoke_us: u64,
+    /// Device-to-host readback + output unpack/dequantize time in microseconds.
+    pub d2h_us: u64,
+    /// YOLO box decode + IoU NMS (or Top-K softmax) time in microseconds.
+    pub postprocess_us: u64,
+    /// Total end-to-end ML pipeline time in microseconds.
+    pub total_us: u64,
+}
+
+impl MlStageTimingUs {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            (
+                "preprocess_us".to_owned(),
+                HostValue::Int(self.preprocess_us as i64),
+            ),
+            ("h2d_us".to_owned(), HostValue::Int(self.h2d_us as i64)),
+            (
+                "invoke_us".to_owned(),
+                HostValue::Int(self.invoke_us as i64),
+            ),
+            ("d2h_us".to_owned(), HostValue::Int(self.d2h_us as i64)),
+            (
+                "postprocess_us".to_owned(),
+                HostValue::Int(self.postprocess_us as i64),
+            ),
+            ("total_us".to_owned(), HostValue::Int(self.total_us as i64)),
+        ])
+    }
+}
+
 /// 2D object detections emitted by `eidos:ml.yolo_detect` (`eidos:detections_2d`).
 #[derive(Clone, Debug, Default, PartialEq, Type, WireForm)]
 #[type_key("eidos:detections_2d")]
@@ -123,6 +164,7 @@ pub struct Detections2d {
     pub frame_width: u32,
     pub frame_height: u32,
     pub accelerator: String,
+    pub timing_us: MlStageTimingUs,
     pub items: Vec<MlDetection2d>,
 }
 
@@ -146,6 +188,7 @@ impl Detections2d {
                 "accelerator".to_owned(),
                 HostValue::Text(self.accelerator.clone()),
             ),
+            ("timing_us".to_owned(), self.timing_us.to_host_value()),
             (
                 "items".to_owned(),
                 HostValue::List(
@@ -191,6 +234,7 @@ pub struct Classifications {
     pub timestamp_ns: u64,
     pub sequence: u64,
     pub accelerator: String,
+    pub timing_us: MlStageTimingUs,
     pub items: Vec<MlClassScore>,
 }
 
@@ -206,6 +250,7 @@ impl Classifications {
                 "accelerator".to_owned(),
                 HostValue::Text(self.accelerator.clone()),
             ),
+            ("timing_us".to_owned(), self.timing_us.to_host_value()),
             (
                 "items".to_owned(),
                 HostValue::List(self.items.iter().map(MlClassScore::to_host_value).collect()),
@@ -595,7 +640,15 @@ pub struct YoloDetectState {
     summary = "Runs a YOLOv5/v8/v11 TFLite object detector on CPU/NEON or NPU with letterbox pre-processing, IoU NMS, and optional bounding-box overlay",
     inputs("frame", config = YoloDetectConfig),
     outputs("detections", "overlay"),
-    metrics(infer_ns = "ns"),
+    metrics(
+        infer_ns = "ns",
+        preprocess_ns = "ns",
+        h2d_ns = "ns",
+        invoke_ns = "ns",
+        d2h_ns = "ns",
+        postprocess_ns = "ns",
+        total_ns = "ns"
+    ),
     state(YoloDetectState)
 )]
 pub fn yolo_detect(
@@ -622,6 +675,7 @@ pub fn yolo_detect(
                     out.frame_height = fh;
                     out.accelerator.clear();
                     out.accelerator.push_str("standby");
+                    out.timing_us = MlStageTimingUs::default();
                     out.items.clear();
                     Ok(())
                 },
@@ -655,38 +709,83 @@ pub fn yolo_detect(
     let loaded = state.loaded.as_mut().expect("loaded model");
     let accel_str = loaded.interp.active_accelerator().as_str();
 
-    ctx.timed(YoloDetectMetric::InferNs, || -> Result<(), Fault> {
-        let lb =
-            letterbox_frame_ref_to_rgb_u8(fref, loaded.in_w, loaded.in_h, 114, &mut loaded.rgb_buf)
-                .map_err(|_| Fault {
-                    code: 1,
-                    reason: "yolo letterbox failed",
-                })?;
-        pack_rgb_into_input(loaded)?;
-        loaded.interp.run().map_err(|_| Fault {
-            code: 1,
-            reason: "yolo inference failed",
-        })?;
-        unpack_output_to_f32(loaded)?;
-        let out_shape = loaded
-            .interp
-            .outputs()
-            .first()
-            .map(|s| s.shape.as_slice())
-            .unwrap_or(&[]);
-        decode_yolo_f32_into(
-            &loaded.out_f32,
-            out_shape,
-            YoloFormat::Auto,
-            lb,
-            config.confidence.clamp(0.01, 0.99) as f32,
-            config.iou_threshold.clamp(0.05, 0.95) as f32,
-            128,
-            &mut state.cand_scratch,
-            &mut state.det_scratch,
-        );
-        Ok(())
-    })?;
+    let (stage_timing, stage_ns) = ctx.timed(
+        YoloDetectMetric::InferNs,
+        || -> Result<(MlStageTimingUs, [u64; 6]), Fault> {
+            let t0 = Instant::now();
+            let lb = letterbox_frame_ref_to_rgb_u8(
+                fref,
+                loaded.in_w,
+                loaded.in_h,
+                114,
+                &mut loaded.rgb_buf,
+            )
+            .map_err(|_| Fault {
+                code: 1,
+                reason: "yolo letterbox failed",
+            })?;
+            let t1 = Instant::now();
+            pack_rgb_into_input(loaded)?;
+            let t2 = Instant::now();
+            loaded.interp.run().map_err(|_| Fault {
+                code: 1,
+                reason: "yolo inference failed",
+            })?;
+            let t3 = Instant::now();
+            unpack_output_to_f32(loaded)?;
+            let t4 = Instant::now();
+            let out_shape = loaded
+                .interp
+                .outputs()
+                .first()
+                .map(|s| s.shape.as_slice())
+                .unwrap_or(&[]);
+            decode_yolo_f32_into(
+                &loaded.out_f32,
+                out_shape,
+                YoloFormat::Auto,
+                lb,
+                config.confidence.clamp(0.01, 0.99) as f32,
+                config.iou_threshold.clamp(0.05, 0.95) as f32,
+                128,
+                &mut state.cand_scratch,
+                &mut state.det_scratch,
+            );
+            let t5 = Instant::now();
+
+            let npu_t = loaded.interp.last_npu_timing();
+            let preprocess_ns = t1.duration_since(t0).as_nanos() as u64;
+            let pack_ns = t2.duration_since(t1).as_nanos() as u64;
+            let run_ns = t3.duration_since(t2).as_nanos() as u64;
+            let unpack_ns = t4.duration_since(t3).as_nanos() as u64;
+            let post_ns = t5.duration_since(t4).as_nanos() as u64;
+            let total_ns = t5.duration_since(t0).as_nanos() as u64;
+            let h2d_ns = pack_ns.saturating_add(npu_t.h2d_ns);
+            let d2h_ns = unpack_ns.saturating_add(npu_t.d2h_ns);
+            let invoke_ns = if npu_t.invoke_ns > 0 {
+                npu_t.invoke_ns
+            } else {
+                run_ns.saturating_sub(npu_t.h2d_ns.saturating_add(npu_t.d2h_ns))
+            };
+            Ok((
+                MlStageTimingUs {
+                    preprocess_us: preprocess_ns / 1_000,
+                    h2d_us: h2d_ns / 1_000,
+                    invoke_us: invoke_ns / 1_000,
+                    d2h_us: d2h_ns / 1_000,
+                    postprocess_us: post_ns / 1_000,
+                    total_us: total_ns / 1_000,
+                },
+                [preprocess_ns, h2d_ns, invoke_ns, d2h_ns, post_ns, total_ns],
+            ))
+        },
+    )?;
+    ctx.metric(YoloDetectMetric::PreprocessNs, stage_ns[0]);
+    ctx.metric(YoloDetectMetric::H2dNs, stage_ns[1]);
+    ctx.metric(YoloDetectMetric::InvokeNs, stage_ns[2]);
+    ctx.metric(YoloDetectMetric::D2hNs, stage_ns[3]);
+    ctx.metric(YoloDetectMetric::PostprocessNs, stage_ns[4]);
+    ctx.metric(YoloDetectMetric::TotalNs, stage_ns[5]);
 
     let labels = &loaded.labels;
     let dets = &state.det_scratch;
@@ -701,6 +800,7 @@ pub fn yolo_detect(
                 out.frame_height = fh;
                 out.accelerator.clear();
                 out.accelerator.push_str(accel_str);
+                out.timing_us = stage_timing;
                 // Reuse existing String buffers in `out.items` for 0 warm allocations.
                 if out.items.len() < dets.len() {
                     out.items.resize_with(dets.len(), MlDetection2d::default);
@@ -834,7 +934,15 @@ pub struct ClassifyState {
     summary = "Runs a TFLite image classifier on CPU/NEON or NPU with letterbox pre-processing and top-K decoding",
     inputs("frame", config = ClassifyConfig),
     outputs("classes"),
-    metrics(infer_ns = "ns"),
+    metrics(
+        infer_ns = "ns",
+        preprocess_ns = "ns",
+        h2d_ns = "ns",
+        invoke_ns = "ns",
+        d2h_ns = "ns",
+        postprocess_ns = "ns",
+        total_ns = "ns"
+    ),
     state(ClassifyState)
 )]
 pub fn classify(
@@ -857,6 +965,7 @@ pub fn classify(
                     out.sequence = stamp.sequence;
                     out.accelerator.clear();
                     out.accelerator.push_str("standby");
+                    out.timing_us = MlStageTimingUs::default();
                     out.items.clear();
                     Ok(())
                 },
@@ -890,40 +999,85 @@ pub fn classify(
     let loaded = state.loaded.as_mut().expect("loaded model");
     let accel_str = loaded.interp.active_accelerator().as_str();
 
-    ctx.timed(ClassifyMetric::InferNs, || -> Result<(), Fault> {
-        let _ =
-            letterbox_frame_ref_to_rgb_u8(fref, loaded.in_w, loaded.in_h, 0, &mut loaded.rgb_buf)
-                .map_err(|_| Fault {
+    let (stage_timing, stage_ns) = ctx.timed(
+        ClassifyMetric::InferNs,
+        || -> Result<(MlStageTimingUs, [u64; 6]), Fault> {
+            let t0 = Instant::now();
+            let _ = letterbox_frame_ref_to_rgb_u8(
+                fref,
+                loaded.in_w,
+                loaded.in_h,
+                0,
+                &mut loaded.rgb_buf,
+            )
+            .map_err(|_| Fault {
                 code: 1,
                 reason: "classify letterbox failed",
             })?;
-        pack_rgb_into_input(loaded)?;
-        loaded.interp.run().map_err(|_| Fault {
-            code: 1,
-            reason: "classify inference failed",
-        })?;
-        unpack_output_to_f32(loaded)?;
-        // Apply softmax only if the model does not already end in Softmax and
-        // its outputs are unnormalized logits rather than probabilities.
-        let model_has_softmax = loaded
-            .interp
-            .model()
-            .subgraphs
-            .first()
-            .and_then(|sg| sg.operators.last())
-            .and_then(|op| loaded.interp.model().opcodes.get(op.opcode_index))
-            .is_some_and(|oc| oc.builtin == eidos_ml::tflite::BuiltinOp::Softmax);
-        let sum: f32 = loaded.out_f32.iter().copied().sum();
-        let all_prob = loaded.out_f32.iter().all(|&v| (0.0..=1.0).contains(&v));
-        let apply_softmax = !model_has_softmax && !(all_prob && (0.5..=1.5).contains(&sum));
-        decode_topk_f32_into(
-            &loaded.out_f32,
-            config.top_k.max(1) as usize,
-            apply_softmax,
-            &mut state.score_scratch,
-        );
-        Ok(())
-    })?;
+            let t1 = Instant::now();
+            pack_rgb_into_input(loaded)?;
+            let t2 = Instant::now();
+            loaded.interp.run().map_err(|_| Fault {
+                code: 1,
+                reason: "classify inference failed",
+            })?;
+            let t3 = Instant::now();
+            unpack_output_to_f32(loaded)?;
+            let t4 = Instant::now();
+            // Apply softmax only if the model does not already end in Softmax and
+            // its outputs are unnormalized logits rather than probabilities.
+            let model_has_softmax = loaded
+                .interp
+                .model()
+                .subgraphs
+                .first()
+                .and_then(|sg| sg.operators.last())
+                .and_then(|op| loaded.interp.model().opcodes.get(op.opcode_index))
+                .is_some_and(|oc| oc.builtin == eidos_ml::tflite::BuiltinOp::Softmax);
+            let sum: f32 = loaded.out_f32.iter().copied().sum();
+            let all_prob = loaded.out_f32.iter().all(|&v| (0.0..=1.0).contains(&v));
+            let apply_softmax = !model_has_softmax && !(all_prob && (0.5..=1.5).contains(&sum));
+            decode_topk_f32_into(
+                &loaded.out_f32,
+                config.top_k.max(1) as usize,
+                apply_softmax,
+                &mut state.score_scratch,
+            );
+            let t5 = Instant::now();
+
+            let npu_t = loaded.interp.last_npu_timing();
+            let preprocess_ns = t1.duration_since(t0).as_nanos() as u64;
+            let pack_ns = t2.duration_since(t1).as_nanos() as u64;
+            let run_ns = t3.duration_since(t2).as_nanos() as u64;
+            let unpack_ns = t4.duration_since(t3).as_nanos() as u64;
+            let post_ns = t5.duration_since(t4).as_nanos() as u64;
+            let total_ns = t5.duration_since(t0).as_nanos() as u64;
+            let h2d_ns = pack_ns.saturating_add(npu_t.h2d_ns);
+            let d2h_ns = unpack_ns.saturating_add(npu_t.d2h_ns);
+            let invoke_ns = if npu_t.invoke_ns > 0 {
+                npu_t.invoke_ns
+            } else {
+                run_ns.saturating_sub(npu_t.h2d_ns.saturating_add(npu_t.d2h_ns))
+            };
+            Ok((
+                MlStageTimingUs {
+                    preprocess_us: preprocess_ns / 1_000,
+                    h2d_us: h2d_ns / 1_000,
+                    invoke_us: invoke_ns / 1_000,
+                    d2h_us: d2h_ns / 1_000,
+                    postprocess_us: post_ns / 1_000,
+                    total_us: total_ns / 1_000,
+                },
+                [preprocess_ns, h2d_ns, invoke_ns, d2h_ns, post_ns, total_ns],
+            ))
+        },
+    )?;
+    ctx.metric(ClassifyMetric::PreprocessNs, stage_ns[0]);
+    ctx.metric(ClassifyMetric::H2dNs, stage_ns[1]);
+    ctx.metric(ClassifyMetric::InvokeNs, stage_ns[2]);
+    ctx.metric(ClassifyMetric::D2hNs, stage_ns[3]);
+    ctx.metric(ClassifyMetric::PostprocessNs, stage_ns[4]);
+    ctx.metric(ClassifyMetric::TotalNs, stage_ns[5]);
 
     let labels = &loaded.labels;
     let scores = &state.score_scratch;
@@ -936,6 +1090,7 @@ pub fn classify(
                 dst.sequence = stamp.sequence;
                 dst.accelerator.clear();
                 dst.accelerator.push_str(accel_str);
+                dst.timing_us = stage_timing;
                 if dst.items.len() < scores.len() {
                     dst.items.resize_with(scores.len(), MlClassScore::default);
                 } else {
@@ -991,14 +1146,28 @@ pub fn format_detections_2d_json(
         .map(|d| d.accelerator.as_str())
         .or_else(|| classes.map(|c| c.accelerator.as_str()))
         .unwrap_or("standby");
+    let timing = detections
+        .map(|d| d.timing_us)
+        .or_else(|| classes.map(|c| c.timing_us))
+        .unwrap_or_default();
 
-    let mut out = String::with_capacity(256);
+    let mut out = String::with_capacity(384);
     let _ = write!(
         out,
         "{{\"sequence\":{},\"timestamp_ns\":{},\"width\":{},\"height\":{},\"accelerator\":",
         sequence, timestamp_ns, w, h
     );
     push_json_str(&mut out, accel);
+    let _ = write!(
+        out,
+        ",\"timing_us\":{{\"preprocess_us\":{},\"h2d_us\":{},\"invoke_us\":{},\"d2h_us\":{},\"postprocess_us\":{},\"total_us\":{}}}",
+        timing.preprocess_us,
+        timing.h2d_us,
+        timing.invoke_us,
+        timing.d2h_us,
+        timing.postprocess_us,
+        timing.total_us,
+    );
     out.push_str(",\"detections\":[");
     if let Some(d) = detections {
         for (i, item) in d.items.iter().enumerate() {

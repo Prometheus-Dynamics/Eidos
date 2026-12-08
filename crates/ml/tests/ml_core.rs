@@ -895,3 +895,311 @@ fn tflite_u8_and_yolo_ops_execute_with_zero_warm_allocs() {
         out_f32[16]
     );
 }
+
+#[test]
+fn lemnos_npu_delegate_load_attach_run_and_timing() {
+    use eidos_ml::{
+        LemnosNpuCounters, LemnosNpuDelegate, LemnosNpuInfo, LemnosNpuTransport, LemnosRunJob,
+        LemnosRunStatus,
+    };
+
+    struct MockTransport {
+        loaded_program: Option<Vec<u8>>,
+        slots: Vec<Vec<u8>>,
+        jobs: u64,
+        unloaded: u32,
+    }
+    impl LemnosNpuTransport for MockTransport {
+        fn device_path(&self) -> &str {
+            "/dev/apex_0"
+        }
+        fn info(&mut self) -> Result<LemnosNpuInfo, MlError> {
+            Ok(LemnosNpuInfo {
+                max_program_bytes: 1024,
+                max_programs: 4,
+                max_attached: 8,
+            })
+        }
+        fn load(&mut self, program_bytes: &[u8]) -> Result<u32, MlError> {
+            self.loaded_program = Some(program_bytes.to_vec());
+            Ok(42)
+        }
+        fn unload(&mut self, program: u32) -> Result<(), MlError> {
+            assert_eq!(program, 42);
+            self.unloaded += 1;
+            Ok(())
+        }
+        fn attach(&mut self, program: u32, slot: u16, bytes: u32) -> Result<u32, MlError> {
+            assert_eq!(program, 42);
+            if self.slots.len() <= usize::from(slot) {
+                self.slots.resize(usize::from(slot) + 1, Vec::new());
+            }
+            self.slots[usize::from(slot)] = vec![0u8; bytes as usize];
+            Ok(u32::from(slot) + 100)
+        }
+        fn write_slot(&mut self, program: u32, slot: u16, data: &[u8]) -> Result<(), MlError> {
+            assert_eq!(program, 42);
+            self.slots[usize::from(slot)].copy_from_slice(data);
+            Ok(())
+        }
+        fn submit_and_wait(&mut self, job: LemnosRunJob) -> Result<LemnosRunStatus, MlError> {
+            assert_eq!(job.program, 42);
+            self.jobs += 1;
+            let src = self.slots[0].clone();
+            for (o, &i) in self.slots[1].iter_mut().zip(src.iter()) {
+                *o = i.wrapping_mul(3);
+            }
+            Ok(LemnosRunStatus::Done)
+        }
+        fn read_slot(&mut self, program: u32, slot: u16, out: &mut [u8]) -> Result<(), MlError> {
+            assert_eq!(program, 42);
+            out.copy_from_slice(&self.slots[usize::from(slot)]);
+            Ok(())
+        }
+        fn counters(&mut self) -> Result<LemnosNpuCounters, MlError> {
+            Ok(LemnosNpuCounters {
+                jobs: self.jobs,
+                errors: 0,
+            })
+        }
+    }
+
+    let model = TfliteModel {
+        version: 3,
+        description: "lemnos-npu1-test".to_owned(),
+        opcodes: vec![OpCode {
+            builtin: BuiltinOp::Custom,
+            custom_code: EDGETPU_CUSTOM_OP.to_owned(),
+            version: 1,
+        }],
+        buffers: vec![Vec::new()],
+        subgraphs: vec![TfliteSubgraph {
+            name: "main".to_owned(),
+            inputs: vec![0],
+            outputs: vec![1],
+            tensors: vec![
+                TfliteTensor {
+                    name: "in".to_owned(),
+                    shape: vec![1, 4],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0],
+                    zero_points: vec![0],
+                },
+                TfliteTensor {
+                    name: "out".to_owned(),
+                    shape: vec![1, 4],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0],
+                    zero_points: vec![0],
+                },
+            ],
+            operators: vec![TfliteOp {
+                opcode_index: 0,
+                inputs: vec![0],
+                outputs: vec![1],
+                options: OpOptions::None,
+                custom_options: vec![0xDE, 0xAD, 0xBE, 0xEF],
+            }],
+        }],
+    };
+    let blob = serialize_tflite(&model);
+    let parsed = TfliteModel::from_bytes(&blob).expect("parse");
+    let delegate = LemnosNpuDelegate::new(MockTransport {
+        loaded_program: None,
+        slots: Vec::new(),
+        jobs: 0,
+        unloaded: 0,
+    });
+    let mut interp =
+        TfliteInterpreter::new(parsed, Some(Box::new(delegate))).expect("init lemnos npu");
+    assert_eq!(interp.active_accelerator(), AcceleratorKind::Npu);
+    interp
+        .input_bytes_mut(0)
+        .unwrap()
+        .copy_from_slice(&[2, 5, 10, 20]);
+    interp.run().expect("run 1");
+    assert_eq!(interp.output_bytes(0).unwrap(), &[6, 15, 30, 60]);
+    interp
+        .input_bytes_mut(0)
+        .unwrap()
+        .copy_from_slice(&[1, 3, 7, 9]);
+    interp.run().expect("run 2");
+    assert_eq!(interp.output_bytes(0).unwrap(), &[3, 9, 21, 27]);
+    // Verify timing struct is populated without panicking.
+    let _t = interp.last_npu_timing();
+}
+
+#[test]
+fn blocked_conv2d_and_depthwise_match_reference_across_odd_shapes_and_zero_points() {
+    // Non-multiple-of-4 channels (in_c=19, out_c=13), stride=2, pad=1, non-zero weight_zp.
+    let p = Conv2dParams {
+        in_h: 9,
+        in_w: 11,
+        in_c: 19,
+        out_h: 5,
+        out_w: 6,
+        out_c: 13,
+        k_h: 3,
+        k_w: 3,
+        stride_h: 2,
+        stride_w: 2,
+        pad_h: 1,
+        pad_w: 1,
+        dilation_h: 1,
+        dilation_w: 1,
+        in_zp: -17,
+        weight_zp: 5,
+        out_zp: -3,
+        act_min: -120,
+        act_max: 120,
+    };
+    let input: Vec<i8> = (0..p.in_h * p.in_w * p.in_c)
+        .map(|i| ((i as i32 * 37 + 11) % 200 - 100) as i8)
+        .collect();
+    let weights: Vec<i8> = (0..p.out_c * p.k_h * p.k_w * p.in_c)
+        .map(|i| ((i as i32 * 23 - 7) % 100 - 50) as i8)
+        .collect();
+    let bias: Vec<i32> = (0..p.out_c).map(|i| (i as i32 - 6) * 250).collect();
+    let mults = [quantize_multiplier(0.0025)];
+    let mut got = vec![0i8; p.out_h * p.out_w * p.out_c];
+    conv2d_i8(&input, &weights, Some(&bias), &mults, &p, &mut got);
+
+    // Naive reference
+    let filter_stride = p.k_h * p.k_w * p.in_c;
+    let mut expected = vec![0i8; got.len()];
+    for oy in 0..p.out_h {
+        let iy0 = (oy * p.stride_h) as isize - p.pad_h as isize;
+        for ox in 0..p.out_w {
+            let ix0 = (ox * p.stride_w) as isize - p.pad_w as isize;
+            for oc in 0..p.out_c {
+                let mut acc = bias[oc];
+                for ky in 0..p.k_h {
+                    let iy = iy0 + ky as isize;
+                    if iy < 0 || iy >= p.in_h as isize {
+                        continue;
+                    }
+                    for kx in 0..p.k_w {
+                        let ix = ix0 + kx as isize;
+                        if ix < 0 || ix >= p.in_w as isize {
+                            continue;
+                        }
+                        for ic in 0..p.in_c {
+                            let a = i32::from(
+                                input[(iy as usize * p.in_w + ix as usize) * p.in_c + ic],
+                            ) - p.in_zp;
+                            let w = i32::from(
+                                weights[oc * filter_stride + (ky * p.k_w + kx) * p.in_c + ic],
+                            ) - p.weight_zp;
+                            acc += a * w;
+                        }
+                    }
+                }
+                let scaled = eidos_ml::quant::multiply_by_quantized_multiplier(acc, mults[0]);
+                expected[(oy * p.out_w + ox) * p.out_c + oc] =
+                    (scaled + p.out_zp).clamp(i32::from(p.act_min), i32::from(p.act_max)) as i8;
+            }
+        }
+    }
+    assert_eq!(got, expected, "conv2d_i8 blocked output must be bit-exact");
+
+    // Also verify 1x1 pointwise with non-multiple-of-4 channels and pixels.
+    let pw_p = Conv2dParams {
+        in_h: 5,
+        in_w: 7,
+        in_c: 19,
+        out_h: 5,
+        out_w: 7,
+        out_c: 13,
+        k_h: 1,
+        k_w: 1,
+        stride_h: 1,
+        stride_w: 1,
+        pad_h: 0,
+        pad_w: 0,
+        dilation_h: 1,
+        dilation_w: 1,
+        in_zp: -17,
+        weight_zp: 5,
+        out_zp: -3,
+        act_min: -120,
+        act_max: 120,
+    };
+    let pw_in = &input[..pw_p.in_h * pw_p.in_w * pw_p.in_c];
+    let pw_w = &weights[..pw_p.out_c * pw_p.in_c];
+    let mut pw_got = vec![0i8; pw_p.out_h * pw_p.out_w * pw_p.out_c];
+    conv2d_i8(pw_in, pw_w, Some(&bias), &mults, &pw_p, &mut pw_got);
+    let mut pw_exp = vec![0i8; pw_got.len()];
+    for pix in 0..(pw_p.out_h * pw_p.out_w) {
+        for oc in 0..pw_p.out_c {
+            let mut acc = bias[oc];
+            for ic in 0..pw_p.in_c {
+                acc += (i32::from(pw_in[pix * pw_p.in_c + ic]) - pw_p.in_zp)
+                    * (i32::from(pw_w[oc * pw_p.in_c + ic]) - pw_p.weight_zp);
+            }
+            let scaled = eidos_ml::quant::multiply_by_quantized_multiplier(acc, mults[0]);
+            pw_exp[pix * pw_p.out_c + oc] = (scaled + pw_p.out_zp)
+                .clamp(i32::from(pw_p.act_min), i32::from(pw_p.act_max))
+                as i8;
+        }
+    }
+    assert_eq!(pw_got, pw_exp, "pointwise_conv2d_i8 must be bit-exact");
+
+    // Also verify depthwise_conv2d_i8 with dm=1 and non-multiple-of-8 channels (19).
+    let dw_p = DepthwiseConv2dParams {
+        in_h: 9,
+        in_w: 11,
+        in_c: 19,
+        out_h: 5,
+        out_w: 6,
+        depth_multiplier: 1,
+        k_h: 3,
+        k_w: 3,
+        stride_h: 2,
+        stride_w: 2,
+        pad_h: 1,
+        pad_w: 1,
+        in_zp: -17,
+        weight_zp: 5,
+        out_zp: -3,
+        act_min: -120,
+        act_max: 120,
+    };
+    let dw_w = &weights[..dw_p.k_h * dw_p.k_w * dw_p.in_c];
+    let dw_b: Vec<i32> = (0..dw_p.in_c).map(|i| (i as i32 - 9) * 100).collect();
+    let mut dw_got = vec![0i8; dw_p.out_h * dw_p.out_w * dw_p.in_c];
+    depthwise_conv2d_i8(&input, dw_w, Some(&dw_b), &mults, &dw_p, &mut dw_got);
+    let mut dw_exp = vec![0i8; dw_got.len()];
+    for oy in 0..dw_p.out_h {
+        let iy0 = (oy * dw_p.stride_h) as isize - dw_p.pad_h as isize;
+        for ox in 0..dw_p.out_w {
+            let ix0 = (ox * dw_p.stride_w) as isize - dw_p.pad_w as isize;
+            for ic in 0..dw_p.in_c {
+                let mut acc = dw_b[ic];
+                for ky in 0..dw_p.k_h {
+                    let iy = iy0 + ky as isize;
+                    if iy < 0 || iy >= dw_p.in_h as isize {
+                        continue;
+                    }
+                    for kx in 0..dw_p.k_w {
+                        let ix = ix0 + kx as isize;
+                        if ix < 0 || ix >= dw_p.in_w as isize {
+                            continue;
+                        }
+                        acc += (i32::from(
+                            input[(iy as usize * dw_p.in_w + ix as usize) * dw_p.in_c + ic],
+                        ) - dw_p.in_zp)
+                            * (i32::from(dw_w[(ky * dw_p.k_w + kx) * dw_p.in_c + ic])
+                                - dw_p.weight_zp);
+                    }
+                }
+                let scaled = eidos_ml::quant::multiply_by_quantized_multiplier(acc, mults[0]);
+                dw_exp[(oy * dw_p.out_w + ox) * dw_p.in_c + ic] = (scaled + dw_p.out_zp)
+                    .clamp(i32::from(dw_p.act_min), i32::from(dw_p.act_max))
+                    as i8;
+            }
+        }
+    }
+    assert_eq!(dw_got, dw_exp, "depthwise_conv2d_i8 dm=1 must be bit-exact");
+}

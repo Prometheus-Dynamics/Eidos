@@ -194,6 +194,7 @@ pub fn register_serializers(serializers: &mut ValueSerializers) {
     );
 
     // ML inference types.
+    reg::<ml::MlStageTimingUs>(serializers, ml::MlStageTimingUs::to_host_value);
     reg::<ml::MlDetection2d>(serializers, ml::MlDetection2d::to_host_value);
     reg::<ml::Detections2d>(serializers, ml::Detections2d::to_host_value);
     reg::<ml::MlClassScore>(serializers, ml::MlClassScore::to_host_value);

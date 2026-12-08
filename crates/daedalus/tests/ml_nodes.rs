@@ -341,6 +341,20 @@ fn classify_and_yolo_detect_graphs_emit_json_and_overlay() {
     assert_eq!(parsed["width"], 64);
     assert_eq!(parsed["height"], 64);
     assert_eq!(parsed["accelerator"], "cpu");
+    let timing = parsed["timing_us"].as_object().expect("timing_us object");
+    for key in [
+        "preprocess_us",
+        "h2d_us",
+        "invoke_us",
+        "d2h_us",
+        "postprocess_us",
+        "total_us",
+    ] {
+        assert!(
+            timing.get(key).and_then(|v| v.as_u64()).is_some(),
+            "missing timing_us.{key}: {timing:?}"
+        );
+    }
     let dets = parsed["detections"].as_array().expect("detections");
     assert_eq!(dets.len(), 1);
     assert_eq!(dets[0]["class_id"], 1);
@@ -429,6 +443,7 @@ fn ml_nodes_allocate_nothing_once_warm() {
 
 #[test]
 #[ignore = "requires downloaded real .tflite models in EIDOS_ML_MODELS_DIR"]
+#[allow(clippy::print_stdout)]
 fn real_world_tflite_mobilenet_and_yolov8n_inference() {
     let _exclusive = exclusive();
     let dir = PathBuf::from(
@@ -462,6 +477,11 @@ fn real_world_tflite_mobilenet_and_yolov8n_inference() {
         };
         let out = classify(&ctx, &hopper_frame, cfg.clone(), &mut state).expect("classify cold");
         let out2 = classify(&ctx, &hopper_frame, cfg, &mut state).expect("classify warm");
+        assert!(out2.timing_us.total_us > 0);
+        println!(
+            "[{model_name}] top1={} ({:.3}) timing_us={:?}",
+            out2.items[0].label, out2.items[0].confidence, out2.timing_us
+        );
         assert_eq!(out.items[0].class_id, out2.items[0].class_id);
         assert!(
             out2.items[0].confidence > 0.05,
@@ -495,6 +515,12 @@ fn real_world_tflite_mobilenet_and_yolov8n_inference() {
         let (dets, overlay) =
             yolo_detect(&ctx, &bus_frame, cfg.clone(), &mut state).expect("yolo cold");
         let (dets2, _) = yolo_detect(&ctx, &bus_frame, cfg, &mut state).expect("yolo warm");
+        assert!(dets2.timing_us.total_us > 0);
+        println!(
+            "[yolov8n.tflite] dets={} timing_us={:?}",
+            dets2.items.len(),
+            dets2.timing_us
+        );
         assert!(overlay.is_some());
         assert_eq!(dets.items.len(), dets2.items.len());
         assert!(

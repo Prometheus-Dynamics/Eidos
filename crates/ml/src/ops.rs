@@ -161,6 +161,122 @@ pub(crate) fn dot_i8_offset_scalar(a: &[i8], b: &[i8], a_zp: i32, b_zp: i32) -> 
 }
 
 #[inline(always)]
+fn sum_i8_slice(s: &[i8]) -> i32 {
+    let mut acc0 = 0i32;
+    let mut acc1 = 0i32;
+    let mut acc2 = 0i32;
+    let mut acc3 = 0i32;
+    let n = s.len();
+    let mut i = 0usize;
+    while i + 4 <= n {
+        acc0 += i32::from(s[i]);
+        acc1 += i32::from(s[i + 1]);
+        acc2 += i32::from(s[i + 2]);
+        acc3 += i32::from(s[i + 3]);
+        i += 4;
+    }
+    while i < n {
+        acc0 += i32::from(s[i]);
+        i += 1;
+    }
+    acc0 + acc1 + acc2 + acc3
+}
+
+#[inline(always)]
+fn dot_i8_raw(a: &[i8], b: &[i8]) -> i32 {
+    debug_assert_eq!(a.len(), b.len());
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if a.len() >= 16 {
+            return crate::neon::dot_i8_raw_neon(a, b);
+        }
+    }
+    let mut acc0 = 0i32;
+    let mut acc1 = 0i32;
+    let mut acc2 = 0i32;
+    let mut acc3 = 0i32;
+    let n = a.len();
+    let mut i = 0usize;
+    while i + 4 <= n {
+        acc0 += i32::from(a[i]) * i32::from(b[i]);
+        acc1 += i32::from(a[i + 1]) * i32::from(b[i + 1]);
+        acc2 += i32::from(a[i + 2]) * i32::from(b[i + 2]);
+        acc3 += i32::from(a[i + 3]) * i32::from(b[i + 3]);
+        i += 4;
+    }
+    while i < n {
+        acc0 += i32::from(a[i]) * i32::from(b[i]);
+        i += 1;
+    }
+    acc0 + acc1 + acc2 + acc3
+}
+
+#[inline(always)]
+fn dot_i8_raw_1x4(a: &[i8], b: [&[i8]; 4], out: &mut [i32; 4]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if a.len() >= 16 {
+            crate::neon::dot_i8_raw_1x4_neon(a, b, out);
+            return;
+        }
+    }
+    let n = a.len();
+    let (b0, b1, b2, b3) = (b[0], b[1], b[2], b[3]);
+    let mut acc0 = 0i32;
+    let mut acc1 = 0i32;
+    let mut acc2 = 0i32;
+    let mut acc3 = 0i32;
+    for k in 0..n {
+        let av = i32::from(a[k]);
+        acc0 += av * i32::from(b0[k]);
+        acc1 += av * i32::from(b1[k]);
+        acc2 += av * i32::from(b2[k]);
+        acc3 += av * i32::from(b3[k]);
+    }
+    out[0] += acc0;
+    out[1] += acc1;
+    out[2] += acc2;
+    out[3] += acc3;
+}
+
+#[inline(always)]
+fn dot_i8_raw_4x4(a: [&[i8]; 4], b: [&[i8]; 4], out: &mut [[i32; 4]; 4]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if a[0].len() >= 16 {
+            crate::neon::dot_i8_raw_4x4_neon(a, b, out);
+            return;
+        }
+    }
+    let n = a[0].len();
+    let mut acc = [[0i32; 4]; 4];
+    for k in 0..n {
+        let av = [
+            i32::from(a[0][k]),
+            i32::from(a[1][k]),
+            i32::from(a[2][k]),
+            i32::from(a[3][k]),
+        ];
+        let bv = [
+            i32::from(b[0][k]),
+            i32::from(b[1][k]),
+            i32::from(b[2][k]),
+            i32::from(b[3][k]),
+        ];
+        for r in 0..4 {
+            for c in 0..4 {
+                acc[r][c] += av[r] * bv[c];
+            }
+        }
+    }
+    for r in 0..4 {
+        for c in 0..4 {
+            out[r][c] += acc[r][c];
+        }
+    }
+}
+
+#[inline(always)]
 fn channel_mult(mults: &[FixedMultiplier], oc: usize) -> FixedMultiplier {
     if mults.len() == 1 {
         mults[0]
@@ -170,6 +286,8 @@ fn channel_mult(mults: &[FixedMultiplier], oc: usize) -> FixedMultiplier {
 }
 
 /// Zero-allocation INT8 1x1 pointwise convolution (`NHWC`, weights `[out_c, in_c]`).
+/// Uses 4x4 output-channel x pixel register blocking with hoisted weight zero-point
+/// sums and AArch64 NEON widening MACs when `feature = "neon"` is active.
 pub fn pointwise_conv2d_i8(
     input: &[i8],
     weights: &[i8],
@@ -187,21 +305,98 @@ pub fn pointwise_conv2d_i8(
 ) {
     let act_min_i = i32::from(act_min);
     let act_max_i = i32::from(act_max);
-    for p in 0..pixels {
-        let in_row = &input[p * in_c..(p + 1) * in_c];
-        let out_row = &mut output[p * out_c..(p + 1) * out_c];
-        for oc in 0..out_c {
-            let w_row = &weights[oc * in_c..(oc + 1) * in_c];
-            let mut acc = bias.map_or(0, |b| b[oc]);
-            acc += dot_i8_offset(in_row, w_row, in_zp, weight_zp);
-            let scaled = multiply_by_quantized_multiplier(acc, channel_mult(multipliers, oc));
-            out_row[oc] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+    let zp_const = (in_c as i32) * in_zp * weight_zp;
+
+    let mut oc = 0usize;
+    while oc + 4 <= out_c {
+        let w = [
+            &weights[oc * in_c..(oc + 1) * in_c],
+            &weights[(oc + 1) * in_c..(oc + 2) * in_c],
+            &weights[(oc + 2) * in_c..(oc + 3) * in_c],
+            &weights[(oc + 3) * in_c..(oc + 4) * in_c],
+        ];
+        let mut base = [0i32; 4];
+        let mut mults = [channel_mult(multipliers, oc); 4];
+        for c in 0..4 {
+            let sum_b = if in_zp != 0 { sum_i8_slice(w[c]) } else { 0 };
+            base[c] = bias.map_or(0, |b| b[oc + c]) - in_zp * sum_b + zp_const;
+            mults[c] = channel_mult(multipliers, oc + c);
         }
+
+        let mut p = 0usize;
+        while p + 4 <= pixels {
+            let a = [
+                &input[p * in_c..(p + 1) * in_c],
+                &input[(p + 1) * in_c..(p + 2) * in_c],
+                &input[(p + 2) * in_c..(p + 3) * in_c],
+                &input[(p + 3) * in_c..(p + 4) * in_c],
+            ];
+            let mut acc = [[0i32; 4]; 4];
+            dot_i8_raw_4x4(a, w, &mut acc);
+            let sum_a = if weight_zp != 0 {
+                [
+                    sum_i8_slice(a[0]),
+                    sum_i8_slice(a[1]),
+                    sum_i8_slice(a[2]),
+                    sum_i8_slice(a[3]),
+                ]
+            } else {
+                [0; 4]
+            };
+            for r in 0..4 {
+                let row_adj = weight_zp * sum_a[r];
+                let out_off = (p + r) * out_c + oc;
+                for c in 0..4 {
+                    let val = acc[r][c] + base[c] - row_adj;
+                    let scaled = multiply_by_quantized_multiplier(val, mults[c]);
+                    output[out_off + c] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+                }
+            }
+            p += 4;
+        }
+        while p < pixels {
+            let a = &input[p * in_c..(p + 1) * in_c];
+            let mut acc = [0i32; 4];
+            dot_i8_raw_1x4(a, w, &mut acc);
+            let row_adj = if weight_zp != 0 {
+                weight_zp * sum_i8_slice(a)
+            } else {
+                0
+            };
+            let out_off = p * out_c + oc;
+            for c in 0..4 {
+                let val = acc[c] + base[c] - row_adj;
+                let scaled = multiply_by_quantized_multiplier(val, mults[c]);
+                output[out_off + c] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+            }
+            p += 1;
+        }
+        oc += 4;
+    }
+
+    while oc < out_c {
+        let w_row = &weights[oc * in_c..(oc + 1) * in_c];
+        let sum_b = if in_zp != 0 { sum_i8_slice(w_row) } else { 0 };
+        let base = bias.map_or(0, |b| b[oc]) - in_zp * sum_b + zp_const;
+        let mult = channel_mult(multipliers, oc);
+        for p in 0..pixels {
+            let in_row = &input[p * in_c..(p + 1) * in_c];
+            let row_adj = if weight_zp != 0 {
+                weight_zp * sum_i8_slice(in_row)
+            } else {
+                0
+            };
+            let val = dot_i8_raw(in_row, w_row) + base - row_adj;
+            let scaled = multiply_by_quantized_multiplier(val, mult);
+            output[p * out_c + oc] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+        }
+        oc += 1;
     }
 }
 
 /// Zero-allocation INT8 2D convolution (`NHWC`, weights `[out_c, k_h, k_w, in_c]`).
-/// Automatically dispatches `1x1` stride-1 unpadded convolutions to [`pointwise_conv2d_i8`].
+/// Automatically dispatches `1x1` stride-1 unpadded convolutions to [`pointwise_conv2d_i8`],
+/// and uses 4x4 interior pixel x output-channel blocking on general kernels.
 pub fn conv2d_i8(
     input: &[i8],
     weights: &[i8],
@@ -240,15 +435,153 @@ pub fn conv2d_i8(
     let act_min = i32::from(p.act_min);
     let act_max = i32::from(p.act_max);
     let filter_stride = p.k_h * p.k_w * p.in_c;
+    let in_c = p.in_c;
+    let out_c = p.out_c;
+    let k_h_span = ((p.k_h - 1) * p.dilation_h) as isize;
+    let k_w_span = ((p.k_w - 1) * p.dilation_w) as isize;
+    let full_zp_const = (filter_stride as i32) * p.in_zp * p.weight_zp;
+    let tap_zp_const = (in_c as i32) * p.in_zp * p.weight_zp;
 
-    for oy in 0..p.out_h {
-        let iy_origin = (oy * p.stride_h) as isize - p.pad_h as isize;
-        for ox in 0..p.out_w {
-            let ix_origin = (ox * p.stride_w) as isize - p.pad_w as isize;
-            let out_base = (oy * p.out_w + ox) * p.out_c;
-            for oc in 0..p.out_c {
-                let mut acc = bias.map_or(0, |b| b[oc]);
-                let w_oc = oc * filter_stride;
+    let mut oc = 0usize;
+    while oc + 4 <= out_c {
+        let w_oc = [
+            oc * filter_stride,
+            (oc + 1) * filter_stride,
+            (oc + 2) * filter_stride,
+            (oc + 3) * filter_stride,
+        ];
+        let mut bias4 = [0i32; 4];
+        let mut base_full = [0i32; 4];
+        let mut mults = [channel_mult(multipliers, oc); 4];
+        for c in 0..4 {
+            let b_val = bias.map_or(0, |b| b[oc + c]);
+            bias4[c] = b_val;
+            let sum_b_full = if p.in_zp != 0 {
+                sum_i8_slice(&weights[w_oc[c]..w_oc[c] + filter_stride])
+            } else {
+                0
+            };
+            base_full[c] = b_val - p.in_zp * sum_b_full + full_zp_const;
+            mults[c] = channel_mult(multipliers, oc + c);
+        }
+
+        for oy in 0..p.out_h {
+            let iy_origin = (oy * p.stride_h) as isize - p.pad_h as isize;
+            let y_interior = iy_origin >= 0 && iy_origin + k_h_span < p.in_h as isize;
+
+            let mut ox = 0usize;
+            while ox < p.out_w {
+                let ix0 = (ox * p.stride_w) as isize - p.pad_w as isize;
+                let x4_interior = y_interior
+                    && ox + 4 <= p.out_w
+                    && ix0 >= 0
+                    && ix0 + (3 * p.stride_w) as isize + k_w_span < p.in_w as isize;
+
+                if x4_interior {
+                    let mut acc = [[0i32; 4]; 4];
+                    let mut sum_a = [0i32; 4];
+                    for ky in 0..p.k_h {
+                        let iy = (iy_origin + (ky * p.dilation_h) as isize) as usize;
+                        let row_off = iy * p.in_w;
+                        let w_ky = ky * p.k_w;
+                        for kx in 0..p.k_w {
+                            let ix_base = (ix0 + (kx * p.dilation_w) as isize) as usize;
+                            let o0 = (row_off + ix_base) * in_c;
+                            let o1 = (row_off + ix_base + p.stride_w) * in_c;
+                            let o2 = (row_off + ix_base + 2 * p.stride_w) * in_c;
+                            let o3 = (row_off + ix_base + 3 * p.stride_w) * in_c;
+                            let a = [
+                                &input[o0..o0 + in_c],
+                                &input[o1..o1 + in_c],
+                                &input[o2..o2 + in_c],
+                                &input[o3..o3 + in_c],
+                            ];
+                            let tap = (w_ky + kx) * in_c;
+                            let w = [
+                                &weights[w_oc[0] + tap..w_oc[0] + tap + in_c],
+                                &weights[w_oc[1] + tap..w_oc[1] + tap + in_c],
+                                &weights[w_oc[2] + tap..w_oc[2] + tap + in_c],
+                                &weights[w_oc[3] + tap..w_oc[3] + tap + in_c],
+                            ];
+                            dot_i8_raw_4x4(a, w, &mut acc);
+                            if p.weight_zp != 0 {
+                                for r in 0..4 {
+                                    sum_a[r] += sum_i8_slice(a[r]);
+                                }
+                            }
+                        }
+                    }
+                    for r in 0..4 {
+                        let row_adj = p.weight_zp * sum_a[r];
+                        let out_base = (oy * p.out_w + ox + r) * out_c + oc;
+                        for c in 0..4 {
+                            let val = acc[r][c] + base_full[c] - row_adj;
+                            let scaled = multiply_by_quantized_multiplier(val, mults[c]);
+                            output[out_base + c] =
+                                (scaled + p.out_zp).clamp(act_min, act_max) as i8;
+                        }
+                    }
+                    ox += 4;
+                } else {
+                    let mut acc = bias4;
+                    for ky in 0..p.k_h {
+                        let iy = iy_origin + (ky * p.dilation_h) as isize;
+                        if iy < 0 || iy >= p.in_h as isize {
+                            continue;
+                        }
+                        let iy = iy as usize;
+                        for kx in 0..p.k_w {
+                            let ix = ix0 + (kx * p.dilation_w) as isize;
+                            if ix < 0 || ix >= p.in_w as isize {
+                                continue;
+                            }
+                            let ix = ix as usize;
+                            let in_off = (iy * p.in_w + ix) * in_c;
+                            let a = &input[in_off..in_off + in_c];
+                            let tap = (ky * p.k_w + kx) * in_c;
+                            let w = [
+                                &weights[w_oc[0] + tap..w_oc[0] + tap + in_c],
+                                &weights[w_oc[1] + tap..w_oc[1] + tap + in_c],
+                                &weights[w_oc[2] + tap..w_oc[2] + tap + in_c],
+                                &weights[w_oc[3] + tap..w_oc[3] + tap + in_c],
+                            ];
+                            dot_i8_raw_1x4(a, w, &mut acc);
+                            let sa = if p.weight_zp != 0 {
+                                p.weight_zp * sum_i8_slice(a)
+                            } else {
+                                0
+                            };
+                            for c in 0..4 {
+                                let sb = if p.in_zp != 0 {
+                                    p.in_zp * sum_i8_slice(w[c])
+                                } else {
+                                    0
+                                };
+                                acc[c] += tap_zp_const - sa - sb;
+                            }
+                        }
+                    }
+                    let out_base = (oy * p.out_w + ox) * out_c + oc;
+                    for c in 0..4 {
+                        let scaled = multiply_by_quantized_multiplier(acc[c], mults[c]);
+                        output[out_base + c] = (scaled + p.out_zp).clamp(act_min, act_max) as i8;
+                    }
+                    ox += 1;
+                }
+            }
+        }
+        oc += 4;
+    }
+
+    while oc < out_c {
+        let w_oc = oc * filter_stride;
+        let b_val = bias.map_or(0, |b| b[oc]);
+        let mult = channel_mult(multipliers, oc);
+        for oy in 0..p.out_h {
+            let iy_origin = (oy * p.stride_h) as isize - p.pad_h as isize;
+            for ox in 0..p.out_w {
+                let ix_origin = (ox * p.stride_w) as isize - p.pad_w as isize;
+                let mut acc = b_val;
                 for ky in 0..p.k_h {
                     let iy = iy_origin + (ky * p.dilation_h) as isize;
                     if iy < 0 || iy >= p.in_h as isize {
@@ -261,24 +594,27 @@ pub fn conv2d_i8(
                             continue;
                         }
                         let ix = ix as usize;
-                        let in_off = (iy * p.in_w + ix) * p.in_c;
-                        let w_off = w_oc + (ky * p.k_w + kx) * p.in_c;
+                        let in_off = (iy * p.in_w + ix) * in_c;
+                        let w_off = w_oc + (ky * p.k_w + kx) * in_c;
                         acc += dot_i8_offset(
-                            &input[in_off..in_off + p.in_c],
-                            &weights[w_off..w_off + p.in_c],
+                            &input[in_off..in_off + in_c],
+                            &weights[w_off..w_off + in_c],
                             p.in_zp,
                             p.weight_zp,
                         );
                     }
                 }
-                let scaled = multiply_by_quantized_multiplier(acc, channel_mult(multipliers, oc));
-                output[out_base + oc] = (scaled + p.out_zp).clamp(act_min, act_max) as i8;
+                let scaled = multiply_by_quantized_multiplier(acc, mult);
+                output[(oy * p.out_w + ox) * out_c + oc] =
+                    (scaled + p.out_zp).clamp(act_min, act_max) as i8;
             }
         }
+        oc += 1;
     }
 }
 
 /// Zero-allocation INT8 depthwise 2D convolution (`NHWC`, weights `[k_h, k_w, out_c]`).
+/// Uses contiguous-channel vectorizable loops (and AArch64 NEON when enabled) for `dm == 1`.
 pub fn depthwise_conv2d_i8(
     input: &[i8],
     weights: &[i8],
@@ -287,6 +623,94 @@ pub fn depthwise_conv2d_i8(
     p: &DepthwiseConv2dParams,
     output: &mut [i8],
 ) {
+    if p.depth_multiplier == 1 {
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            if p.in_c >= 8 && p.in_zp.abs() <= 1024 && p.weight_zp.abs() <= 1024 {
+                crate::neon::depthwise_conv2d_i8_dm1_neon(
+                    input,
+                    weights,
+                    bias,
+                    multipliers,
+                    p,
+                    output,
+                );
+                return;
+            }
+        }
+        let c = p.in_c;
+        let act_min = i32::from(p.act_min);
+        let act_max = i32::from(p.act_max);
+        for oy in 0..p.out_h {
+            let iy_origin = (oy * p.stride_h) as isize - p.pad_h as isize;
+            for ox in 0..p.out_w {
+                let ix_origin = (ox * p.stride_w) as isize - p.pad_w as isize;
+                let out_base = (oy * p.out_w + ox) * c;
+                let mut ic = 0usize;
+                while ic + 8 <= c {
+                    let mut acc = [0i32; 8];
+                    if let Some(b) = bias {
+                        acc.copy_from_slice(&b[ic..ic + 8]);
+                    }
+                    for ky in 0..p.k_h {
+                        let iy = iy_origin + ky as isize;
+                        if iy < 0 || iy >= p.in_h as isize {
+                            continue;
+                        }
+                        let iy_off = (iy as usize) * p.in_w;
+                        let w_ky_off = ky * p.k_w;
+                        for kx in 0..p.k_w {
+                            let ix = ix_origin + kx as isize;
+                            if ix < 0 || ix >= p.in_w as isize {
+                                continue;
+                            }
+                            let in_s = &input[(iy_off + ix as usize) * c + ic..][..8];
+                            let w_s = &weights[(w_ky_off + kx) * c + ic..][..8];
+                            for k in 0..8 {
+                                acc[k] += (i32::from(in_s[k]) - p.in_zp)
+                                    * (i32::from(w_s[k]) - p.weight_zp);
+                            }
+                        }
+                    }
+                    for k in 0..8 {
+                        let scaled = multiply_by_quantized_multiplier(
+                            acc[k],
+                            channel_mult(multipliers, ic + k),
+                        );
+                        output[out_base + ic + k] =
+                            (scaled + p.out_zp).clamp(act_min, act_max) as i8;
+                    }
+                    ic += 8;
+                }
+                while ic < c {
+                    let mut acc = bias.map_or(0, |b| b[ic]);
+                    for ky in 0..p.k_h {
+                        let iy = iy_origin + ky as isize;
+                        if iy < 0 || iy >= p.in_h as isize {
+                            continue;
+                        }
+                        let iy = iy as usize;
+                        for kx in 0..p.k_w {
+                            let ix = ix_origin + kx as isize;
+                            if ix < 0 || ix >= p.in_w as isize {
+                                continue;
+                            }
+                            let in_v =
+                                i32::from(input[(iy * p.in_w + ix as usize) * c + ic]) - p.in_zp;
+                            let w_v = i32::from(weights[(ky * p.k_w + kx) * c + ic]) - p.weight_zp;
+                            acc += in_v * w_v;
+                        }
+                    }
+                    let scaled =
+                        multiply_by_quantized_multiplier(acc, channel_mult(multipliers, ic));
+                    output[out_base + ic] = (scaled + p.out_zp).clamp(act_min, act_max) as i8;
+                    ic += 1;
+                }
+            }
+        }
+        return;
+    }
+
     let out_c = p.in_c * p.depth_multiplier;
     let act_min = i32::from(p.act_min);
     let act_max = i32::from(p.act_max);
@@ -506,7 +930,134 @@ pub fn softmax_i8(input: &[i8], input_scale: f32, classes: usize, output: &mut [
 // F32 Kernels (for F32 TFLite models on CPU / Raze)
 // ---------------------------------------------------------------------------
 
+#[inline(always)]
+fn dot_f32_1x4(a: &[f32], b: [&[f32]; 4], out: &mut [f32; 4]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if a.len() >= 4 {
+            crate::neon::dot_f32_1x4_neon(a, b, out);
+            return;
+        }
+    }
+    let n = a.len();
+    let (b0, b1, b2, b3) = (b[0], b[1], b[2], b[3]);
+    let mut acc0 = 0.0f32;
+    let mut acc1 = 0.0f32;
+    let mut acc2 = 0.0f32;
+    let mut acc3 = 0.0f32;
+    for k in 0..n {
+        let av = a[k];
+        acc0 += av * b0[k];
+        acc1 += av * b1[k];
+        acc2 += av * b2[k];
+        acc3 += av * b3[k];
+    }
+    out[0] += acc0;
+    out[1] += acc1;
+    out[2] += acc2;
+    out[3] += acc3;
+}
+
+#[inline(always)]
+fn dot_f32_4x4(a: [&[f32]; 4], b: [&[f32]; 4], out: &mut [[f32; 4]; 4]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        if a[0].len() >= 4 {
+            crate::neon::dot_f32_4x4_neon(a, b, out);
+            return;
+        }
+    }
+    let n = a[0].len();
+    let mut acc = [[0.0f32; 4]; 4];
+    for k in 0..n {
+        let av = [a[0][k], a[1][k], a[2][k], a[3][k]];
+        let bv = [b[0][k], b[1][k], b[2][k], b[3][k]];
+        for r in 0..4 {
+            for c in 0..4 {
+                acc[r][c] += av[r] * bv[c];
+            }
+        }
+    }
+    for r in 0..4 {
+        for c in 0..4 {
+            out[r][c] += acc[r][c];
+        }
+    }
+}
+
+/// F32 1x1 pointwise convolution (`NHWC`, weights `[out_c, in_c]`) with 4x4 blocking.
+pub fn pointwise_conv2d_f32(
+    input: &[f32],
+    weights: &[f32],
+    bias: Option<&[f32]>,
+    pixels: usize,
+    in_c: usize,
+    out_c: usize,
+    act_min: f32,
+    act_max: f32,
+    output: &mut [f32],
+) {
+    let mut oc = 0usize;
+    while oc + 4 <= out_c {
+        let w = [
+            &weights[oc * in_c..(oc + 1) * in_c],
+            &weights[(oc + 1) * in_c..(oc + 2) * in_c],
+            &weights[(oc + 2) * in_c..(oc + 3) * in_c],
+            &weights[(oc + 3) * in_c..(oc + 4) * in_c],
+        ];
+        let b4 = [
+            bias.map_or(0.0, |b| b[oc]),
+            bias.map_or(0.0, |b| b[oc + 1]),
+            bias.map_or(0.0, |b| b[oc + 2]),
+            bias.map_or(0.0, |b| b[oc + 3]),
+        ];
+        let mut p = 0usize;
+        while p + 4 <= pixels {
+            let a = [
+                &input[p * in_c..(p + 1) * in_c],
+                &input[(p + 1) * in_c..(p + 2) * in_c],
+                &input[(p + 2) * in_c..(p + 3) * in_c],
+                &input[(p + 3) * in_c..(p + 4) * in_c],
+            ];
+            let mut acc = [b4; 4];
+            dot_f32_4x4(a, w, &mut acc);
+            for r in 0..4 {
+                let out_off = (p + r) * out_c + oc;
+                for c in 0..4 {
+                    output[out_off + c] = acc[r][c].clamp(act_min, act_max);
+                }
+            }
+            p += 4;
+        }
+        while p < pixels {
+            let a = &input[p * in_c..(p + 1) * in_c];
+            let mut acc = b4;
+            dot_f32_1x4(a, w, &mut acc);
+            let out_off = p * out_c + oc;
+            for c in 0..4 {
+                output[out_off + c] = acc[c].clamp(act_min, act_max);
+            }
+            p += 1;
+        }
+        oc += 4;
+    }
+    while oc < out_c {
+        let w_row = &weights[oc * in_c..(oc + 1) * in_c];
+        let b_val = bias.map_or(0.0, |b| b[oc]);
+        for p in 0..pixels {
+            let in_row = &input[p * in_c..(p + 1) * in_c];
+            let mut acc = b_val;
+            for ic in 0..in_c {
+                acc += in_row[ic] * w_row[ic];
+            }
+            output[p * out_c + oc] = acc.clamp(act_min, act_max);
+        }
+        oc += 1;
+    }
+}
+
 /// F32 2D convolution (`NHWC`, weights `[out_c, k_h, k_w, in_c]`).
+/// Automatically dispatches `1x1` stride-1 unpadded convolutions to [`pointwise_conv2d_f32`].
 pub fn conv2d_f32(
     input: &[f32],
     weights: &[f32],
@@ -516,15 +1067,139 @@ pub fn conv2d_f32(
     act_max: f32,
     output: &mut [f32],
 ) {
+    if p.k_h == 1
+        && p.k_w == 1
+        && p.stride_h == 1
+        && p.stride_w == 1
+        && p.pad_h == 0
+        && p.pad_w == 0
+        && p.out_h == p.in_h
+        && p.out_w == p.in_w
+    {
+        pointwise_conv2d_f32(
+            input,
+            weights,
+            bias,
+            p.out_h * p.out_w,
+            p.in_c,
+            p.out_c,
+            act_min,
+            act_max,
+            output,
+        );
+        return;
+    }
+
     let filter_stride = p.k_h * p.k_w * p.in_c;
-    for oy in 0..p.out_h {
-        let iy0 = (oy * p.stride_h) as isize - p.pad_h as isize;
-        for ox in 0..p.out_w {
-            let ix0 = (ox * p.stride_w) as isize - p.pad_w as isize;
-            let out_base = (oy * p.out_w + ox) * p.out_c;
-            for oc in 0..p.out_c {
-                let mut acc = bias.map_or(0.0, |b| b[oc]);
-                let w_oc = oc * filter_stride;
+    let in_c = p.in_c;
+    let out_c = p.out_c;
+    let k_h_span = ((p.k_h - 1) * p.dilation_h) as isize;
+    let k_w_span = ((p.k_w - 1) * p.dilation_w) as isize;
+
+    let mut oc = 0usize;
+    while oc + 4 <= out_c {
+        let w_oc = [
+            oc * filter_stride,
+            (oc + 1) * filter_stride,
+            (oc + 2) * filter_stride,
+            (oc + 3) * filter_stride,
+        ];
+        let b4 = [
+            bias.map_or(0.0, |b| b[oc]),
+            bias.map_or(0.0, |b| b[oc + 1]),
+            bias.map_or(0.0, |b| b[oc + 2]),
+            bias.map_or(0.0, |b| b[oc + 3]),
+        ];
+        for oy in 0..p.out_h {
+            let iy0 = (oy * p.stride_h) as isize - p.pad_h as isize;
+            let y_interior = iy0 >= 0 && iy0 + k_h_span < p.in_h as isize;
+            let mut ox = 0usize;
+            while ox < p.out_w {
+                let ix0 = (ox * p.stride_w) as isize - p.pad_w as isize;
+                let x4_interior = y_interior
+                    && ox + 4 <= p.out_w
+                    && ix0 >= 0
+                    && ix0 + (3 * p.stride_w) as isize + k_w_span < p.in_w as isize;
+                if x4_interior {
+                    let mut acc = [b4; 4];
+                    for ky in 0..p.k_h {
+                        let iy = (iy0 + (ky * p.dilation_h) as isize) as usize;
+                        let row_off = iy * p.in_w;
+                        let w_ky = ky * p.k_w;
+                        for kx in 0..p.k_w {
+                            let ix_base = (ix0 + (kx * p.dilation_w) as isize) as usize;
+                            let o0 = (row_off + ix_base) * in_c;
+                            let o1 = (row_off + ix_base + p.stride_w) * in_c;
+                            let o2 = (row_off + ix_base + 2 * p.stride_w) * in_c;
+                            let o3 = (row_off + ix_base + 3 * p.stride_w) * in_c;
+                            let a = [
+                                &input[o0..o0 + in_c],
+                                &input[o1..o1 + in_c],
+                                &input[o2..o2 + in_c],
+                                &input[o3..o3 + in_c],
+                            ];
+                            let tap = (w_ky + kx) * in_c;
+                            let w = [
+                                &weights[w_oc[0] + tap..w_oc[0] + tap + in_c],
+                                &weights[w_oc[1] + tap..w_oc[1] + tap + in_c],
+                                &weights[w_oc[2] + tap..w_oc[2] + tap + in_c],
+                                &weights[w_oc[3] + tap..w_oc[3] + tap + in_c],
+                            ];
+                            dot_f32_4x4(a, w, &mut acc);
+                        }
+                    }
+                    for r in 0..4 {
+                        let out_base = (oy * p.out_w + ox + r) * out_c + oc;
+                        for c in 0..4 {
+                            output[out_base + c] = acc[r][c].clamp(act_min, act_max);
+                        }
+                    }
+                    ox += 4;
+                } else {
+                    let mut acc = b4;
+                    for ky in 0..p.k_h {
+                        let iy = iy0 + (ky * p.dilation_h) as isize;
+                        if iy < 0 || iy >= p.in_h as isize {
+                            continue;
+                        }
+                        let iy = iy as usize;
+                        for kx in 0..p.k_w {
+                            let ix = ix0 + (kx * p.dilation_w) as isize;
+                            if ix < 0 || ix >= p.in_w as isize {
+                                continue;
+                            }
+                            let ix = ix as usize;
+                            let in_off = (iy * p.in_w + ix) * in_c;
+                            let a = &input[in_off..in_off + in_c];
+                            let tap = (ky * p.k_w + kx) * in_c;
+                            let w = [
+                                &weights[w_oc[0] + tap..w_oc[0] + tap + in_c],
+                                &weights[w_oc[1] + tap..w_oc[1] + tap + in_c],
+                                &weights[w_oc[2] + tap..w_oc[2] + tap + in_c],
+                                &weights[w_oc[3] + tap..w_oc[3] + tap + in_c],
+                            ];
+                            dot_f32_1x4(a, w, &mut acc);
+                        }
+                    }
+                    let out_base = (oy * p.out_w + ox) * out_c + oc;
+                    for c in 0..4 {
+                        output[out_base + c] = acc[c].clamp(act_min, act_max);
+                    }
+                    ox += 1;
+                }
+            }
+        }
+        oc += 4;
+    }
+
+    while oc < out_c {
+        let w_oc = oc * filter_stride;
+        let b_val = bias.map_or(0.0, |b| b[oc]);
+        for oy in 0..p.out_h {
+            let iy0 = (oy * p.stride_h) as isize - p.pad_h as isize;
+            for ox in 0..p.out_w {
+                let ix0 = (ox * p.stride_w) as isize - p.pad_w as isize;
+                let mut acc = b_val;
                 for ky in 0..p.k_h {
                     let iy = iy0 + (ky * p.dilation_h) as isize;
                     if iy < 0 || iy >= p.in_h as isize {
@@ -537,16 +1212,17 @@ pub fn conv2d_f32(
                             continue;
                         }
                         let ix = ix as usize;
-                        let in_off = (iy * p.in_w + ix) * p.in_c;
-                        let w_off = w_oc + (ky * p.k_w + kx) * p.in_c;
-                        for ic in 0..p.in_c {
+                        let in_off = (iy * p.in_w + ix) * in_c;
+                        let w_off = w_oc + (ky * p.k_w + kx) * in_c;
+                        for ic in 0..in_c {
                             acc += input[in_off + ic] * weights[w_off + ic];
                         }
                     }
                 }
-                output[out_base + oc] = acc.clamp(act_min, act_max);
+                output[(oy * p.out_w + ox) * out_c + oc] = acc.clamp(act_min, act_max);
             }
         }
+        oc += 1;
     }
 }
 
@@ -560,6 +1236,76 @@ pub fn depthwise_conv2d_f32(
     act_max: f32,
     output: &mut [f32],
 ) {
+    if p.depth_multiplier == 1 {
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            if p.in_c >= 4 {
+                crate::neon::depthwise_conv2d_f32_dm1_neon(
+                    input, weights, bias, p, act_min, act_max, output,
+                );
+                return;
+            }
+        }
+        let c = p.in_c;
+        for oy in 0..p.out_h {
+            let iy0 = (oy * p.stride_h) as isize - p.pad_h as isize;
+            for ox in 0..p.out_w {
+                let ix0 = (ox * p.stride_w) as isize - p.pad_w as isize;
+                let out_base = (oy * p.out_w + ox) * c;
+                let mut ic = 0usize;
+                while ic + 8 <= c {
+                    let mut acc = [0.0f32; 8];
+                    if let Some(b) = bias {
+                        acc.copy_from_slice(&b[ic..ic + 8]);
+                    }
+                    for ky in 0..p.k_h {
+                        let iy = iy0 + ky as isize;
+                        if iy < 0 || iy >= p.in_h as isize {
+                            continue;
+                        }
+                        let iy_off = (iy as usize) * p.in_w;
+                        let w_ky_off = ky * p.k_w;
+                        for kx in 0..p.k_w {
+                            let ix = ix0 + kx as isize;
+                            if ix < 0 || ix >= p.in_w as isize {
+                                continue;
+                            }
+                            let in_s = &input[(iy_off + ix as usize) * c + ic..][..8];
+                            let w_s = &weights[(w_ky_off + kx) * c + ic..][..8];
+                            for k in 0..8 {
+                                acc[k] += in_s[k] * w_s[k];
+                            }
+                        }
+                    }
+                    for k in 0..8 {
+                        output[out_base + ic + k] = acc[k].clamp(act_min, act_max);
+                    }
+                    ic += 8;
+                }
+                while ic < c {
+                    let mut acc = bias.map_or(0.0, |b| b[ic]);
+                    for ky in 0..p.k_h {
+                        let iy = iy0 + ky as isize;
+                        if iy < 0 || iy >= p.in_h as isize {
+                            continue;
+                        }
+                        for kx in 0..p.k_w {
+                            let ix = ix0 + kx as isize;
+                            if ix < 0 || ix >= p.in_w as isize {
+                                continue;
+                            }
+                            acc += input[(iy as usize * p.in_w + ix as usize) * c + ic]
+                                * weights[(ky * p.k_w + kx) * c + ic];
+                        }
+                    }
+                    output[out_base + ic] = acc.clamp(act_min, act_max);
+                    ic += 1;
+                }
+            }
+        }
+        return;
+    }
+
     let out_c = p.in_c * p.depth_multiplier;
     for oy in 0..p.out_h {
         let iy0 = (oy * p.stride_h) as isize - p.pad_h as isize;

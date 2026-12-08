@@ -28,9 +28,12 @@ pub mod tflite;
 pub mod vision;
 
 pub use backend::{
-    AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, MlError, NpuDelegate,
-    TensorSpec,
+    AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, LemnosNpuCounters,
+    LemnosNpuDelegate, LemnosNpuInfo, LemnosNpuTransport, LemnosRunJob, LemnosRunStatus, MlError,
+    NpuDelegate, NpuInvokeTiming, TensorSpec,
 };
+#[cfg(feature = "std")]
+pub use backend::{CoralUsbStatus, detect_coral_usb};
 pub use quant::{FixedMultiplier, QuantParams};
 pub use tflite::{EDGETPU_CUSTOM_OP, TfliteInterpreter, TfliteModel};
 pub use vision::{

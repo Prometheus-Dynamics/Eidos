@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use crate::backend::{
     AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, MlError, NpuDelegate,
-    TensorSpec,
+    NpuInvokeTiming, TensorSpec,
 };
 use crate::ops::{
     AddQuantParams, Conv2dParams, DepthwiseConv2dParams, Pool2dParams, avg_pool2d_f32,
@@ -817,10 +817,18 @@ struct PrecomputedOp {
     multipliers: Vec<FixedMultiplier>,
     add_params: Option<AddQuantParams>,
     edgetpu_payload: Option<EdgeTpuDelegatePayload>,
+    /// Pre-converted constant INT8/shifted-U8 weights (empty if dynamic or F32).
+    weights_i8: Vec<i8>,
+    /// Pre-converted constant F32 weights (empty if dynamic or quantized).
+    weights_f32: Vec<f32>,
+    /// Pre-converted constant I32 bias (empty if absent or dynamic).
+    bias_i32: Vec<i32>,
+    /// Pre-converted constant F32 bias (empty if absent or dynamic).
+    bias_f32: Vec<f32>,
 }
 
 /// Pre-allocated typed scratch buffers so [`TfliteInterpreter::run`] executes
-/// every INT8 and F32 operator with **zero heap allocations**.
+/// every INT8, F32, and NPU delegate operator with **zero heap allocations**.
 #[derive(Default)]
 struct RunScratch {
     i8_a: Vec<i8>,
@@ -832,13 +840,16 @@ struct RunScratch {
     f32_bias: Vec<f32>,
     f32_out: Vec<f32>,
     u8_tmp: Vec<u8>,
+    edgetpu_in_bufs: Vec<Vec<u8>>,
+    edgetpu_out_bufs: Vec<Vec<u8>>,
 }
 
 /// Pure-Rust TFLite CPU (and optional EdgeTPU NPU delegate) interpreter.
 ///
-/// Pre-allocates all tensor arenas, scratch buffers, and per-channel
-/// requantization multipliers during [`TfliteInterpreter::new`] so steady-state
-/// [`InferenceBackend::run`] performs **zero heap allocations**.
+/// Pre-allocates all tensor arenas, scratch buffers, constant weight/bias
+/// caches, and per-channel requantization multipliers during
+/// [`TfliteInterpreter::new`] so steady-state [`InferenceBackend::run`]
+/// performs **zero heap allocations**.
 pub struct TfliteInterpreter {
     model: TfliteModel,
     input_specs: Vec<TensorSpec>,
@@ -849,6 +860,7 @@ pub struct TfliteInterpreter {
     ops: Vec<PrecomputedOp>,
     npu_delegate: Option<Box<dyn NpuDelegate>>,
     active_accel: AcceleratorKind,
+    last_npu_timing: NpuInvokeTiming,
 }
 
 fn compute_pad(in_dim: usize, k: usize, stride: usize, dil: usize, kind: PaddingKind) -> usize {
@@ -1256,7 +1268,7 @@ impl TfliteInterpreter {
         }
         // Also ensure f32 scratch fits Quantize/Dequantize conversions when mixed dtypes appear.
         let max_mixed = max_f32_elems.max(max_i8_elems);
-        let scratch = RunScratch {
+        let mut scratch = RunScratch {
             i8_a: Vec::with_capacity(max_i8_elems),
             i8_b: Vec::with_capacity(max_i8_elems),
             i8_out: Vec::with_capacity(max_i8_elems),
@@ -1266,11 +1278,16 @@ impl TfliteInterpreter {
             f32_bias: Vec::with_capacity(max_f32_elems),
             f32_out: Vec::with_capacity(max_mixed),
             u8_tmp: Vec::with_capacity(max_bytes),
+            edgetpu_in_bufs: Vec::new(),
+            edgetpu_out_bufs: Vec::new(),
         };
 
-        // Precompute per-op fixed-point multipliers so `run()` does 0 float/heap setup.
+        // Precompute per-op fixed-point multipliers and constant weights/biases so
+        // `run()` does 0 float/heap setup and never re-decodes constant weights.
         let mut ops = Vec::with_capacity(sg.operators.len());
         let mut uses_npu = false;
+        let mut max_edgetpu_in = 0usize;
+        let mut max_edgetpu_out = 0usize;
         for (op_idx, op) in sg.operators.iter().enumerate() {
             let opcode = model
                 .opcodes
@@ -1279,24 +1296,32 @@ impl TfliteInterpreter {
             let mut multipliers = Vec::new();
             let mut add_params = None;
             let mut edgetpu_payload = None;
+            let mut weights_i8 = Vec::new();
+            let mut weights_f32 = Vec::new();
+            let mut bias_i32 = Vec::new();
+            let mut bias_f32 = Vec::new();
 
             if opcode.custom_code == EDGETPU_CUSTOM_OP {
                 uses_npu = true;
+                let input_tensors: Vec<usize> = op
+                    .inputs
+                    .iter()
+                    .filter(|&&i| i >= 0)
+                    .map(|&i| i as usize)
+                    .collect();
+                let output_tensors: Vec<usize> = op
+                    .outputs
+                    .iter()
+                    .filter(|&&i| i >= 0)
+                    .map(|&i| i as usize)
+                    .collect();
+                max_edgetpu_in = max_edgetpu_in.max(input_tensors.len());
+                max_edgetpu_out = max_edgetpu_out.max(output_tensors.len());
                 edgetpu_payload = Some(EdgeTpuDelegatePayload {
                     subgraph_index: 0,
                     op_index: op_idx,
-                    input_tensors: op
-                        .inputs
-                        .iter()
-                        .filter(|&&i| i >= 0)
-                        .map(|&i| i as usize)
-                        .collect(),
-                    output_tensors: op
-                        .outputs
-                        .iter()
-                        .filter(|&&i| i >= 0)
-                        .map(|&i| i as usize)
-                        .collect(),
+                    input_tensors,
+                    output_tensors,
                     executable_bytes: op.custom_options.clone(),
                 });
             } else if matches!(
@@ -1306,7 +1331,8 @@ impl TfliteInterpreter {
                 && !op.outputs.is_empty()
             {
                 let in_t = &sg.tensors[op.inputs[0] as usize];
-                let w_t = &sg.tensors[op.inputs[1] as usize];
+                let w_idx = op.inputs[1] as usize;
+                let w_t = &sg.tensors[w_idx];
                 let out_t = &sg.tensors[op.outputs[0] as usize];
                 let in_s = in_t.primary_quant().scale;
                 let out_s = out_t.primary_quant().scale;
@@ -1315,6 +1341,35 @@ impl TfliteInterpreter {
                 } else {
                     for &ws in &w_t.scales {
                         multipliers.push(requantize_multiplier(in_s, ws, out_s));
+                    }
+                }
+                let w_is_const = model.buffers.get(w_t.buffer).is_some_and(|b| !b.is_empty());
+                if w_is_const {
+                    match w_t.dtype {
+                        DType::I8 | DType::U8 => {
+                            fill_i8_quant(&arena[w_idx], w_t.dtype, &mut weights_i8);
+                        }
+                        DType::F32 => {
+                            fill_f32_from_bytes(&arena[w_idx], &mut weights_f32);
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(bi) = op
+                    .inputs
+                    .get(2)
+                    .copied()
+                    .filter(|&i| i >= 0)
+                    .map(|i| i as usize)
+                {
+                    let b_t = &sg.tensors[bi];
+                    let b_is_const = model.buffers.get(b_t.buffer).is_some_and(|b| !b.is_empty());
+                    if b_is_const {
+                        match b_t.dtype {
+                            DType::I32 => fill_i32_from_bytes(&arena[bi], &mut bias_i32),
+                            DType::F32 => fill_f32_from_bytes(&arena[bi], &mut bias_f32),
+                            _ => {}
+                        }
                     }
                 }
             } else if matches!(opcode.builtin, BuiltinOp::Add | BuiltinOp::Sub)
@@ -1363,7 +1418,18 @@ impl TfliteInterpreter {
                 multipliers,
                 add_params,
                 edgetpu_payload,
+                weights_i8,
+                weights_f32,
+                bias_i32,
+                bias_f32,
             });
+        }
+
+        if max_edgetpu_in > 0 {
+            scratch.edgetpu_in_bufs = vec![Vec::with_capacity(max_bytes); max_edgetpu_in];
+        }
+        if max_edgetpu_out > 0 {
+            scratch.edgetpu_out_bufs = vec![Vec::with_capacity(max_bytes); max_edgetpu_out];
         }
 
         let active_accel = if uses_npu && npu_delegate.is_some() {
@@ -1381,11 +1447,18 @@ impl TfliteInterpreter {
             ops,
             npu_delegate,
             active_accel,
+            last_npu_timing: NpuInvokeTiming::default(),
         })
     }
 
     pub fn model(&self) -> &TfliteModel {
         &self.model
+    }
+
+    /// Cumulative NPU delegate H2D / invoke / D2H timings from the most recent
+    /// [`InferenceBackend::run`] call (all zeros on pure-CPU models).
+    pub fn last_npu_timing(&self) -> NpuInvokeTiming {
+        self.last_npu_timing
     }
 }
 
@@ -1435,6 +1508,7 @@ impl InferenceBackend for TfliteInterpreter {
     }
 
     fn run(&mut self) -> Result<(), MlError> {
+        self.last_npu_timing = NpuInvokeTiming::default();
         let sg = &self.model.subgraphs[0];
         for pop in &self.ops {
             if let Some(payload) = &pop.edgetpu_payload {
@@ -1443,23 +1517,34 @@ impl InferenceBackend for TfliteInterpreter {
                         "model requires edgetpu-custom-op delegate (Lemnos npu/1)",
                     ));
                 };
-                // Copy inputs out cleanly and collect output slices without aliasing.
-                let in_copies: Vec<Vec<u8>> = payload
-                    .input_tensors
+                let n_in = payload.input_tensors.len();
+                let n_out = payload.output_tensors.len();
+                for (slot, &idx) in payload.input_tensors.iter().enumerate() {
+                    let dst = &mut self.scratch.edgetpu_in_bufs[slot];
+                    dst.clear();
+                    dst.extend_from_slice(&self.arena[idx]);
+                }
+                for (slot, &idx) in payload.output_tensors.iter().enumerate() {
+                    let dst = &mut self.scratch.edgetpu_out_bufs[slot];
+                    dst.clear();
+                    dst.resize(self.arena[idx].len(), 0);
+                }
+                let in_refs: Vec<&[u8]> = self.scratch.edgetpu_in_bufs[..n_in]
                     .iter()
-                    .map(|&idx| self.arena[idx].clone())
+                    .map(Vec::as_slice)
                     .collect();
-                let in_refs: Vec<&[u8]> = in_copies.iter().map(Vec::as_slice).collect();
-                let mut out_copies: Vec<Vec<u8>> = payload
-                    .output_tensors
-                    .iter()
-                    .map(|&idx| vec![0u8; self.arena[idx].len()])
+                let mut out_refs: Vec<&mut [u8]> = self.scratch.edgetpu_out_bufs[..n_out]
+                    .iter_mut()
+                    .map(Vec::as_mut_slice)
                     .collect();
-                let mut out_refs: Vec<&mut [u8]> =
-                    out_copies.iter_mut().map(Vec::as_mut_slice).collect();
                 delegate.invoke(payload, &in_refs, &mut out_refs)?;
-                for (&idx, buf) in payload.output_tensors.iter().zip(out_copies) {
-                    self.arena[idx].copy_from_slice(&buf);
+                let dt = delegate.last_timing();
+                self.last_npu_timing.h2d_ns = self.last_npu_timing.h2d_ns.saturating_add(dt.h2d_ns);
+                self.last_npu_timing.invoke_ns =
+                    self.last_npu_timing.invoke_ns.saturating_add(dt.invoke_ns);
+                self.last_npu_timing.d2h_ns = self.last_npu_timing.d2h_ns.saturating_add(dt.d2h_ns);
+                for (slot, &idx) in payload.output_tensors.iter().enumerate() {
+                    self.arena[idx].copy_from_slice(&self.scratch.edgetpu_out_bufs[slot]);
                 }
                 continue;
             }
@@ -1541,19 +1626,30 @@ impl InferenceBackend for TfliteInterpreter {
                                 in0_t.dtype,
                                 &mut self.scratch.i8_a,
                             );
-                            fill_i8_quant(&self.arena[w_idx], w_t.dtype, &mut self.scratch.i8_b);
-                            let has_bias = if let Some(bi) = b_idx {
-                                fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
-                                true
+                            let w_slice = if !pop.weights_i8.is_empty() {
+                                pop.weights_i8.as_slice()
                             } else {
-                                false
+                                fill_i8_quant(
+                                    &self.arena[w_idx],
+                                    w_t.dtype,
+                                    &mut self.scratch.i8_b,
+                                );
+                                self.scratch.i8_b.as_slice()
+                            };
+                            let b_slice = if !pop.bias_i32.is_empty() {
+                                Some(pop.bias_i32.as_slice())
+                            } else if let Some(bi) = b_idx {
+                                fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
+                                Some(self.scratch.i32_bias.as_slice())
+                            } else {
+                                None
                             };
                             let out_elems = out_t.elem_count();
                             self.scratch.i8_out.resize(out_elems, 0);
                             conv2d_i8(
                                 &self.scratch.i8_a,
-                                &self.scratch.i8_b,
-                                has_bias.then_some(self.scratch.i32_bias.as_slice()),
+                                w_slice,
+                                b_slice,
                                 &pop.multipliers,
                                 &params,
                                 &mut self.scratch.i8_out,
@@ -1566,19 +1662,26 @@ impl InferenceBackend for TfliteInterpreter {
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
-                            fill_f32_from_bytes(&self.arena[w_idx], &mut self.scratch.f32_b);
-                            let has_bias = if let Some(bi) = b_idx {
-                                fill_f32_from_bytes(&self.arena[bi], &mut self.scratch.f32_bias);
-                                true
+                            let w_slice = if !pop.weights_f32.is_empty() {
+                                pop.weights_f32.as_slice()
                             } else {
-                                false
+                                fill_f32_from_bytes(&self.arena[w_idx], &mut self.scratch.f32_b);
+                                self.scratch.f32_b.as_slice()
+                            };
+                            let b_slice = if !pop.bias_f32.is_empty() {
+                                Some(pop.bias_f32.as_slice())
+                            } else if let Some(bi) = b_idx {
+                                fill_f32_from_bytes(&self.arena[bi], &mut self.scratch.f32_bias);
+                                Some(self.scratch.f32_bias.as_slice())
+                            } else {
+                                None
                             };
                             let (fmin, fmax) = act.f32_bounds();
                             self.scratch.f32_out.resize(out_t.elem_count(), 0.0);
                             conv2d_f32(
                                 &self.scratch.f32_a,
-                                &self.scratch.f32_b,
-                                has_bias.then_some(self.scratch.f32_bias.as_slice()),
+                                w_slice,
+                                b_slice,
                                 &params,
                                 fmin,
                                 fmax,
@@ -1648,18 +1751,29 @@ impl InferenceBackend for TfliteInterpreter {
                                 in0_t.dtype,
                                 &mut self.scratch.i8_a,
                             );
-                            fill_i8_quant(&self.arena[w_idx], w_t.dtype, &mut self.scratch.i8_b);
-                            let has_bias = if let Some(bi) = b_idx {
-                                fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
-                                true
+                            let w_slice = if !pop.weights_i8.is_empty() {
+                                pop.weights_i8.as_slice()
                             } else {
-                                false
+                                fill_i8_quant(
+                                    &self.arena[w_idx],
+                                    w_t.dtype,
+                                    &mut self.scratch.i8_b,
+                                );
+                                self.scratch.i8_b.as_slice()
+                            };
+                            let b_slice = if !pop.bias_i32.is_empty() {
+                                Some(pop.bias_i32.as_slice())
+                            } else if let Some(bi) = b_idx {
+                                fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
+                                Some(self.scratch.i32_bias.as_slice())
+                            } else {
+                                None
                             };
                             self.scratch.i8_out.resize(out_t.elem_count(), 0);
                             depthwise_conv2d_i8(
                                 &self.scratch.i8_a,
-                                &self.scratch.i8_b,
-                                has_bias.then_some(self.scratch.i32_bias.as_slice()),
+                                w_slice,
+                                b_slice,
                                 &pop.multipliers,
                                 &params,
                                 &mut self.scratch.i8_out,
@@ -1672,19 +1786,26 @@ impl InferenceBackend for TfliteInterpreter {
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
-                            fill_f32_from_bytes(&self.arena[w_idx], &mut self.scratch.f32_b);
-                            let has_bias = if let Some(bi) = b_idx {
-                                fill_f32_from_bytes(&self.arena[bi], &mut self.scratch.f32_bias);
-                                true
+                            let w_slice = if !pop.weights_f32.is_empty() {
+                                pop.weights_f32.as_slice()
                             } else {
-                                false
+                                fill_f32_from_bytes(&self.arena[w_idx], &mut self.scratch.f32_b);
+                                self.scratch.f32_b.as_slice()
+                            };
+                            let b_slice = if !pop.bias_f32.is_empty() {
+                                Some(pop.bias_f32.as_slice())
+                            } else if let Some(bi) = b_idx {
+                                fill_f32_from_bytes(&self.arena[bi], &mut self.scratch.f32_bias);
+                                Some(self.scratch.f32_bias.as_slice())
+                            } else {
+                                None
                             };
                             let (fmin, fmax) = act.f32_bounds();
                             self.scratch.f32_out.resize(out_t.elem_count(), 0.0);
                             depthwise_conv2d_f32(
                                 &self.scratch.f32_a,
-                                &self.scratch.f32_b,
-                                has_bias.then_some(self.scratch.f32_bias.as_slice()),
+                                w_slice,
+                                b_slice,
                                 &params,
                                 fmin,
                                 fmax,
@@ -1810,12 +1931,23 @@ impl InferenceBackend for TfliteInterpreter {
                                 in0_t.dtype,
                                 &mut self.scratch.i8_a,
                             );
-                            fill_i8_quant(&self.arena[w_idx], w_t.dtype, &mut self.scratch.i8_b);
-                            let has_bias = if let Some(bi) = b_idx {
-                                fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
-                                true
+                            let w_slice = if !pop.weights_i8.is_empty() {
+                                pop.weights_i8.as_slice()
                             } else {
-                                false
+                                fill_i8_quant(
+                                    &self.arena[w_idx],
+                                    w_t.dtype,
+                                    &mut self.scratch.i8_b,
+                                );
+                                self.scratch.i8_b.as_slice()
+                            };
+                            let b_slice = if !pop.bias_i32.is_empty() {
+                                Some(pop.bias_i32.as_slice())
+                            } else if let Some(bi) = b_idx {
+                                fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
+                                Some(self.scratch.i32_bias.as_slice())
+                            } else {
+                                None
                             };
                             let in_q = in0_t.shifted_quant();
                             let w_q = w_t.shifted_quant();
@@ -1824,8 +1956,8 @@ impl InferenceBackend for TfliteInterpreter {
                             self.scratch.i8_out.resize(batches * out_c, 0);
                             fully_connected_i8(
                                 &self.scratch.i8_a,
-                                &self.scratch.i8_b,
-                                has_bias.then_some(self.scratch.i32_bias.as_slice()),
+                                w_slice,
+                                b_slice,
                                 &pop.multipliers,
                                 batches,
                                 in_c,
@@ -1845,19 +1977,26 @@ impl InferenceBackend for TfliteInterpreter {
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
-                            fill_f32_from_bytes(&self.arena[w_idx], &mut self.scratch.f32_b);
-                            let has_bias = if let Some(bi) = b_idx {
-                                fill_f32_from_bytes(&self.arena[bi], &mut self.scratch.f32_bias);
-                                true
+                            let w_slice = if !pop.weights_f32.is_empty() {
+                                pop.weights_f32.as_slice()
                             } else {
-                                false
+                                fill_f32_from_bytes(&self.arena[w_idx], &mut self.scratch.f32_b);
+                                self.scratch.f32_b.as_slice()
+                            };
+                            let b_slice = if !pop.bias_f32.is_empty() {
+                                Some(pop.bias_f32.as_slice())
+                            } else if let Some(bi) = b_idx {
+                                fill_f32_from_bytes(&self.arena[bi], &mut self.scratch.f32_bias);
+                                Some(self.scratch.f32_bias.as_slice())
+                            } else {
+                                None
                             };
                             let (fmin, fmax) = act.f32_bounds();
                             self.scratch.f32_out.resize(batches * out_c, 0.0);
                             fully_connected_f32(
                                 &self.scratch.f32_a,
-                                &self.scratch.f32_b,
-                                has_bias.then_some(self.scratch.f32_bias.as_slice()),
+                                w_slice,
+                                b_slice,
                                 batches,
                                 in_c,
                                 out_c,
