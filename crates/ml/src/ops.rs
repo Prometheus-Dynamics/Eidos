@@ -191,6 +191,12 @@ fn dot_i8_raw(a: &[i8], b: &[i8]) -> i32 {
             return crate::neon::dot_i8_raw_neon(a, b);
         }
     }
+    #[cfg(all(target_arch = "x86_64", feature = "std"))]
+    {
+        if a.len() >= 16 && crate::x86::has_avx2() {
+            return crate::x86::dot_i8_raw_dispatch(a, b);
+        }
+    }
     let mut acc0 = 0i32;
     let mut acc1 = 0i32;
     let mut acc2 = 0i32;
@@ -198,14 +204,14 @@ fn dot_i8_raw(a: &[i8], b: &[i8]) -> i32 {
     let n = a.len();
     let mut i = 0usize;
     while i + 4 <= n {
-        acc0 += i32::from(a[i]) * i32::from(b[i]);
-        acc1 += i32::from(a[i + 1]) * i32::from(b[i + 1]);
-        acc2 += i32::from(a[i + 2]) * i32::from(b[i + 2]);
-        acc3 += i32::from(a[i + 3]) * i32::from(b[i + 3]);
+        acc0 += i32::from(i16::from(a[i]) * i16::from(b[i]));
+        acc1 += i32::from(i16::from(a[i + 1]) * i16::from(b[i + 1]));
+        acc2 += i32::from(i16::from(a[i + 2]) * i16::from(b[i + 2]));
+        acc3 += i32::from(i16::from(a[i + 3]) * i16::from(b[i + 3]));
         i += 4;
     }
     while i < n {
-        acc0 += i32::from(a[i]) * i32::from(b[i]);
+        acc0 += i32::from(i16::from(a[i]) * i16::from(b[i]));
         i += 1;
     }
     acc0 + acc1 + acc2 + acc3
@@ -220,18 +226,25 @@ fn dot_i8_raw_1x4(a: &[i8], b: [&[i8]; 4], out: &mut [i32; 4]) {
             return;
         }
     }
+    #[cfg(all(target_arch = "x86_64", feature = "std"))]
+    {
+        if a.len() >= 16 && crate::x86::has_avx2() {
+            crate::x86::dot_i8_raw_1x4_dispatch(a, b, out);
+            return;
+        }
+    }
     let n = a.len();
-    let (b0, b1, b2, b3) = (b[0], b[1], b[2], b[3]);
+    let (b0, b1, b2, b3) = (&b[0][..n], &b[1][..n], &b[2][..n], &b[3][..n]);
     let mut acc0 = 0i32;
     let mut acc1 = 0i32;
     let mut acc2 = 0i32;
     let mut acc3 = 0i32;
     for k in 0..n {
-        let av = i32::from(a[k]);
-        acc0 += av * i32::from(b0[k]);
-        acc1 += av * i32::from(b1[k]);
-        acc2 += av * i32::from(b2[k]);
-        acc3 += av * i32::from(b3[k]);
+        let av = i16::from(a[k]);
+        acc0 += i32::from(av * i16::from(b0[k]));
+        acc1 += i32::from(av * i16::from(b1[k]));
+        acc2 += i32::from(av * i16::from(b2[k]));
+        acc3 += i32::from(av * i16::from(b3[k]));
     }
     out[0] += acc0;
     out[1] += acc1;
@@ -248,24 +261,33 @@ fn dot_i8_raw_4x4(a: [&[i8]; 4], b: [&[i8]; 4], out: &mut [[i32; 4]; 4]) {
             return;
         }
     }
+    #[cfg(all(target_arch = "x86_64", feature = "std"))]
+    {
+        if a[0].len() >= 16 && crate::x86::has_avx2() {
+            crate::x86::dot_i8_raw_4x4_dispatch(a, b, out);
+            return;
+        }
+    }
     let n = a[0].len();
+    let (a0, a1, a2, a3) = (&a[0][..n], &a[1][..n], &a[2][..n], &a[3][..n]);
+    let (b0, b1, b2, b3) = (&b[0][..n], &b[1][..n], &b[2][..n], &b[3][..n]);
     let mut acc = [[0i32; 4]; 4];
     for k in 0..n {
         let av = [
-            i32::from(a[0][k]),
-            i32::from(a[1][k]),
-            i32::from(a[2][k]),
-            i32::from(a[3][k]),
+            i16::from(a0[k]),
+            i16::from(a1[k]),
+            i16::from(a2[k]),
+            i16::from(a3[k]),
         ];
         let bv = [
-            i32::from(b[0][k]),
-            i32::from(b[1][k]),
-            i32::from(b[2][k]),
-            i32::from(b[3][k]),
+            i16::from(b0[k]),
+            i16::from(b1[k]),
+            i16::from(b2[k]),
+            i16::from(b3[k]),
         ];
         for r in 0..4 {
             for c in 0..4 {
-                acc[r][c] += av[r] * bv[c];
+                acc[r][c] += i32::from(av[r] * bv[c]);
             }
         }
     }
@@ -286,8 +308,9 @@ fn channel_mult(mults: &[FixedMultiplier], oc: usize) -> FixedMultiplier {
 }
 
 /// Zero-allocation INT8 1x1 pointwise convolution (`NHWC`, weights `[out_c, in_c]`).
-/// Uses 4x4 output-channel x pixel register blocking with hoisted weight zero-point
-/// sums and AArch64 NEON widening MACs when `feature = "neon"` is active.
+/// Uses L1-cache-blocked 64-pixel tiles with once-per-pixel hoisted input sums
+/// (`sum_a`) and 4x4 output-channel x pixel register blocking (ARMv8.2 `SDOT` /
+/// NEON widening MACs on AArch64, 16-byte vectorizable chunks on x86/RV32).
 pub fn pointwise_conv2d_i8(
     input: &[i8],
     weights: &[i8],
@@ -303,94 +326,117 @@ pub fn pointwise_conv2d_i8(
     act_max: i8,
     output: &mut [i8],
 ) {
+    const TILE_P: usize = 64;
+    const TILE_OC: usize = 1024;
     let act_min_i = i32::from(act_min);
     let act_max_i = i32::from(act_max);
     let zp_const = (in_c as i32) * in_zp * weight_zp;
 
-    let mut oc = 0usize;
-    while oc + 4 <= out_c {
-        let w = [
-            &weights[oc * in_c..(oc + 1) * in_c],
-            &weights[(oc + 1) * in_c..(oc + 2) * in_c],
-            &weights[(oc + 2) * in_c..(oc + 3) * in_c],
-            &weights[(oc + 3) * in_c..(oc + 4) * in_c],
-        ];
-        let mut base = [0i32; 4];
-        let mut mults = [channel_mult(multipliers, oc); 4];
-        for c in 0..4 {
-            let sum_b = if in_zp != 0 { sum_i8_slice(w[c]) } else { 0 };
-            base[c] = bias.map_or(0, |b| b[oc + c]) - in_zp * sum_b + zp_const;
-            mults[c] = channel_mult(multipliers, oc + c);
+    let mut base_buf = [0i32; TILE_OC];
+    let mut tile_row_adj = [0i32; TILE_P];
+
+    let mut oc_tile_start = 0usize;
+    while oc_tile_start < out_c {
+        let oc_tile_len = (out_c - oc_tile_start).min(TILE_OC);
+        for local_oc in 0..oc_tile_len {
+            let oc = oc_tile_start + local_oc;
+            let w_row = &weights[oc * in_c..(oc + 1) * in_c];
+            let sum_b = if in_zp != 0 { sum_i8_slice(w_row) } else { 0 };
+            base_buf[local_oc] = bias.map_or(0, |b| b[oc]) - in_zp * sum_b + zp_const;
         }
 
-        let mut p = 0usize;
-        while p + 4 <= pixels {
-            let a = [
-                &input[p * in_c..(p + 1) * in_c],
-                &input[(p + 1) * in_c..(p + 2) * in_c],
-                &input[(p + 2) * in_c..(p + 3) * in_c],
-                &input[(p + 3) * in_c..(p + 4) * in_c],
-            ];
-            let mut acc = [[0i32; 4]; 4];
-            dot_i8_raw_4x4(a, w, &mut acc);
-            let sum_a = if weight_zp != 0 {
-                [
-                    sum_i8_slice(a[0]),
-                    sum_i8_slice(a[1]),
-                    sum_i8_slice(a[2]),
-                    sum_i8_slice(a[3]),
-                ]
-            } else {
-                [0; 4]
-            };
-            for r in 0..4 {
-                let row_adj = weight_zp * sum_a[r];
-                let out_off = (p + r) * out_c + oc;
-                for c in 0..4 {
-                    let val = acc[r][c] + base[c] - row_adj;
-                    let scaled = multiply_by_quantized_multiplier(val, mults[c]);
-                    output[out_off + c] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+        let mut p_base = 0usize;
+        while p_base < pixels {
+            let tp = (pixels - p_base).min(TILE_P);
+            if weight_zp != 0 {
+                for i in 0..tp {
+                    let in_row = &input[(p_base + i) * in_c..(p_base + i + 1) * in_c];
+                    tile_row_adj[i] = weight_zp * sum_i8_slice(in_row);
                 }
-            }
-            p += 4;
-        }
-        while p < pixels {
-            let a = &input[p * in_c..(p + 1) * in_c];
-            let mut acc = [0i32; 4];
-            dot_i8_raw_1x4(a, w, &mut acc);
-            let row_adj = if weight_zp != 0 {
-                weight_zp * sum_i8_slice(a)
             } else {
-                0
-            };
-            let out_off = p * out_c + oc;
-            for c in 0..4 {
-                let val = acc[c] + base[c] - row_adj;
-                let scaled = multiply_by_quantized_multiplier(val, mults[c]);
-                output[out_off + c] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+                tile_row_adj[..tp].fill(0);
             }
-            p += 1;
-        }
-        oc += 4;
-    }
 
-    while oc < out_c {
-        let w_row = &weights[oc * in_c..(oc + 1) * in_c];
-        let sum_b = if in_zp != 0 { sum_i8_slice(w_row) } else { 0 };
-        let base = bias.map_or(0, |b| b[oc]) - in_zp * sum_b + zp_const;
-        let mult = channel_mult(multipliers, oc);
-        for p in 0..pixels {
-            let in_row = &input[p * in_c..(p + 1) * in_c];
-            let row_adj = if weight_zp != 0 {
-                weight_zp * sum_i8_slice(in_row)
-            } else {
-                0
-            };
-            let val = dot_i8_raw(in_row, w_row) + base - row_adj;
-            let scaled = multiply_by_quantized_multiplier(val, mult);
-            output[p * out_c + oc] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+            let mut local_oc = 0usize;
+            while local_oc + 4 <= oc_tile_len {
+                let oc = oc_tile_start + local_oc;
+                let w = [
+                    &weights[oc * in_c..(oc + 1) * in_c],
+                    &weights[(oc + 1) * in_c..(oc + 2) * in_c],
+                    &weights[(oc + 2) * in_c..(oc + 3) * in_c],
+                    &weights[(oc + 3) * in_c..(oc + 4) * in_c],
+                ];
+                let base = [
+                    base_buf[local_oc],
+                    base_buf[local_oc + 1],
+                    base_buf[local_oc + 2],
+                    base_buf[local_oc + 3],
+                ];
+                let mults = [
+                    channel_mult(multipliers, oc),
+                    channel_mult(multipliers, oc + 1),
+                    channel_mult(multipliers, oc + 2),
+                    channel_mult(multipliers, oc + 3),
+                ];
+
+                let mut lp = 0usize;
+                while lp + 4 <= tp {
+                    let p = p_base + lp;
+                    let a = [
+                        &input[p * in_c..(p + 1) * in_c],
+                        &input[(p + 1) * in_c..(p + 2) * in_c],
+                        &input[(p + 2) * in_c..(p + 3) * in_c],
+                        &input[(p + 3) * in_c..(p + 4) * in_c],
+                    ];
+                    let mut acc = [[0i32; 4]; 4];
+                    dot_i8_raw_4x4(a, w, &mut acc);
+                    for r in 0..4 {
+                        let row_adj = tile_row_adj[lp + r];
+                        let out_off = (p + r) * out_c + oc;
+                        for c in 0..4 {
+                            let val = acc[r][c] + base[c] - row_adj;
+                            let scaled = multiply_by_quantized_multiplier(val, mults[c]);
+                            output[out_off + c] =
+                                (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+                        }
+                    }
+                    lp += 4;
+                }
+                while lp < tp {
+                    let p = p_base + lp;
+                    let a = &input[p * in_c..(p + 1) * in_c];
+                    let mut acc = [0i32; 4];
+                    dot_i8_raw_1x4(a, w, &mut acc);
+                    let row_adj = tile_row_adj[lp];
+                    let out_off = p * out_c + oc;
+                    for c in 0..4 {
+                        let val = acc[c] + base[c] - row_adj;
+                        let scaled = multiply_by_quantized_multiplier(val, mults[c]);
+                        output[out_off + c] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+                    }
+                    lp += 1;
+                }
+                local_oc += 4;
+            }
+
+            while local_oc < oc_tile_len {
+                let oc = oc_tile_start + local_oc;
+                let w_row = &weights[oc * in_c..(oc + 1) * in_c];
+                let base = base_buf[local_oc];
+                let mult = channel_mult(multipliers, oc);
+                for lp in 0..tp {
+                    let p = p_base + lp;
+                    let in_row = &input[p * in_c..(p + 1) * in_c];
+                    let val = dot_i8_raw(in_row, w_row) + base - tile_row_adj[lp];
+                    let scaled = multiply_by_quantized_multiplier(val, mult);
+                    output[p * out_c + oc] = (scaled + out_zp).clamp(act_min_i, act_max_i) as i8;
+                }
+                local_oc += 1;
+            }
+
+            p_base += tp;
         }
-        oc += 1;
+        oc_tile_start += oc_tile_len;
     }
 }
 
@@ -638,14 +684,89 @@ pub fn depthwise_conv2d_i8(
                 return;
             }
         }
+        #[cfg(all(target_arch = "x86_64", feature = "std"))]
+        {
+            if p.in_c >= 8
+                && p.in_zp.abs() <= 1024
+                && p.weight_zp.abs() <= 1024
+                && crate::x86::has_avx2()
+            {
+                crate::x86::depthwise_conv2d_i8_dm1_dispatch(
+                    input,
+                    weights,
+                    bias,
+                    multipliers,
+                    p,
+                    output,
+                );
+                return;
+            }
+        }
         let c = p.in_c;
         let act_min = i32::from(p.act_min);
         let act_max = i32::from(p.act_max);
+        let in_zp = p.in_zp;
+        let weight_zp = p.weight_zp;
         for oy in 0..p.out_h {
             let iy_origin = (oy * p.stride_h) as isize - p.pad_h as isize;
+            let y_interior_3x3 =
+                p.k_h == 3 && p.k_w == 3 && iy_origin >= 0 && iy_origin + 2 < p.in_h as isize;
             for ox in 0..p.out_w {
                 let ix_origin = (ox * p.stride_w) as isize - p.pad_w as isize;
                 let out_base = (oy * p.out_w + ox) * c;
+
+                if y_interior_3x3 && ix_origin >= 0 && ix_origin + 2 < p.in_w as isize {
+                    let y0 = iy_origin as usize;
+                    let x0 = ix_origin as usize;
+                    let in_taps = [
+                        (y0 * p.in_w + x0) * c,
+                        (y0 * p.in_w + x0 + 1) * c,
+                        (y0 * p.in_w + x0 + 2) * c,
+                        ((y0 + 1) * p.in_w + x0) * c,
+                        ((y0 + 1) * p.in_w + x0 + 1) * c,
+                        ((y0 + 1) * p.in_w + x0 + 2) * c,
+                        ((y0 + 2) * p.in_w + x0) * c,
+                        ((y0 + 2) * p.in_w + x0 + 1) * c,
+                        ((y0 + 2) * p.in_w + x0 + 2) * c,
+                    ];
+                    let mut ic = 0usize;
+                    while ic + 16 <= c {
+                        let mut acc = [0i32; 16];
+                        if let Some(b) = bias {
+                            acc.copy_from_slice(&b[ic..ic + 16]);
+                        }
+                        for (tap, &in_off) in in_taps.iter().enumerate() {
+                            let in_s = &input[in_off + ic..][..16];
+                            let w_s = &weights[tap * c + ic..][..16];
+                            for k in 0..16 {
+                                acc[k] +=
+                                    (i32::from(in_s[k]) - in_zp) * (i32::from(w_s[k]) - weight_zp);
+                            }
+                        }
+                        let dst = &mut output[out_base + ic..][..16];
+                        for k in 0..16 {
+                            let scaled = multiply_by_quantized_multiplier(
+                                acc[k],
+                                channel_mult(multipliers, ic + k),
+                            );
+                            dst[k] = (scaled + p.out_zp).clamp(act_min, act_max) as i8;
+                        }
+                        ic += 16;
+                    }
+                    while ic < c {
+                        let mut acc = bias.map_or(0, |b| b[ic]);
+                        for (tap, &in_off) in in_taps.iter().enumerate() {
+                            acc += (i32::from(input[in_off + ic]) - in_zp)
+                                * (i32::from(weights[tap * c + ic]) - weight_zp);
+                        }
+                        let scaled =
+                            multiply_by_quantized_multiplier(acc, channel_mult(multipliers, ic));
+                        output[out_base + ic] = (scaled + p.out_zp).clamp(act_min, act_max) as i8;
+                        ic += 1;
+                    }
+                    continue;
+                }
+
                 let mut ic = 0usize;
                 while ic + 8 <= c {
                     let mut acc = [0i32; 8];
@@ -667,8 +788,8 @@ pub fn depthwise_conv2d_i8(
                             let in_s = &input[(iy_off + ix as usize) * c + ic..][..8];
                             let w_s = &weights[(w_ky_off + kx) * c + ic..][..8];
                             for k in 0..8 {
-                                acc[k] += (i32::from(in_s[k]) - p.in_zp)
-                                    * (i32::from(w_s[k]) - p.weight_zp);
+                                acc[k] +=
+                                    (i32::from(in_s[k]) - in_zp) * (i32::from(w_s[k]) - weight_zp);
                             }
                         }
                     }
@@ -696,8 +817,8 @@ pub fn depthwise_conv2d_i8(
                                 continue;
                             }
                             let in_v =
-                                i32::from(input[(iy * p.in_w + ix as usize) * c + ic]) - p.in_zp;
-                            let w_v = i32::from(weights[(ky * p.k_w + kx) * c + ic]) - p.weight_zp;
+                                i32::from(input[(iy * p.in_w + ix as usize) * c + ic]) - in_zp;
+                            let w_v = i32::from(weights[(ky * p.k_w + kx) * c + ic]) - weight_zp;
                             acc += in_v * w_v;
                         }
                     }
@@ -816,43 +937,66 @@ pub fn max_pool2d_i8(input: &[i8], p: &Pool2dParams, output: &mut [i8]) {
     }
 }
 
-/// Zero-allocation INT8 2D average pooling (`NHWC`).
+/// Zero-allocation INT8 2D average pooling (`NHWC`, contiguous channel blocks).
 pub fn avg_pool2d_i8(input: &[i8], p: &Pool2dParams, output: &mut [i8]) {
     let act_min = i32::from(p.act_min);
     let act_max = i32::from(p.act_max);
+    let ch = p.channels;
     for oy in 0..p.out_h {
         let iy0 = (oy * p.stride_h) as isize - p.pad_h as isize;
+        let y_lo = iy0.max(0) as usize;
+        let y_hi = (iy0 + p.k_h as isize).min(p.in_h as isize).max(0) as usize;
         for ox in 0..p.out_w {
             let ix0 = (ox * p.stride_w) as isize - p.pad_w as isize;
-            let out_base = (oy * p.out_w + ox) * p.channels;
-            for c in 0..p.channels {
-                let mut sum = 0i32;
-                let mut count = 0i32;
-                for ky in 0..p.k_h {
-                    let iy = iy0 + ky as isize;
-                    if iy < 0 || iy >= p.in_h as isize {
-                        continue;
-                    }
-                    for kx in 0..p.k_w {
-                        let ix = ix0 + kx as isize;
-                        if ix < 0 || ix >= p.in_w as isize {
-                            continue;
+            let x_lo = ix0.max(0) as usize;
+            let x_hi = (ix0 + p.k_w as isize).min(p.in_w as isize).max(0) as usize;
+            let count = ((y_hi - y_lo) * (x_hi - x_lo)) as i32;
+            let out_base = (oy * p.out_w + ox) * ch;
+            if count == 0 {
+                let zero = 0i32.clamp(act_min, act_max) as i8;
+                output[out_base..out_base + ch].fill(zero);
+                continue;
+            }
+            let half = count / 2;
+            let mut c = 0usize;
+            while c + 16 <= ch {
+                let mut sums = [0i32; 16];
+                for iy in y_lo..y_hi {
+                    let row_off = iy * p.in_w;
+                    for ix in x_lo..x_hi {
+                        let s = &input[(row_off + ix) * ch + c..][..16];
+                        for k in 0..16 {
+                            sums[k] += i32::from(s[k]);
                         }
-                        sum +=
-                            i32::from(input[(iy as usize * p.in_w + ix as usize) * p.channels + c]);
-                        count += 1;
                     }
                 }
-                let avg = if count > 0 {
-                    if sum >= 0 {
-                        (sum + count / 2) / count
+                let dst = &mut output[out_base + c..][..16];
+                for k in 0..16 {
+                    let s = sums[k];
+                    let avg = if s >= 0 {
+                        (s + half) / count
                     } else {
-                        (sum - count / 2) / count
+                        (s - half) / count
+                    };
+                    dst[k] = avg.clamp(act_min, act_max) as i8;
+                }
+                c += 16;
+            }
+            while c < ch {
+                let mut sum = 0i32;
+                for iy in y_lo..y_hi {
+                    let row_off = iy * p.in_w;
+                    for ix in x_lo..x_hi {
+                        sum += i32::from(input[(row_off + ix) * ch + c]);
                     }
+                }
+                let avg = if sum >= 0 {
+                    (sum + half) / count
                 } else {
-                    0
+                    (sum - half) / count
                 };
                 output[out_base + c] = avg.clamp(act_min, act_max) as i8;
+                c += 1;
             }
         }
     }

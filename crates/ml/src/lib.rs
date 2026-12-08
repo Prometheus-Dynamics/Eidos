@@ -26,6 +26,8 @@ pub mod ops;
 pub mod quant;
 pub mod tflite;
 pub mod vision;
+#[cfg(all(target_arch = "x86_64", feature = "std"))]
+mod x86;
 
 pub use backend::{
     AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, LemnosNpuCounters,

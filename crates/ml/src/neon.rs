@@ -9,10 +9,142 @@
 #![allow(unsafe_code)]
 
 use core::arch::aarch64::{
-    vaddlvq_s16, vaddvq_f32, vaddvq_s32, vdupq_n_f32, vdupq_n_s16, vdupq_n_s32, vfmaq_f32,
-    vget_high_s8, vget_high_s16, vget_low_s8, vget_low_s16, vld1_s8, vld1q_f32, vld1q_s8,
-    vmlal_s16, vmovl_s8, vmull_s8, vpadalq_s16, vst1q_f32, vst1q_s32, vsubq_s16,
+    vaddlvq_s16, vaddvq_f32, vaddvq_s32, vdotq_s32, vdupq_n_f32, vdupq_n_s16, vdupq_n_s32,
+    vfmaq_f32, vget_high_s8, vget_high_s16, vget_low_s8, vget_low_s16, vld1_s8, vld1q_f32,
+    vld1q_s8, vmlal_s16, vmovl_s8, vmull_s8, vpadalq_s16, vst1q_f32, vst1q_s32, vsubq_s16,
 };
+
+#[inline(always)]
+fn has_dotprod() -> bool {
+    #[cfg(target_feature = "dotprod")]
+    {
+        true
+    }
+    #[cfg(all(not(target_feature = "dotprod"), feature = "std"))]
+    {
+        std::arch::is_aarch64_feature_detected!("dotprod")
+    }
+    #[cfg(all(not(target_feature = "dotprod"), not(feature = "std")))]
+    {
+        false
+    }
+}
+
+#[target_feature(enable = "dotprod")]
+unsafe fn dot_i8_raw_sdot(a: &[i8], b: &[i8]) -> i32 {
+    let n = a.len();
+    let chunks = n / 16;
+    // SAFETY: `chunks * 16 <= n = a.len() = b.len()`.
+    let mut total = unsafe {
+        let mut acc = vdupq_n_s32(0);
+        let pa = a.as_ptr();
+        let pb = b.as_ptr();
+        for c in 0..chunks {
+            let va = vld1q_s8(pa.add(c * 16));
+            let vb = vld1q_s8(pb.add(c * 16));
+            acc = vdotq_s32(acc, va, vb);
+        }
+        vaddvq_s32(acc)
+    };
+    for i in (chunks * 16)..n {
+        total += i32::from(a[i]) * i32::from(b[i]);
+    }
+    total
+}
+
+#[target_feature(enable = "dotprod")]
+unsafe fn dot_i8_raw_1x4_sdot(a: &[i8], b: [&[i8]; 4], out: &mut [i32; 4]) {
+    let n = a.len();
+    let chunks = n / 16;
+    // SAFETY: all 5 slices have length `n >= chunks * 16`.
+    unsafe {
+        let mut acc0 = vdupq_n_s32(0);
+        let mut acc1 = vdupq_n_s32(0);
+        let mut acc2 = vdupq_n_s32(0);
+        let mut acc3 = vdupq_n_s32(0);
+        let pa = a.as_ptr();
+        let pb0 = b[0].as_ptr();
+        let pb1 = b[1].as_ptr();
+        let pb2 = b[2].as_ptr();
+        let pb3 = b[3].as_ptr();
+        for k in 0..chunks {
+            let off = k * 16;
+            let va = vld1q_s8(pa.add(off));
+            acc0 = vdotq_s32(acc0, va, vld1q_s8(pb0.add(off)));
+            acc1 = vdotq_s32(acc1, va, vld1q_s8(pb1.add(off)));
+            acc2 = vdotq_s32(acc2, va, vld1q_s8(pb2.add(off)));
+            acc3 = vdotq_s32(acc3, va, vld1q_s8(pb3.add(off)));
+        }
+        out[0] += vaddvq_s32(acc0);
+        out[1] += vaddvq_s32(acc1);
+        out[2] += vaddvq_s32(acc2);
+        out[3] += vaddvq_s32(acc3);
+    }
+    for i in (chunks * 16)..n {
+        let av = i32::from(a[i]);
+        out[0] += av * i32::from(b[0][i]);
+        out[1] += av * i32::from(b[1][i]);
+        out[2] += av * i32::from(b[2][i]);
+        out[3] += av * i32::from(b[3][i]);
+    }
+}
+
+#[target_feature(enable = "dotprod")]
+unsafe fn dot_i8_raw_4x4_sdot(a: [&[i8]; 4], b: [&[i8]; 4], out: &mut [[i32; 4]; 4]) {
+    let n = a[0].len();
+    let chunks = n / 16;
+    // SAFETY: all 8 slices have length `n >= chunks * 16`.
+    unsafe {
+        let zero = vdupq_n_s32(0);
+        let mut acc = [[zero; 4]; 4];
+        let pa = [a[0].as_ptr(), a[1].as_ptr(), a[2].as_ptr(), a[3].as_ptr()];
+        let pb = [b[0].as_ptr(), b[1].as_ptr(), b[2].as_ptr(), b[3].as_ptr()];
+        for k in 0..chunks {
+            let off = k * 16;
+            let va = [
+                vld1q_s8(pa[0].add(off)),
+                vld1q_s8(pa[1].add(off)),
+                vld1q_s8(pa[2].add(off)),
+                vld1q_s8(pa[3].add(off)),
+            ];
+            let vb = [
+                vld1q_s8(pb[0].add(off)),
+                vld1q_s8(pb[1].add(off)),
+                vld1q_s8(pb[2].add(off)),
+                vld1q_s8(pb[3].add(off)),
+            ];
+            for r in 0..4 {
+                for c in 0..4 {
+                    acc[r][c] = vdotq_s32(acc[r][c], va[r], vb[c]);
+                }
+            }
+        }
+        for r in 0..4 {
+            for c in 0..4 {
+                out[r][c] += vaddvq_s32(acc[r][c]);
+            }
+        }
+    }
+    for i in (chunks * 16)..n {
+        let av = [
+            i32::from(a[0][i]),
+            i32::from(a[1][i]),
+            i32::from(a[2][i]),
+            i32::from(a[3][i]),
+        ];
+        let bv = [
+            i32::from(b[0][i]),
+            i32::from(b[1][i]),
+            i32::from(b[2][i]),
+            i32::from(b[3][i]),
+        ];
+        for r in 0..4 {
+            for c in 0..4 {
+                out[r][c] += av[r] * bv[c];
+            }
+        }
+    }
+}
 
 use crate::ops::DepthwiseConv2dParams;
 use crate::quant::{FixedMultiplier, multiply_by_quantized_multiplier};
@@ -56,9 +188,14 @@ pub(crate) fn dot_i8_offset_neon(a: &[i8], b: &[i8], a_zp: i32, b_zp: i32) -> i3
     total
 }
 
-/// Pure raw INT8 dot product `sum_k a[k] * b[k]` using NEON widening MACs.
+/// Pure raw INT8 dot product `sum_k a[k] * b[k]` using ARMv8.2 `SDOT` when
+/// available, or baseline NEON widening MACs (`vmull_s8` + `vpadalq_s16`).
 #[inline]
 pub(crate) fn dot_i8_raw_neon(a: &[i8], b: &[i8]) -> i32 {
+    if has_dotprod() {
+        // SAFETY: guarded by `has_dotprod()`.
+        return unsafe { dot_i8_raw_sdot(a, b) };
+    }
     let n = a.len();
     let chunks = n / 16;
     // SAFETY: `chunks * 16 <= n = a.len() = b.len()`.
@@ -88,6 +225,13 @@ pub(crate) fn dot_i8_raw_1x4_neon(a: &[i8], b: [&[i8]; 4], out: &mut [i32; 4]) {
     debug_assert_eq!(b[1].len(), n);
     debug_assert_eq!(b[2].len(), n);
     debug_assert_eq!(b[3].len(), n);
+    if has_dotprod() {
+        // SAFETY: guarded by `has_dotprod()`.
+        unsafe {
+            dot_i8_raw_1x4_sdot(a, b, out);
+        }
+        return;
+    }
     let chunks = n / 16;
     // SAFETY: all 5 slices have length `n >= chunks * 16`.
     unsafe {
@@ -134,8 +278,9 @@ pub(crate) fn dot_i8_raw_1x4_neon(a: &[i8], b: [&[i8]; 4], out: &mut [i32; 4]) {
 
 /// 4x4 register-blocked raw INT8 dot product accumulating `a[r] . b[c]` into `out[r][c]`.
 ///
-/// Cuts input & weight memory bandwidth by 4x and keeps all 16 accumulators
-/// live in NEON registers (24 of 32 AArch64 vector registers).
+/// Uses ARMv8.2 hardware `SDOT` (`vdotq_s32`) when detected (4x throughput on
+/// Cortex-A76 / RK3588 / Pi 5), or baseline NEON widening MACs (`vmull_s8` +
+/// `vpadalq_s16`). Keeps all 16 accumulators live in NEON registers.
 #[inline]
 pub(crate) fn dot_i8_raw_4x4_neon(a: [&[i8]; 4], b: [&[i8]; 4], out: &mut [[i32; 4]; 4]) {
     let n = a[0].len();
@@ -146,6 +291,13 @@ pub(crate) fn dot_i8_raw_4x4_neon(a: [&[i8]; 4], b: [&[i8]; 4], out: &mut [[i32;
     debug_assert_eq!(b[1].len(), n);
     debug_assert_eq!(b[2].len(), n);
     debug_assert_eq!(b[3].len(), n);
+    if has_dotprod() {
+        // SAFETY: guarded by `has_dotprod()`.
+        unsafe {
+            dot_i8_raw_4x4_sdot(a, b, out);
+        }
+        return;
+    }
     let chunks = n / 16;
     // SAFETY: all 8 slices have length `n >= chunks * 16`.
     unsafe {

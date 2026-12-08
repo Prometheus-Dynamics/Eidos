@@ -213,6 +213,118 @@ pub fn letterbox_frame_ref_to_rgb_u8(
     let dw = dst_w as usize;
     let dh = dst_h as usize;
 
+    // Precompute source X index LUT once (stack `[u32; 1024]`) and hoist the
+    // pixel format dispatch outside the `(y, x)` inner loop.
+    if dw <= 1024 {
+        let mut sx_lut = [u32::MAX; 1024];
+        let mut x_start = dw;
+        let mut x_end = 0usize;
+        for (x, slot) in sx_lut[..dw].iter_mut().enumerate() {
+            let sx_f = (x as f32 + 0.5 - tf.pad_x) * inv_scale - 0.5;
+            if sx_f >= -0.5 && sx_f < sw as f32 {
+                *slot = (sx_f.max(0.0) as usize).min(sw.saturating_sub(1)) as u32;
+                if x_start == dw {
+                    x_start = x;
+                }
+                x_end = x + 1;
+            }
+        }
+        let sx_valid = &sx_lut[x_start..x_end];
+        for y in 0..dh {
+            let dst_row = &mut dst_rgb[y * dw * 3..(y + 1) * dw * 3];
+            let sy_f = (y as f32 + 0.5 - tf.pad_y) * inv_scale - 0.5;
+            if sy_f < -0.5 || sy_f >= sh as f32 {
+                dst_row.fill(pad_value);
+                continue;
+            }
+            if x_start > 0 {
+                dst_row[..x_start * 3].fill(pad_value);
+            }
+            if x_end < dw {
+                dst_row[x_end * 3..].fill(pad_value);
+            }
+            let sy = (sy_f.max(0.0) as usize).min(sh.saturating_sub(1));
+            let row_off = sy * stride;
+            let dst_mid = &mut dst_row[x_start * 3..x_end * 3];
+            match code {
+                FourCc::RG24 | FourCc::RGB3 => {
+                    for (i, &sx_u) in sx_valid.iter().enumerate() {
+                        let o = row_off + (sx_u as usize) * 3;
+                        let d = i * 3;
+                        dst_mid[d] = data[o];
+                        dst_mid[d + 1] = data[o + 1];
+                        dst_mid[d + 2] = data[o + 2];
+                    }
+                }
+                FourCc::BGR3 => {
+                    for (i, &sx_u) in sx_valid.iter().enumerate() {
+                        let o = row_off + (sx_u as usize) * 3;
+                        let d = i * 3;
+                        dst_mid[d] = data[o + 2];
+                        dst_mid[d + 1] = data[o + 1];
+                        dst_mid[d + 2] = data[o];
+                    }
+                }
+                FourCc::RGBA => {
+                    for (i, &sx_u) in sx_valid.iter().enumerate() {
+                        let o = row_off + (sx_u as usize) * 4;
+                        let d = i * 3;
+                        dst_mid[d] = data[o];
+                        dst_mid[d + 1] = data[o + 1];
+                        dst_mid[d + 2] = data[o + 2];
+                    }
+                }
+                FourCc::BGRA => {
+                    for (i, &sx_u) in sx_valid.iter().enumerate() {
+                        let o = row_off + (sx_u as usize) * 4;
+                        let d = i * 3;
+                        dst_mid[d] = data[o + 2];
+                        dst_mid[d + 1] = data[o + 1];
+                        dst_mid[d + 2] = data[o];
+                    }
+                }
+                FourCc::YUYV => {
+                    for (i, &sx_u) in sx_valid.iter().enumerate() {
+                        let sx = sx_u as usize;
+                        let pair = row_off + (sx & !1) * 2;
+                        let yv = i32::from(data[row_off + sx * 2]);
+                        let u = i32::from(data[pair + 1]) - 128;
+                        let v = i32::from(data[pair + 3]) - 128;
+                        let [r, g, b] = yuv_to_rgb(yv, u, v);
+                        let d = i * 3;
+                        dst_mid[d] = r;
+                        dst_mid[d + 1] = g;
+                        dst_mid[d + 2] = b;
+                    }
+                }
+                FourCc::UYVY => {
+                    for (i, &sx_u) in sx_valid.iter().enumerate() {
+                        let sx = sx_u as usize;
+                        let pair = row_off + (sx & !1) * 2;
+                        let u = i32::from(data[pair]) - 128;
+                        let v = i32::from(data[pair + 2]) - 128;
+                        let yv = i32::from(data[row_off + sx * 2 + 1]);
+                        let [r, g, b] = yuv_to_rgb(yv, u, v);
+                        let d = i * 3;
+                        dst_mid[d] = r;
+                        dst_mid[d + 1] = g;
+                        dst_mid[d + 2] = b;
+                    }
+                }
+                _ => {
+                    for (i, &sx_u) in sx_valid.iter().enumerate() {
+                        let luma = data[row_off + sx_u as usize];
+                        let d = i * 3;
+                        dst_mid[d] = luma;
+                        dst_mid[d + 1] = luma;
+                        dst_mid[d + 2] = luma;
+                    }
+                }
+            }
+        }
+        return Ok(tf);
+    }
+
     for y in 0..dh {
         let sy_f = (y as f32 + 0.5 - tf.pad_y) * inv_scale - 0.5;
         let inside_y = sy_f >= -0.5 && sy_f < sh as f32;
