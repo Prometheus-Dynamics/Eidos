@@ -101,11 +101,11 @@ portable-atomic = { version = "1.15.0", default-features = false, features = ["f
 portable-atomic-util = { version = "0.2.8", default-features = false, features = ["alloc"] }
 rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.157"
 # Spin locks and once-cells for builds without std (eidos_core::sync).
 spin = { version = "0.12", default-features = false, features = ["spin_mutex", "once"] }
-sha2 = "0.11.0"
-smallvec = "1.16.2"
+sha2 = "0.11.3"
+smallvec = "1.16.6"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # Styx `next` leaf crates, locked by commit (93bf8599).
 styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f", default-features = false }
@@ -116,7 +116,7 @@ styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "9
 styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f", default-features = false }
 styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
-trybuild = "1.0.121"
+trybuild = "1.0.126"
 wide = { version = "=1.7.1", default-features = false }
 
 # Debug and test builds: dependencies optimized, line tables only (readable
