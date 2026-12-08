@@ -903,10 +903,19 @@ pub fn classify(
             reason: "classify inference failed",
         })?;
         unpack_output_to_f32(loaded)?;
-        // Apply softmax only if output values are unnormalized logits (outside [0, 1] or sum != 1).
+        // Apply softmax only if the model does not already end in Softmax and
+        // its outputs are unnormalized logits rather than probabilities.
+        let model_has_softmax = loaded
+            .interp
+            .model()
+            .subgraphs
+            .first()
+            .and_then(|sg| sg.operators.last())
+            .and_then(|op| loaded.interp.model().opcodes.get(op.opcode_index))
+            .is_some_and(|oc| oc.builtin == eidos_ml::tflite::BuiltinOp::Softmax);
         let sum: f32 = loaded.out_f32.iter().copied().sum();
         let all_prob = loaded.out_f32.iter().all(|&v| (0.0..=1.0).contains(&v));
-        let apply_softmax = !(all_prob && (sum - 1.0).abs() < 0.05);
+        let apply_softmax = !model_has_softmax && !(all_prob && (0.5..=1.5).contains(&sum));
         decode_topk_f32_into(
             &loaded.out_f32,
             config.top_k.max(1) as usize,

@@ -15,13 +15,14 @@ use crate::backend::{
     TensorSpec,
 };
 use crate::ops::{
-    AddQuantParams, Conv2dParams, DepthwiseConv2dParams, Pool2dParams, add_f32, add_i8,
-    avg_pool2d_f32, avg_pool2d_i8, conv2d_f32, conv2d_i8, depthwise_conv2d_f32,
-    depthwise_conv2d_i8, fully_connected_f32, fully_connected_i8, max_pool2d_f32, max_pool2d_i8,
-    relu_i8, relu6_i8, softmax_f32, softmax_i8,
+    AddQuantParams, Conv2dParams, DepthwiseConv2dParams, Pool2dParams, avg_pool2d_f32,
+    avg_pool2d_i8, conv2d_f32, conv2d_i8, depthwise_conv2d_f32, depthwise_conv2d_i8,
+    fully_connected_f32, fully_connected_i8, max_pool2d_f32, max_pool2d_i8, relu_i8, relu6_i8,
+    softmax_f32,
 };
 use crate::quant::{
-    FixedMultiplier, QuantParams, quantize_multiplier, requantize_multiplier, sigmoid_f32,
+    FixedMultiplier, QuantParams, exp_f32, multiply_by_quantized_multiplier, quantize_multiplier,
+    requantize_multiplier, sigmoid_f32,
 };
 
 /// Custom opcode name used by Coral EdgeTPU-compiled `.tflite` models.
@@ -236,6 +237,13 @@ impl<'a> FbTable<'a> {
         }
     }
 
+    fn bool_field(&self, slot: usize, default: bool) -> Result<bool, MlError> {
+        match self.field_pos(slot) {
+            Some(p) => Ok(self.buf.u8_at(p)? != 0),
+            None => Ok(default),
+        }
+    }
+
     fn table_field(&self, slot: usize) -> Result<Option<FbTable<'a>>, MlError> {
         match self.field_pos(slot) {
             Some(p) => {
@@ -259,15 +267,28 @@ pub enum BuiltinOp {
     Concatenation,
     Conv2d,
     DepthwiseConv2d,
+    Dequantize,
     FullyConnected,
     Logistic,
     MaxPool2d,
+    Mul,
     Relu,
     Relu6,
     Reshape,
     Softmax,
     Custom,
-    Dequantize,
+    Pad,
+    Transpose,
+    Mean,
+    Sub,
+    Squeeze,
+    StridedSlice,
+    Split,
+    PadV2,
+    Slice,
+    ResizeNearestNeighbor,
+    LeakyRelu,
+    SplitV,
     Quantize,
     Unknown(i32),
 }
@@ -280,15 +301,28 @@ impl BuiltinOp {
             2 => Self::Concatenation,
             3 => Self::Conv2d,
             4 => Self::DepthwiseConv2d,
+            6 => Self::Dequantize,
             9 => Self::FullyConnected,
             14 => Self::Logistic,
             17 => Self::MaxPool2d,
+            18 => Self::Mul,
             19 => Self::Relu,
             21 => Self::Relu6,
             22 => Self::Reshape,
             25 => Self::Softmax,
             32 => Self::Custom,
-            108 => Self::Dequantize,
+            34 => Self::Pad,
+            39 => Self::Transpose,
+            40 => Self::Mean,
+            41 => Self::Sub,
+            43 => Self::Squeeze,
+            45 => Self::StridedSlice,
+            49 => Self::Split,
+            60 => Self::PadV2,
+            65 => Self::Slice,
+            97 => Self::ResizeNearestNeighbor,
+            98 => Self::LeakyRelu,
+            102 => Self::SplitV,
             114 => Self::Quantize,
             other => Self::Unknown(other),
         }
@@ -368,6 +402,18 @@ impl TfliteTensor {
         }
     }
 
+    /// Returns quantization params in the signed `i8` domain (`zp - 128` for
+    /// `DType::U8`, unchanged for `DType::I8`).
+    #[inline]
+    pub fn shifted_quant(&self) -> QuantParams {
+        let q = self.primary_quant();
+        if self.dtype == DType::U8 {
+            q.u8_as_shifted_i8()
+        } else {
+            q
+        }
+    }
+
     pub fn to_spec(&self) -> TensorSpec {
         TensorSpec {
             name: self.name.clone(),
@@ -407,6 +453,30 @@ pub enum OpOptions {
     ActivationOnly(FusedActivation),
     Softmax {
         beta: f32,
+    },
+    Concatenation {
+        axis: i32,
+        activation: FusedActivation,
+    },
+    StridedSlice {
+        begin_mask: i32,
+        end_mask: i32,
+        ellipsis_mask: i32,
+        new_axis_mask: i32,
+        shrink_axis_mask: i32,
+    },
+    ResizeNearestNeighbor {
+        align_corners: bool,
+        half_pixel_centers: bool,
+    },
+    LeakyRelu {
+        alpha: f32,
+    },
+    Reducer {
+        keep_dims: bool,
+    },
+    Split {
+        num_splits: i32,
     },
 }
 
@@ -613,7 +683,7 @@ impl TfliteModel {
                                 depth_multiplier: ot.i32_field(3, 1)?.max(1) as usize,
                                 activation: FusedActivation::from_u8(ot.u8_field(4, 0)?),
                             },
-                            (4, Some(ot)) => OpOptions::Pool2d {
+                            (4 | 5, Some(ot)) => OpOptions::Pool2d {
                                 padding: if ot.u8_field(0, 0)? == 1 {
                                     PaddingKind::Valid
                                 } else {
@@ -628,9 +698,33 @@ impl TfliteModel {
                             (9, Some(ot)) => OpOptions::Softmax {
                                 beta: ot.f32_field(0, 1.0)?,
                             },
-                            (15 | 17, Some(ot)) => OpOptions::ActivationOnly(
+                            (10, Some(ot)) => OpOptions::Concatenation {
+                                axis: ot.i32_field(0, 0)?,
+                                activation: FusedActivation::from_u8(ot.u8_field(1, 0)?),
+                            },
+                            (11 | 15 | 21 | 28, Some(ot)) => OpOptions::ActivationOnly(
                                 FusedActivation::from_u8(ot.u8_field(0, 0)?),
                             ),
+                            (32, Some(ot)) => OpOptions::StridedSlice {
+                                begin_mask: ot.i32_field(0, 0)?,
+                                end_mask: ot.i32_field(1, 0)?,
+                                ellipsis_mask: ot.i32_field(2, 0)?,
+                                new_axis_mask: ot.i32_field(3, 0)?,
+                                shrink_axis_mask: ot.i32_field(4, 0)?,
+                            },
+                            (34, Some(ot)) => OpOptions::Reducer {
+                                keep_dims: ot.bool_field(0, false)?,
+                            },
+                            (36 | 79, Some(ot)) => OpOptions::Split {
+                                num_splits: ot.i32_field(0, 1)?,
+                            },
+                            (74, Some(ot)) => OpOptions::ResizeNearestNeighbor {
+                                align_corners: ot.bool_field(0, false)?,
+                                half_pixel_centers: ot.bool_field(1, false)?,
+                            },
+                            (75, Some(ot)) => OpOptions::LeakyRelu {
+                                alpha: ot.f32_field(0, 0.2)?,
+                            },
                             _ => OpOptions::None,
                         };
                         let custom_options = match op_tbl.field_pos(5) {
@@ -769,11 +863,309 @@ fn compute_pad(in_dim: usize, k: usize, stride: usize, dil: usize, kind: Padding
     }
 }
 
+/// Loads `I8` or `U8` arena bytes into `i8` scratch (`U8` is shifted by `^ 0x80`
+/// so `(u - zp_u) == (s - (zp_u - 128))` holds identically for all INT8 kernels).
 #[inline]
-fn fill_i8_from_bytes(bytes: &[u8], dst: &mut Vec<i8>) {
+fn fill_i8_quant(bytes: &[u8], dtype: DType, dst: &mut Vec<i8>) {
     dst.clear();
-    for &b in bytes {
-        dst.push(b as i8);
+    if dtype == DType::U8 {
+        for &b in bytes {
+            dst.push((b ^ 0x80) as i8);
+        }
+    } else {
+        for &b in bytes {
+            dst.push(b as i8);
+        }
+    }
+}
+
+/// Writes `i8` scratch back into an `I8` or `U8` arena buffer (`U8` unshifted by `^ 0x80`).
+#[inline]
+fn write_i8_quant(src: &[i8], dtype: DType, dst: &mut [u8]) {
+    if dtype == DType::U8 {
+        for (&s, d) in src.iter().zip(dst.iter_mut()) {
+            *d = (s as u8) ^ 0x80;
+        }
+    } else {
+        for (&s, d) in src.iter().zip(dst.iter_mut()) {
+            *d = s as u8;
+        }
+    }
+}
+
+#[inline]
+fn read_i32_stack(bytes: &[u8], out: &mut [i32]) -> usize {
+    let mut n = 0;
+    for c in bytes.chunks_exact(4) {
+        if n >= out.len() {
+            break;
+        }
+        out[n] = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        n += 1;
+    }
+    n
+}
+
+#[inline]
+fn build_unary_lut_q(
+    in_dtype: DType,
+    in_q: QuantParams,
+    out_dtype: DType,
+    out_q: QuantParams,
+    f: impl Fn(f32) -> f32,
+) -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    for (raw, slot) in lut.iter_mut().enumerate() {
+        let x = if in_dtype == DType::U8 {
+            in_q.dequantize_u8(raw as u8)
+        } else {
+            in_q.dequantize_i8(raw as u8 as i8)
+        };
+        let y = f(x);
+        *slot = if out_dtype == DType::U8 {
+            out_q.quantize_u8(y)
+        } else {
+            out_q.quantize_i8(y) as u8
+        };
+    }
+    lut
+}
+
+fn broadcast_strides(shape: &[usize], out_rank: usize) -> [usize; 8] {
+    let mut strides = [0usize; 8];
+    let rank = shape.len().min(out_rank);
+    let mut s = 1usize;
+    for k in 0..rank {
+        let dim = shape[shape.len() - 1 - k];
+        let out_axis = out_rank - 1 - k;
+        strides[out_axis] = if dim > 1 { s } else { 0 };
+        s *= dim.max(1);
+    }
+    strides
+}
+
+fn contiguous_strides(shape: &[usize]) -> [usize; 8] {
+    let mut strides = [0usize; 8];
+    let mut s = 1usize;
+    for k in (0..shape.len().min(8)).rev() {
+        strides[k] = s;
+        s *= shape[k].max(1);
+    }
+    strides
+}
+
+#[derive(Clone, Copy)]
+enum BinaryKind {
+    Add,
+    Sub,
+    Mul,
+}
+
+fn exec_binary_i8(
+    kind: BinaryKind,
+    a: &[i8],
+    a_shape: &[usize],
+    b: &[i8],
+    b_shape: &[usize],
+    out_shape: &[usize],
+    add_p: Option<AddQuantParams>,
+    mul_p: Option<(i32, i32, i32, FixedMultiplier, i8, i8)>,
+    out: &mut [i8],
+) -> Result<(), MlError> {
+    let eval = |va: i8, vb: i8| -> i8 {
+        match kind {
+            BinaryKind::Add | BinaryKind::Sub => {
+                let p = add_p.unwrap();
+                let shift = u32::from(p.left_shift.min(20));
+                let shifted_a = (i32::from(va) - p.a_zp) << shift;
+                let shifted_b = (i32::from(vb) - p.b_zp) << shift;
+                let scaled_a = multiply_by_quantized_multiplier(shifted_a, p.a_mult);
+                let scaled_b = multiply_by_quantized_multiplier(shifted_b, p.b_mult);
+                let raw = if matches!(kind, BinaryKind::Sub) {
+                    scaled_a.saturating_sub(scaled_b)
+                } else {
+                    scaled_a.saturating_add(scaled_b)
+                };
+                let out_v = multiply_by_quantized_multiplier(raw, p.out_mult) + p.out_zp;
+                out_v.clamp(i32::from(p.act_min), i32::from(p.act_max)) as i8
+            }
+            BinaryKind::Mul => {
+                let (a_zp, b_zp, out_zp, mult, act_min, act_max) = mul_p.unwrap();
+                let prod = (i32::from(va) - a_zp) * (i32::from(vb) - b_zp);
+                let out_v = multiply_by_quantized_multiplier(prod, mult) + out_zp;
+                out_v.clamp(i32::from(act_min), i32::from(act_max)) as i8
+            }
+        }
+    };
+
+    if a.len() == out.len() && b.len() == out.len() {
+        for ((&va, &vb), dst) in a.iter().zip(b.iter()).zip(out.iter_mut()) {
+            *dst = eval(va, vb);
+        }
+        return Ok(());
+    }
+    if a.len() == out.len() && b.len() == 1 {
+        let vb = b[0];
+        for (&va, dst) in a.iter().zip(out.iter_mut()) {
+            *dst = eval(va, vb);
+        }
+        return Ok(());
+    }
+    if b.len() == out.len() && a.len() == 1 {
+        let va = a[0];
+        for (&vb, dst) in b.iter().zip(out.iter_mut()) {
+            *dst = eval(va, vb);
+        }
+        return Ok(());
+    }
+
+    let rank = out_shape.len();
+    if rank > 8 {
+        return Err(MlError::UnsupportedOp("binary op rank > 8"));
+    }
+    let sa = broadcast_strides(a_shape, rank);
+    let sb = broadcast_strides(b_shape, rank);
+    let mut coord = [0usize; 8];
+    for dst in out.iter_mut() {
+        let mut ia = 0usize;
+        let mut ib = 0usize;
+        for d in 0..rank {
+            ia += coord[d] * sa[d];
+            ib += coord[d] * sb[d];
+        }
+        *dst = eval(a[ia], b[ib]);
+        for d in (0..rank).rev() {
+            coord[d] += 1;
+            if coord[d] < out_shape[d] {
+                break;
+            }
+            coord[d] = 0;
+        }
+    }
+    Ok(())
+}
+
+fn exec_binary_f32(
+    kind: BinaryKind,
+    a: &[f32],
+    a_shape: &[usize],
+    b: &[f32],
+    b_shape: &[usize],
+    out_shape: &[usize],
+    fmin: f32,
+    fmax: f32,
+    out: &mut [f32],
+) -> Result<(), MlError> {
+    let eval = |va: f32, vb: f32| -> f32 {
+        let v = match kind {
+            BinaryKind::Add => va + vb,
+            BinaryKind::Sub => va - vb,
+            BinaryKind::Mul => va * vb,
+        };
+        v.clamp(fmin, fmax)
+    };
+    if a.len() == out.len() && b.len() == out.len() {
+        for ((&va, &vb), dst) in a.iter().zip(b.iter()).zip(out.iter_mut()) {
+            *dst = eval(va, vb);
+        }
+        return Ok(());
+    }
+    if a.len() == out.len() && b.len() == 1 {
+        let vb = b[0];
+        for (&va, dst) in a.iter().zip(out.iter_mut()) {
+            *dst = eval(va, vb);
+        }
+        return Ok(());
+    }
+    if b.len() == out.len() && a.len() == 1 {
+        let va = a[0];
+        for (&vb, dst) in b.iter().zip(out.iter_mut()) {
+            *dst = eval(va, vb);
+        }
+        return Ok(());
+    }
+    let rank = out_shape.len();
+    if rank > 8 {
+        return Err(MlError::UnsupportedOp("binary op rank > 8"));
+    }
+    let sa = broadcast_strides(a_shape, rank);
+    let sb = broadcast_strides(b_shape, rank);
+    let mut coord = [0usize; 8];
+    for dst in out.iter_mut() {
+        let mut ia = 0usize;
+        let mut ib = 0usize;
+        for d in 0..rank {
+            ia += coord[d] * sa[d];
+            ib += coord[d] * sb[d];
+        }
+        *dst = eval(a[ia], b[ib]);
+        for d in (0..rank).rev() {
+            coord[d] += 1;
+            if coord[d] < out_shape[d] {
+                break;
+            }
+            coord[d] = 0;
+        }
+    }
+    Ok(())
+}
+
+fn exec_softmax_quant(
+    src_bytes: &[u8],
+    in_dtype: DType,
+    in_scale: f32,
+    beta: f32,
+    out_dtype: DType,
+    out_q: QuantParams,
+    classes: usize,
+    dst_bytes: &mut [u8],
+) {
+    if classes == 0 {
+        return;
+    }
+    let eff_scale = in_scale * beta;
+    let mut exp_lut = [0.0f32; 256];
+    for (d, slot) in exp_lut.iter_mut().enumerate() {
+        *slot = exp_f32(-(d as f32) * eff_scale);
+    }
+    let rows = src_bytes.len() / classes;
+    for r in 0..rows {
+        let src = &src_bytes[r * classes..(r + 1) * classes];
+        let dst = &mut dst_bytes[r * classes..(r + 1) * classes];
+        let mut max_v = i32::MIN;
+        for &b in src {
+            let v = if in_dtype == DType::U8 {
+                i32::from(b)
+            } else {
+                i32::from(b as i8)
+            };
+            if v > max_v {
+                max_v = v;
+            }
+        }
+        let mut sum = 0.0f32;
+        for &b in src {
+            let v = if in_dtype == DType::U8 {
+                i32::from(b)
+            } else {
+                i32::from(b as i8)
+            };
+            sum += exp_lut[(max_v - v).clamp(0, 255) as usize];
+        }
+        let inv_sum = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+        for (&b, out) in src.iter().zip(dst.iter_mut()) {
+            let v = if in_dtype == DType::U8 {
+                i32::from(b)
+            } else {
+                i32::from(b as i8)
+            };
+            let prob = exp_lut[(max_v - v).clamp(0, 255) as usize] * inv_sum;
+            *out = if out_dtype == DType::U8 {
+                out_q.quantize_u8(prob)
+            } else {
+                out_q.quantize_i8(prob) as u8
+            };
+        }
     }
 }
 
@@ -925,16 +1317,16 @@ impl TfliteInterpreter {
                         multipliers.push(requantize_multiplier(in_s, ws, out_s));
                     }
                 }
-            } else if opcode.builtin == BuiltinOp::Add
+            } else if matches!(opcode.builtin, BuiltinOp::Add | BuiltinOp::Sub)
                 && op.inputs.len() >= 2
                 && !op.outputs.is_empty()
             {
                 let a_t = &sg.tensors[op.inputs[0] as usize];
                 let b_t = &sg.tensors[op.inputs[1] as usize];
                 let out_t = &sg.tensors[op.outputs[0] as usize];
-                let qa = a_t.primary_quant();
-                let qb = b_t.primary_quant();
-                let qo = out_t.primary_quant();
+                let qa = a_t.shifted_quant();
+                let qb = b_t.shifted_quant();
+                let qo = out_t.shifted_quant();
                 let twice_max = 2.0 * qa.scale.max(qb.scale).max(1e-8);
                 let act = match op.options {
                     OpOptions::ActivationOnly(a) => a,
@@ -952,6 +1344,17 @@ impl TfliteInterpreter {
                     act_min,
                     act_max,
                 });
+            } else if opcode.builtin == BuiltinOp::Mul
+                && op.inputs.len() >= 2
+                && !op.outputs.is_empty()
+            {
+                let a_t = &sg.tensors[op.inputs[0] as usize];
+                let b_t = &sg.tensors[op.inputs[1] as usize];
+                let out_t = &sg.tensors[op.outputs[0] as usize];
+                let qa = a_t.primary_quant();
+                let qb = b_t.primary_quant();
+                let qo = out_t.primary_quant();
+                multipliers.push(requantize_multiplier(qa.scale, qb.scale, qo.scale));
             }
 
             ops.push(PrecomputedOp {
@@ -1106,7 +1509,10 @@ impl InferenceBackend for TfliteInterpreter {
                     let (k_h, k_w) = (w_t.shape[1], w_t.shape[2]);
                     let pad_h = compute_pad(in_h, k_h, stride_h, dilation_h, padding);
                     let pad_w = compute_pad(in_w, k_w, stride_w, dilation_w, padding);
-                    let (act_min, act_max) = act.i8_bounds(out_t.primary_quant());
+                    let in_q = in0_t.shifted_quant();
+                    let w_q = w_t.shifted_quant();
+                    let out_q = out_t.shifted_quant();
+                    let (act_min, act_max) = act.i8_bounds(out_q);
                     let params = Conv2dParams {
                         in_h,
                         in_w,
@@ -1122,16 +1528,20 @@ impl InferenceBackend for TfliteInterpreter {
                         pad_w,
                         dilation_h,
                         dilation_w,
-                        in_zp: in0_t.primary_quant().zero_point,
-                        weight_zp: w_t.primary_quant().zero_point,
-                        out_zp: out_t.primary_quant().zero_point,
+                        in_zp: in_q.zero_point,
+                        weight_zp: w_q.zero_point,
+                        out_zp: out_q.zero_point,
                         act_min,
                         act_max,
                     };
                     match in0_t.dtype {
-                        DType::I8 => {
-                            fill_i8_from_bytes(&self.arena[in0_idx], &mut self.scratch.i8_a);
-                            fill_i8_from_bytes(&self.arena[w_idx], &mut self.scratch.i8_b);
+                        DType::I8 | DType::U8 => {
+                            fill_i8_quant(
+                                &self.arena[in0_idx],
+                                in0_t.dtype,
+                                &mut self.scratch.i8_a,
+                            );
+                            fill_i8_quant(&self.arena[w_idx], w_t.dtype, &mut self.scratch.i8_b);
                             let has_bias = if let Some(bi) = b_idx {
                                 fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
                                 true
@@ -1148,14 +1558,11 @@ impl InferenceBackend for TfliteInterpreter {
                                 &params,
                                 &mut self.scratch.i8_out,
                             );
-                            for (s, d) in self
-                                .scratch
-                                .i8_out
-                                .iter()
-                                .zip(self.arena[out_idx].iter_mut())
-                            {
-                                *d = *s as u8;
-                            }
+                            write_i8_quant(
+                                &self.scratch.i8_out,
+                                out_t.dtype,
+                                &mut self.arena[out_idx],
+                            );
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
@@ -1211,7 +1618,10 @@ impl InferenceBackend for TfliteInterpreter {
                     let (k_h, k_w) = (w_t.shape[1], w_t.shape[2]);
                     let pad_h = compute_pad(in_h, k_h, stride_h, 1, padding);
                     let pad_w = compute_pad(in_w, k_w, stride_w, 1, padding);
-                    let (act_min, act_max) = act.i8_bounds(out_t.primary_quant());
+                    let in_q = in0_t.shifted_quant();
+                    let w_q = w_t.shifted_quant();
+                    let out_q = out_t.shifted_quant();
+                    let (act_min, act_max) = act.i8_bounds(out_q);
                     let params = DepthwiseConv2dParams {
                         in_h,
                         in_w,
@@ -1225,16 +1635,20 @@ impl InferenceBackend for TfliteInterpreter {
                         stride_w,
                         pad_h,
                         pad_w,
-                        in_zp: in0_t.primary_quant().zero_point,
-                        weight_zp: w_t.primary_quant().zero_point,
-                        out_zp: out_t.primary_quant().zero_point,
+                        in_zp: in_q.zero_point,
+                        weight_zp: w_q.zero_point,
+                        out_zp: out_q.zero_point,
                         act_min,
                         act_max,
                     };
                     match in0_t.dtype {
-                        DType::I8 => {
-                            fill_i8_from_bytes(&self.arena[in0_idx], &mut self.scratch.i8_a);
-                            fill_i8_from_bytes(&self.arena[w_idx], &mut self.scratch.i8_b);
+                        DType::I8 | DType::U8 => {
+                            fill_i8_quant(
+                                &self.arena[in0_idx],
+                                in0_t.dtype,
+                                &mut self.scratch.i8_a,
+                            );
+                            fill_i8_quant(&self.arena[w_idx], w_t.dtype, &mut self.scratch.i8_b);
                             let has_bias = if let Some(bi) = b_idx {
                                 fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
                                 true
@@ -1250,14 +1664,11 @@ impl InferenceBackend for TfliteInterpreter {
                                 &params,
                                 &mut self.scratch.i8_out,
                             );
-                            for (s, d) in self
-                                .scratch
-                                .i8_out
-                                .iter()
-                                .zip(self.arena[out_idx].iter_mut())
-                            {
-                                *d = *s as u8;
-                            }
+                            write_i8_quant(
+                                &self.scratch.i8_out,
+                                out_t.dtype,
+                                &mut self.arena[out_idx],
+                            );
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
@@ -1303,7 +1714,7 @@ impl InferenceBackend for TfliteInterpreter {
                     let (out_h, out_w) = (out_t.shape[1], out_t.shape[2]);
                     let pad_h = compute_pad(in_h, k_h, stride_h, 1, padding);
                     let pad_w = compute_pad(in_w, k_w, stride_w, 1, padding);
-                    let (act_min, act_max) = act.i8_bounds(out_t.primary_quant());
+                    let (act_min, act_max) = act.i8_bounds(out_t.shifted_quant());
                     let params = Pool2dParams {
                         in_h,
                         in_w,
@@ -1320,8 +1731,12 @@ impl InferenceBackend for TfliteInterpreter {
                         act_max,
                     };
                     match in0_t.dtype {
-                        DType::I8 => {
-                            fill_i8_from_bytes(&self.arena[in0_idx], &mut self.scratch.i8_a);
+                        DType::I8 | DType::U8 => {
+                            fill_i8_quant(
+                                &self.arena[in0_idx],
+                                in0_t.dtype,
+                                &mut self.scratch.i8_a,
+                            );
                             self.scratch.i8_out.resize(out_t.elem_count(), 0);
                             if pop.builtin == BuiltinOp::MaxPool2d {
                                 max_pool2d_i8(
@@ -1336,14 +1751,11 @@ impl InferenceBackend for TfliteInterpreter {
                                     &mut self.scratch.i8_out,
                                 );
                             }
-                            for (s, d) in self
-                                .scratch
-                                .i8_out
-                                .iter()
-                                .zip(self.arena[out_idx].iter_mut())
-                            {
-                                *d = *s as u8;
-                            }
+                            write_i8_quant(
+                                &self.scratch.i8_out,
+                                out_t.dtype,
+                                &mut self.arena[out_idx],
+                            );
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
@@ -1392,16 +1804,23 @@ impl InferenceBackend for TfliteInterpreter {
                     let in_c = w_t.shape[1];
                     let batches = in0_t.elem_count() / in_c.max(1);
                     match in0_t.dtype {
-                        DType::I8 => {
-                            fill_i8_from_bytes(&self.arena[in0_idx], &mut self.scratch.i8_a);
-                            fill_i8_from_bytes(&self.arena[w_idx], &mut self.scratch.i8_b);
+                        DType::I8 | DType::U8 => {
+                            fill_i8_quant(
+                                &self.arena[in0_idx],
+                                in0_t.dtype,
+                                &mut self.scratch.i8_a,
+                            );
+                            fill_i8_quant(&self.arena[w_idx], w_t.dtype, &mut self.scratch.i8_b);
                             let has_bias = if let Some(bi) = b_idx {
                                 fill_i32_from_bytes(&self.arena[bi], &mut self.scratch.i32_bias);
                                 true
                             } else {
                                 false
                             };
-                            let (act_min, act_max) = act.i8_bounds(out_t.primary_quant());
+                            let in_q = in0_t.shifted_quant();
+                            let w_q = w_t.shifted_quant();
+                            let out_q = out_t.shifted_quant();
+                            let (act_min, act_max) = act.i8_bounds(out_q);
                             self.scratch.i8_out.resize(batches * out_c, 0);
                             fully_connected_i8(
                                 &self.scratch.i8_a,
@@ -1411,21 +1830,18 @@ impl InferenceBackend for TfliteInterpreter {
                                 batches,
                                 in_c,
                                 out_c,
-                                in0_t.primary_quant().zero_point,
-                                w_t.primary_quant().zero_point,
-                                out_t.primary_quant().zero_point,
+                                in_q.zero_point,
+                                w_q.zero_point,
+                                out_q.zero_point,
                                 act_min,
                                 act_max,
                                 &mut self.scratch.i8_out,
                             );
-                            for (s, d) in self
-                                .scratch
-                                .i8_out
-                                .iter()
-                                .zip(self.arena[out_idx].iter_mut())
-                            {
-                                *d = *s as u8;
-                            }
+                            write_i8_quant(
+                                &self.scratch.i8_out,
+                                out_t.dtype,
+                                &mut self.arena[out_idx],
+                            );
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
@@ -1457,59 +1873,93 @@ impl InferenceBackend for TfliteInterpreter {
                         _ => return Err(MlError::UnsupportedOp("fully_connected dtype")),
                     }
                 }
-                BuiltinOp::Add => {
+                BuiltinOp::Add | BuiltinOp::Sub | BuiltinOp::Mul => {
                     let in1_idx = pop.op.inputs[1] as usize;
+                    let in1_t = &sg.tensors[in1_idx];
+                    let kind = match pop.builtin {
+                        BuiltinOp::Add => BinaryKind::Add,
+                        BuiltinOp::Sub => BinaryKind::Sub,
+                        _ => BinaryKind::Mul,
+                    };
+                    let act = match pop.op.options {
+                        OpOptions::ActivationOnly(a) => a,
+                        _ => FusedActivation::None,
+                    };
                     match in0_t.dtype {
-                        DType::I8 => {
-                            fill_i8_from_bytes(&self.arena[in0_idx], &mut self.scratch.i8_a);
-                            fill_i8_from_bytes(&self.arena[in1_idx], &mut self.scratch.i8_b);
-                            self.scratch.i8_out.resize(self.scratch.i8_a.len(), 0);
-                            let ap = pop
-                                .add_params
-                                .ok_or(MlError::InvalidFormat("missing add quant params"))?;
-                            add_i8(
-                                &self.scratch.i8_a,
-                                &self.scratch.i8_b,
-                                &ap,
-                                &mut self.scratch.i8_out,
+                        DType::I8 | DType::U8 => {
+                            fill_i8_quant(
+                                &self.arena[in0_idx],
+                                in0_t.dtype,
+                                &mut self.scratch.i8_a,
                             );
-                            for (s, d) in self
-                                .scratch
-                                .i8_out
-                                .iter()
-                                .zip(self.arena[out_idx].iter_mut())
-                            {
-                                *d = *s as u8;
-                            }
+                            fill_i8_quant(
+                                &self.arena[in1_idx],
+                                in1_t.dtype,
+                                &mut self.scratch.i8_b,
+                            );
+                            self.scratch.i8_out.resize(out_t.elem_count(), 0);
+                            let mul_p = if matches!(kind, BinaryKind::Mul) {
+                                let qa = in0_t.shifted_quant();
+                                let qb = in1_t.shifted_quant();
+                                let qo = out_t.shifted_quant();
+                                let (act_min, act_max) = act.i8_bounds(qo);
+                                let mult = pop.multipliers.first().copied().unwrap_or_default();
+                                Some((
+                                    qa.zero_point,
+                                    qb.zero_point,
+                                    qo.zero_point,
+                                    mult,
+                                    act_min,
+                                    act_max,
+                                ))
+                            } else {
+                                None
+                            };
+                            exec_binary_i8(
+                                kind,
+                                &self.scratch.i8_a,
+                                &in0_t.shape,
+                                &self.scratch.i8_b,
+                                &in1_t.shape,
+                                &out_t.shape,
+                                pop.add_params,
+                                mul_p,
+                                &mut self.scratch.i8_out,
+                            )?;
+                            write_i8_quant(
+                                &self.scratch.i8_out,
+                                out_t.dtype,
+                                &mut self.arena[out_idx],
+                            );
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
                             fill_f32_from_bytes(&self.arena[in1_idx], &mut self.scratch.f32_b);
-                            let act = match pop.op.options {
-                                OpOptions::ActivationOnly(a) => a,
-                                _ => FusedActivation::None,
-                            };
                             let (fmin, fmax) = act.f32_bounds();
-                            self.scratch.f32_out.resize(self.scratch.f32_a.len(), 0.0);
-                            add_f32(
+                            self.scratch.f32_out.resize(out_t.elem_count(), 0.0);
+                            exec_binary_f32(
+                                kind,
                                 &self.scratch.f32_a,
+                                &in0_t.shape,
                                 &self.scratch.f32_b,
+                                &in1_t.shape,
+                                &out_t.shape,
                                 fmin,
                                 fmax,
                                 &mut self.scratch.f32_out,
-                            );
+                            )?;
                             write_f32_slice_into_bytes(
                                 &self.scratch.f32_out,
                                 &mut self.arena[out_idx],
                             );
                         }
-                        _ => return Err(MlError::UnsupportedOp("add dtype")),
+                        _ => return Err(MlError::UnsupportedOp("binary op dtype")),
                     }
                 }
                 BuiltinOp::Relu | BuiltinOp::Relu6 => match in0_t.dtype {
-                    DType::I8 => {
-                        fill_i8_from_bytes(&self.arena[in0_idx], &mut self.scratch.i8_a);
-                        let q = in0_t.primary_quant();
+                    DType::I8 | DType::U8 => {
+                        fill_i8_quant(&self.arena[in0_idx], in0_t.dtype, &mut self.scratch.i8_a);
+                        let q = in0_t.shifted_quant();
                         let zp = q.zero_point.clamp(-128, 127) as i8;
                         self.scratch.i8_out.resize(self.scratch.i8_a.len(), 0);
                         if pop.builtin == BuiltinOp::Relu {
@@ -1522,14 +1972,7 @@ impl InferenceBackend for TfliteInterpreter {
                                 &mut self.scratch.i8_out,
                             );
                         }
-                        for (s, d) in self
-                            .scratch
-                            .i8_out
-                            .iter()
-                            .zip(self.arena[out_idx].iter_mut())
-                        {
-                            *d = *s as u8;
-                        }
+                        write_i8_quant(&self.scratch.i8_out, out_t.dtype, &mut self.arena[out_idx]);
                     }
                     DType::F32 => {
                         fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
@@ -1546,41 +1989,105 @@ impl InferenceBackend for TfliteInterpreter {
                     }
                     _ => return Err(MlError::UnsupportedOp("relu dtype")),
                 },
-                BuiltinOp::Logistic => {
-                    if in0_t.dtype == DType::F32 {
+                BuiltinOp::LeakyRelu => {
+                    let alpha = match pop.op.options {
+                        OpOptions::LeakyRelu { alpha } => alpha,
+                        _ => 0.2,
+                    };
+                    match in0_t.dtype {
+                        DType::I8 | DType::U8 => {
+                            let lut = build_unary_lut_q(
+                                in0_t.dtype,
+                                in0_t.primary_quant(),
+                                out_t.dtype,
+                                out_t.primary_quant(),
+                                |x| if x >= 0.0 { x } else { x * alpha },
+                            );
+                            self.scratch.u8_tmp.clear();
+                            self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                            for (&b, d) in self
+                                .scratch
+                                .u8_tmp
+                                .iter()
+                                .zip(self.arena[out_idx].iter_mut())
+                            {
+                                *d = lut[usize::from(b)];
+                            }
+                        }
+                        DType::F32 => {
+                            fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
+                            self.scratch.f32_out.clear();
+                            for &v in &self.scratch.f32_a {
+                                self.scratch
+                                    .f32_out
+                                    .push(if v >= 0.0 { v } else { v * alpha });
+                            }
+                            write_f32_slice_into_bytes(
+                                &self.scratch.f32_out,
+                                &mut self.arena[out_idx],
+                            );
+                        }
+                        _ => return Err(MlError::UnsupportedOp("leaky_relu dtype")),
+                    }
+                }
+                BuiltinOp::Logistic => match in0_t.dtype {
+                    DType::I8 | DType::U8 => {
+                        let lut = build_unary_lut_q(
+                            in0_t.dtype,
+                            in0_t.primary_quant(),
+                            out_t.dtype,
+                            out_t.primary_quant(),
+                            sigmoid_f32,
+                        );
+                        self.scratch.u8_tmp.clear();
+                        self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                        for (&b, d) in self
+                            .scratch
+                            .u8_tmp
+                            .iter()
+                            .zip(self.arena[out_idx].iter_mut())
+                        {
+                            *d = lut[usize::from(b)];
+                        }
+                    }
+                    DType::F32 => {
                         fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
                         self.scratch.f32_out.clear();
                         for &v in &self.scratch.f32_a {
                             self.scratch.f32_out.push(sigmoid_f32(v));
                         }
                         write_f32_slice_into_bytes(&self.scratch.f32_out, &mut self.arena[out_idx]);
-                    } else {
-                        return Err(MlError::UnsupportedOp("logistic dtype"));
                     }
-                }
+                    _ => return Err(MlError::UnsupportedOp("logistic dtype")),
+                },
                 BuiltinOp::Softmax => {
                     let classes = out_t.shape.last().copied().unwrap_or(1);
+                    let beta = match pop.op.options {
+                        OpOptions::Softmax { beta } => beta,
+                        _ => 1.0,
+                    };
                     match in0_t.dtype {
-                        DType::I8 => {
-                            fill_i8_from_bytes(&self.arena[in0_idx], &mut self.scratch.i8_a);
-                            self.scratch.i8_out.resize(self.scratch.i8_a.len(), 0);
-                            softmax_i8(
-                                &self.scratch.i8_a,
+                        DType::I8 | DType::U8 => {
+                            self.scratch.u8_tmp.clear();
+                            self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                            exec_softmax_quant(
+                                &self.scratch.u8_tmp,
+                                in0_t.dtype,
                                 in0_t.primary_quant().scale,
+                                beta,
+                                out_t.dtype,
+                                out_t.primary_quant(),
                                 classes,
-                                &mut self.scratch.i8_out,
+                                &mut self.arena[out_idx],
                             );
-                            for (s, d) in self
-                                .scratch
-                                .i8_out
-                                .iter()
-                                .zip(self.arena[out_idx].iter_mut())
-                            {
-                                *d = *s as u8;
-                            }
                         }
                         DType::F32 => {
                             fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
+                            if (beta - 1.0).abs() > 1e-6 {
+                                for v in &mut self.scratch.f32_a {
+                                    *v *= beta;
+                                }
+                            }
                             self.scratch.f32_out.resize(self.scratch.f32_a.len(), 0.0);
                             softmax_f32(&self.scratch.f32_a, classes, &mut self.scratch.f32_out);
                             write_f32_slice_into_bytes(
@@ -1591,7 +2098,7 @@ impl InferenceBackend for TfliteInterpreter {
                         _ => return Err(MlError::UnsupportedOp("softmax dtype")),
                     }
                 }
-                BuiltinOp::Reshape => {
+                BuiltinOp::Reshape | BuiltinOp::Squeeze => {
                     self.scratch.u8_tmp.clear();
                     self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
                     let copy_len = self.scratch.u8_tmp.len().min(self.arena[out_idx].len());
@@ -1599,24 +2106,689 @@ impl InferenceBackend for TfliteInterpreter {
                         .copy_from_slice(&self.scratch.u8_tmp[..copy_len]);
                 }
                 BuiltinOp::Quantize => {
-                    fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
                     let qo = out_t.primary_quant();
-                    for (&v, d) in self
-                        .scratch
-                        .f32_a
-                        .iter()
-                        .zip(self.arena[out_idx].iter_mut())
-                    {
-                        *d = qo.quantize_i8(v) as u8;
+                    match (in0_t.dtype, out_t.dtype) {
+                        (DType::F32, DType::I8) => {
+                            fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
+                            for (&v, d) in self
+                                .scratch
+                                .f32_a
+                                .iter()
+                                .zip(self.arena[out_idx].iter_mut())
+                            {
+                                *d = qo.quantize_i8(v) as u8;
+                            }
+                        }
+                        (DType::F32, DType::U8) => {
+                            fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a);
+                            for (&v, d) in self
+                                .scratch
+                                .f32_a
+                                .iter()
+                                .zip(self.arena[out_idx].iter_mut())
+                            {
+                                *d = qo.quantize_u8(v);
+                            }
+                        }
+                        (DType::I8 | DType::U8, DType::I8 | DType::U8) => {
+                            let lut = build_unary_lut_q(
+                                in0_t.dtype,
+                                in0_t.primary_quant(),
+                                out_t.dtype,
+                                qo,
+                                |x| x,
+                            );
+                            self.scratch.u8_tmp.clear();
+                            self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                            for (&b, d) in self
+                                .scratch
+                                .u8_tmp
+                                .iter()
+                                .zip(self.arena[out_idx].iter_mut())
+                            {
+                                *d = lut[usize::from(b)];
+                            }
+                        }
+                        _ => return Err(MlError::UnsupportedOp("quantize dtype pair")),
                     }
                 }
                 BuiltinOp::Dequantize => {
                     let qi = in0_t.primary_quant();
                     self.scratch.f32_out.clear();
-                    for &b in &self.arena[in0_idx] {
-                        self.scratch.f32_out.push(qi.dequantize_i8(b as i8));
+                    match in0_t.dtype {
+                        DType::I8 => {
+                            for &b in &self.arena[in0_idx] {
+                                self.scratch.f32_out.push(qi.dequantize_i8(b as i8));
+                            }
+                        }
+                        DType::U8 => {
+                            for &b in &self.arena[in0_idx] {
+                                self.scratch.f32_out.push(qi.dequantize_u8(b));
+                            }
+                        }
+                        _ => return Err(MlError::UnsupportedOp("dequantize dtype")),
                     }
                     write_f32_slice_into_bytes(&self.scratch.f32_out, &mut self.arena[out_idx]);
+                }
+                BuiltinOp::Concatenation => {
+                    let (axis_i32, act) = match pop.op.options {
+                        OpOptions::Concatenation { axis, activation } => (axis, activation),
+                        _ => (-1, FusedActivation::None),
+                    };
+                    let rank = out_t.shape.len();
+                    let axis = if axis_i32 < 0 {
+                        (rank as i32 + axis_i32).max(0) as usize
+                    } else {
+                        (axis_i32 as usize).min(rank.saturating_sub(1))
+                    };
+                    let outer: usize = out_t.shape[..axis]
+                        .iter()
+                        .copied()
+                        .product::<usize>()
+                        .max(1);
+                    let inner: usize = out_t.shape[axis + 1..]
+                        .iter()
+                        .copied()
+                        .product::<usize>()
+                        .max(1);
+                    let out_axis_dim = out_t.shape.get(axis).copied().unwrap_or(1);
+                    let elem_bytes = out_t.dtype.byte_size();
+                    let out_q = out_t.primary_quant();
+                    let (fmin, fmax) = act.f32_bounds();
+
+                    let mut axis_offset = 0usize;
+                    for &inp_i32 in &pop.op.inputs {
+                        if inp_i32 < 0 {
+                            continue;
+                        }
+                        let inp_idx = inp_i32 as usize;
+                        let inp_t = &sg.tensors[inp_idx];
+                        let in_axis_dim = inp_t.shape.get(axis).copied().unwrap_or(1);
+                        let chunk_elems = in_axis_dim * inner;
+                        self.scratch.u8_tmp.clear();
+                        self.scratch.u8_tmp.extend_from_slice(&self.arena[inp_idx]);
+
+                        match out_t.dtype {
+                            DType::I8 | DType::U8 => {
+                                let in_q = inp_t.primary_quant();
+                                let same_q = inp_t.dtype == out_t.dtype
+                                    && (in_q.scale - out_q.scale).abs() <= 1e-12
+                                    && in_q.zero_point == out_q.zero_point
+                                    && act == FusedActivation::None;
+                                if same_q {
+                                    for o in 0..outer {
+                                        let src_off = o * chunk_elems;
+                                        let dst_off = (o * out_axis_dim + axis_offset) * inner;
+                                        self.arena[out_idx][dst_off..dst_off + chunk_elems]
+                                            .copy_from_slice(
+                                                &self.scratch.u8_tmp
+                                                    [src_off..src_off + chunk_elems],
+                                            );
+                                    }
+                                } else {
+                                    let lut = build_unary_lut_q(
+                                        inp_t.dtype,
+                                        in_q,
+                                        out_t.dtype,
+                                        out_q,
+                                        |x| x.clamp(fmin, fmax),
+                                    );
+                                    for o in 0..outer {
+                                        let src_off = o * chunk_elems;
+                                        let dst_off = (o * out_axis_dim + axis_offset) * inner;
+                                        let src =
+                                            &self.scratch.u8_tmp[src_off..src_off + chunk_elems];
+                                        let dst = &mut self.arena[out_idx]
+                                            [dst_off..dst_off + chunk_elems];
+                                        for (&b, d) in src.iter().zip(dst.iter_mut()) {
+                                            *d = lut[usize::from(b)];
+                                        }
+                                    }
+                                }
+                            }
+                            DType::F32 | DType::I32 | DType::I64 => {
+                                let chunk_bytes = chunk_elems * elem_bytes;
+                                for o in 0..outer {
+                                    let src_off = o * chunk_bytes;
+                                    let dst_off =
+                                        (o * out_axis_dim + axis_offset) * inner * elem_bytes;
+                                    self.arena[out_idx][dst_off..dst_off + chunk_bytes]
+                                        .copy_from_slice(
+                                            &self.scratch.u8_tmp[src_off..src_off + chunk_bytes],
+                                        );
+                                }
+                            }
+                        }
+                        axis_offset += in_axis_dim;
+                    }
+                }
+                BuiltinOp::Pad | BuiltinOp::PadV2 => {
+                    let pad_idx = pop.op.inputs[1] as usize;
+                    let rank = in0_t.shape.len();
+                    if rank > 8 {
+                        return Err(MlError::UnsupportedOp("pad rank > 8"));
+                    }
+                    let mut pad_vals = [0i32; 16];
+                    read_i32_stack(&self.arena[pad_idx], &mut pad_vals);
+                    let mut pad_before = [0usize; 8];
+                    for d in 0..rank {
+                        pad_before[d] = pad_vals[d * 2].max(0) as usize;
+                    }
+                    let elem_bytes = out_t.dtype.byte_size();
+                    // Determine pad fill value (PadV2 optional input 2, else zero_point / 0.0).
+                    let const_idx = pop
+                        .op
+                        .inputs
+                        .get(2)
+                        .copied()
+                        .filter(|&i| i >= 0)
+                        .map(|i| i as usize);
+                    let mut pad_bytes = [0u8; 8];
+                    if let Some(ci) = const_idx
+                        && self.arena[ci].len() >= elem_bytes
+                    {
+                        pad_bytes[..elem_bytes].copy_from_slice(&self.arena[ci][..elem_bytes]);
+                    } else if out_t.dtype == DType::I8 {
+                        pad_bytes[0] =
+                            (out_t.primary_quant().zero_point.clamp(-128, 127) as i8) as u8;
+                    } else if out_t.dtype == DType::U8 {
+                        pad_bytes[0] = out_t.primary_quant().zero_point.clamp(0, 255) as u8;
+                    }
+
+                    // Fill output with pad_bytes.
+                    if elem_bytes == 1 {
+                        self.arena[out_idx].fill(pad_bytes[0]);
+                    } else {
+                        for chunk in self.arena[out_idx].chunks_exact_mut(elem_bytes) {
+                            chunk.copy_from_slice(&pad_bytes[..elem_bytes]);
+                        }
+                    }
+
+                    // Copy input rows along innermost contiguous axis.
+                    self.scratch.u8_tmp.clear();
+                    self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                    let out_strides = contiguous_strides(&out_t.shape);
+                    let inner_len = in0_t.shape.last().copied().unwrap_or(1);
+                    let inner_bytes = inner_len * elem_bytes;
+                    let outer_rank = rank.saturating_sub(1);
+                    let outer_total: usize = in0_t.shape[..outer_rank]
+                        .iter()
+                        .copied()
+                        .product::<usize>()
+                        .max(1);
+                    let mut coord = [0usize; 8];
+                    for o in 0..outer_total {
+                        let mut dst_elem = pad_before[rank - 1];
+                        for d in 0..outer_rank {
+                            dst_elem += (coord[d] + pad_before[d]) * out_strides[d];
+                        }
+                        let src_off = o * inner_bytes;
+                        let dst_off = dst_elem * elem_bytes;
+                        self.arena[out_idx][dst_off..dst_off + inner_bytes]
+                            .copy_from_slice(&self.scratch.u8_tmp[src_off..src_off + inner_bytes]);
+                        for d in (0..outer_rank).rev() {
+                            coord[d] += 1;
+                            if coord[d] < in0_t.shape[d] {
+                                break;
+                            }
+                            coord[d] = 0;
+                        }
+                    }
+                }
+                BuiltinOp::Transpose => {
+                    let perm_idx = pop.op.inputs[1] as usize;
+                    let rank = in0_t.shape.len();
+                    if rank > 8 {
+                        return Err(MlError::UnsupportedOp("transpose rank > 8"));
+                    }
+                    let mut perm_i32 = [0i32; 8];
+                    let pn = read_i32_stack(&self.arena[perm_idx], &mut perm_i32);
+                    let mut perm = [0usize; 8];
+                    for d in 0..rank {
+                        perm[d] = if d < pn {
+                            perm_i32[d].max(0) as usize
+                        } else {
+                            rank - 1 - d
+                        };
+                    }
+                    let elem_bytes = out_t.dtype.byte_size();
+                    let in_strides = contiguous_strides(&in0_t.shape);
+                    let mut mapped_in_strides = [0usize; 8];
+                    for d in 0..rank {
+                        mapped_in_strides[d] = in_strides[perm[d]];
+                    }
+                    self.scratch.u8_tmp.clear();
+                    self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                    let total = out_t.elem_count();
+                    let mut coord = [0usize; 8];
+                    for dst_i in 0..total {
+                        let mut src_i = 0usize;
+                        for d in 0..rank {
+                            src_i += coord[d] * mapped_in_strides[d];
+                        }
+                        if elem_bytes == 1 {
+                            self.arena[out_idx][dst_i] = self.scratch.u8_tmp[src_i];
+                        } else {
+                            let so = src_i * elem_bytes;
+                            let doff = dst_i * elem_bytes;
+                            self.arena[out_idx][doff..doff + elem_bytes]
+                                .copy_from_slice(&self.scratch.u8_tmp[so..so + elem_bytes]);
+                        }
+                        for d in (0..rank).rev() {
+                            coord[d] += 1;
+                            if coord[d] < out_t.shape[d] {
+                                break;
+                            }
+                            coord[d] = 0;
+                        }
+                    }
+                }
+                BuiltinOp::StridedSlice => {
+                    let begin_idx = pop.op.inputs[1] as usize;
+                    let end_idx = pop.op.inputs[2] as usize;
+                    let stride_idx = pop.op.inputs[3] as usize;
+                    let (begin_mask, end_mask, ellipsis_mask, new_axis_mask, shrink_axis_mask) =
+                        match pop.op.options {
+                            OpOptions::StridedSlice {
+                                begin_mask,
+                                end_mask,
+                                ellipsis_mask,
+                                new_axis_mask,
+                                shrink_axis_mask,
+                            } => (
+                                begin_mask,
+                                end_mask,
+                                ellipsis_mask,
+                                new_axis_mask,
+                                shrink_axis_mask,
+                            ),
+                            _ => (0, 0, 0, 0, 0),
+                        };
+                    let rank = in0_t.shape.len();
+                    if rank > 8 {
+                        return Err(MlError::UnsupportedOp("strided_slice rank > 8"));
+                    }
+                    let mut b_raw = [0i32; 8];
+                    let mut e_raw = [0i32; 8];
+                    let mut s_raw = [1i32; 8];
+                    let spec_n = read_i32_stack(&self.arena[begin_idx], &mut b_raw);
+                    let _ = read_i32_stack(&self.arena[end_idx], &mut e_raw);
+                    let _ = read_i32_stack(&self.arena[stride_idx], &mut s_raw);
+
+                    // Expand spec into input axes (handling ellipsis_mask & new_axis_mask).
+                    let mut starts = [0isize; 8];
+                    let mut steps = [1isize; 8];
+                    let mut lens = [1usize; 8];
+                    let mut in_axis = 0usize;
+                    let non_new_specs = (0..spec_n)
+                        .filter(|&k| {
+                            (new_axis_mask & (1 << k)) == 0 && (ellipsis_mask & (1 << k)) == 0
+                        })
+                        .count();
+                    for k in 0..spec_n {
+                        if (new_axis_mask & (1 << k)) != 0 {
+                            continue;
+                        }
+                        if (ellipsis_mask & (1 << k)) != 0 {
+                            let expand = rank.saturating_sub(non_new_specs);
+                            for _ in 0..expand {
+                                if in_axis < rank {
+                                    starts[in_axis] = 0;
+                                    steps[in_axis] = 1;
+                                    lens[in_axis] = in0_t.shape[in_axis];
+                                    in_axis += 1;
+                                }
+                            }
+                            continue;
+                        }
+                        if in_axis >= rank {
+                            break;
+                        }
+                        let dim = in0_t.shape[in_axis] as isize;
+                        let step = if s_raw[k] == 0 { 1 } else { s_raw[k] as isize };
+                        let shrink = (shrink_axis_mask & (1 << k)) != 0;
+                        let mut start = if (begin_mask & (1 << k)) != 0 && !shrink {
+                            if step > 0 { 0 } else { dim - 1 }
+                        } else {
+                            let mut v = b_raw[k] as isize;
+                            if v < 0 {
+                                v += dim;
+                            }
+                            v.clamp(0, if step > 0 { dim } else { dim - 1 })
+                        };
+                        if shrink {
+                            start = start.clamp(0, dim.saturating_sub(1));
+                            starts[in_axis] = start;
+                            steps[in_axis] = 1;
+                            lens[in_axis] = 1;
+                        } else {
+                            let stop = if (end_mask & (1 << k)) != 0 {
+                                if step > 0 { dim } else { -1 }
+                            } else {
+                                let mut v = e_raw[k] as isize;
+                                if v < 0 {
+                                    v += dim;
+                                }
+                                if step > 0 {
+                                    v.clamp(0, dim)
+                                } else {
+                                    v.clamp(-1, dim - 1)
+                                }
+                            };
+                            let count = if step > 0 {
+                                if stop > start {
+                                    ((stop - start + step - 1) / step) as usize
+                                } else {
+                                    0
+                                }
+                            } else if start > stop {
+                                ((start - stop + (-step) - 1) / (-step)) as usize
+                            } else {
+                                0
+                            };
+                            starts[in_axis] = start;
+                            steps[in_axis] = step;
+                            lens[in_axis] = count;
+                        }
+                        in_axis += 1;
+                    }
+                    while in_axis < rank {
+                        starts[in_axis] = 0;
+                        steps[in_axis] = 1;
+                        lens[in_axis] = in0_t.shape[in_axis];
+                        in_axis += 1;
+                    }
+
+                    let elem_bytes = out_t.dtype.byte_size();
+                    let in_strides = contiguous_strides(&in0_t.shape);
+                    self.scratch.u8_tmp.clear();
+                    self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                    let total: usize = lens[..rank].iter().copied().product();
+                    let mut coord = [0usize; 8];
+                    for dst_i in 0..total {
+                        let mut src_i = 0usize;
+                        for d in 0..rank {
+                            let idx_d = (starts[d] + (coord[d] as isize) * steps[d]) as usize;
+                            src_i += idx_d * in_strides[d];
+                        }
+                        if elem_bytes == 1 {
+                            self.arena[out_idx][dst_i] = self.scratch.u8_tmp[src_i];
+                        } else {
+                            let so = src_i * elem_bytes;
+                            let doff = dst_i * elem_bytes;
+                            self.arena[out_idx][doff..doff + elem_bytes]
+                                .copy_from_slice(&self.scratch.u8_tmp[so..so + elem_bytes]);
+                        }
+                        for d in (0..rank).rev() {
+                            coord[d] += 1;
+                            if coord[d] < lens[d] {
+                                break;
+                            }
+                            coord[d] = 0;
+                        }
+                    }
+                }
+                BuiltinOp::Slice => {
+                    let begin_idx = pop.op.inputs[1] as usize;
+                    let size_idx = pop.op.inputs[2] as usize;
+                    let rank = in0_t.shape.len();
+                    if rank > 8 {
+                        return Err(MlError::UnsupportedOp("slice rank > 8"));
+                    }
+                    let mut b_raw = [0i32; 8];
+                    let mut sz_raw = [0i32; 8];
+                    read_i32_stack(&self.arena[begin_idx], &mut b_raw);
+                    read_i32_stack(&self.arena[size_idx], &mut sz_raw);
+                    let mut starts = [0usize; 8];
+                    let mut lens = [1usize; 8];
+                    for d in 0..rank {
+                        starts[d] = b_raw[d].max(0) as usize;
+                        lens[d] = if sz_raw[d] < 0 {
+                            in0_t.shape[d].saturating_sub(starts[d])
+                        } else {
+                            sz_raw[d] as usize
+                        };
+                    }
+                    let elem_bytes = out_t.dtype.byte_size();
+                    let in_strides = contiguous_strides(&in0_t.shape);
+                    self.scratch.u8_tmp.clear();
+                    self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                    let total: usize = lens[..rank].iter().copied().product();
+                    let mut coord = [0usize; 8];
+                    for dst_i in 0..total {
+                        let mut src_i = 0usize;
+                        for d in 0..rank {
+                            src_i += (starts[d] + coord[d]) * in_strides[d];
+                        }
+                        if elem_bytes == 1 {
+                            self.arena[out_idx][dst_i] = self.scratch.u8_tmp[src_i];
+                        } else {
+                            let so = src_i * elem_bytes;
+                            let doff = dst_i * elem_bytes;
+                            self.arena[out_idx][doff..doff + elem_bytes]
+                                .copy_from_slice(&self.scratch.u8_tmp[so..so + elem_bytes]);
+                        }
+                        for d in (0..rank).rev() {
+                            coord[d] += 1;
+                            if coord[d] < lens[d] {
+                                break;
+                            }
+                            coord[d] = 0;
+                        }
+                    }
+                }
+                BuiltinOp::ResizeNearestNeighbor => {
+                    let (align_corners, half_pixel_centers) = match pop.op.options {
+                        OpOptions::ResizeNearestNeighbor {
+                            align_corners,
+                            half_pixel_centers,
+                        } => (align_corners, half_pixel_centers),
+                        _ => (false, false),
+                    };
+                    let (batches, in_h, in_w, channels) = (
+                        in0_t.shape[0],
+                        in0_t.shape[1],
+                        in0_t.shape[2],
+                        in0_t.shape[3],
+                    );
+                    let (out_h, out_w) = (out_t.shape[1], out_t.shape[2]);
+                    let elem_bytes = out_t.dtype.byte_size();
+                    let row_bytes = channels * elem_bytes;
+                    let scale_h = if align_corners && out_h > 1 {
+                        (in_h.saturating_sub(1)) as f32 / (out_h - 1) as f32
+                    } else {
+                        in_h as f32 / out_h.max(1) as f32
+                    };
+                    let scale_w = if align_corners && out_w > 1 {
+                        (in_w.saturating_sub(1)) as f32 / (out_w - 1) as f32
+                    } else {
+                        in_w as f32 / out_w.max(1) as f32
+                    };
+                    self.scratch.u8_tmp.clear();
+                    self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                    for b in 0..batches {
+                        for oy in 0..out_h {
+                            let sy_f = if half_pixel_centers {
+                                ((oy as f32 + 0.5) * scale_h) as usize
+                            } else if align_corners {
+                                (oy as f32 * scale_h + 0.5) as usize
+                            } else {
+                                (oy as f32 * scale_h) as usize
+                            };
+                            let sy = sy_f.min(in_h.saturating_sub(1));
+                            for ox in 0..out_w {
+                                let sx_f = if half_pixel_centers {
+                                    ((ox as f32 + 0.5) * scale_w) as usize
+                                } else if align_corners {
+                                    (ox as f32 * scale_w + 0.5) as usize
+                                } else {
+                                    (ox as f32 * scale_w) as usize
+                                };
+                                let sx = sx_f.min(in_w.saturating_sub(1));
+                                let src_off = ((b * in_h + sy) * in_w + sx) * row_bytes;
+                                let dst_off = ((b * out_h + oy) * out_w + ox) * row_bytes;
+                                self.arena[out_idx][dst_off..dst_off + row_bytes].copy_from_slice(
+                                    &self.scratch.u8_tmp[src_off..src_off + row_bytes],
+                                );
+                            }
+                        }
+                    }
+                }
+                BuiltinOp::Split | BuiltinOp::SplitV => {
+                    let (data_idx, axis_idx) = if pop.builtin == BuiltinOp::Split {
+                        (pop.op.inputs[1] as usize, pop.op.inputs[0] as usize)
+                    } else {
+                        (pop.op.inputs[0] as usize, pop.op.inputs[2] as usize)
+                    };
+                    let data_t = &sg.tensors[data_idx];
+                    let mut ax_buf = [0i32; 1];
+                    read_i32_stack(&self.arena[axis_idx], &mut ax_buf);
+                    let rank = data_t.shape.len();
+                    let axis = if ax_buf[0] < 0 {
+                        (rank as i32 + ax_buf[0]).max(0) as usize
+                    } else {
+                        (ax_buf[0] as usize).min(rank.saturating_sub(1))
+                    };
+                    let outer: usize = data_t.shape[..axis]
+                        .iter()
+                        .copied()
+                        .product::<usize>()
+                        .max(1);
+                    let inner: usize = data_t.shape[axis + 1..]
+                        .iter()
+                        .copied()
+                        .product::<usize>()
+                        .max(1);
+                    let in_axis_dim = data_t.shape[axis];
+                    let elem_bytes = data_t.dtype.byte_size();
+                    self.scratch.u8_tmp.clear();
+                    self.scratch.u8_tmp.extend_from_slice(&self.arena[data_idx]);
+
+                    let mut axis_offset = 0usize;
+                    for &out_i32 in &pop.op.outputs {
+                        if out_i32 < 0 {
+                            continue;
+                        }
+                        let o_idx = out_i32 as usize;
+                        let o_t = &sg.tensors[o_idx];
+                        let o_axis_dim = o_t.shape.get(axis).copied().unwrap_or(1);
+                        let chunk_bytes = o_axis_dim * inner * elem_bytes;
+                        for o in 0..outer {
+                            let src_off = (o * in_axis_dim + axis_offset) * inner * elem_bytes;
+                            let dst_off = o * chunk_bytes;
+                            self.arena[o_idx][dst_off..dst_off + chunk_bytes].copy_from_slice(
+                                &self.scratch.u8_tmp[src_off..src_off + chunk_bytes],
+                            );
+                        }
+                        axis_offset += o_axis_dim;
+                    }
+                }
+                BuiltinOp::Mean => {
+                    let axes_idx = pop.op.inputs[1] as usize;
+                    let rank = in0_t.shape.len();
+                    if rank > 8 {
+                        return Err(MlError::UnsupportedOp("mean rank > 8"));
+                    }
+                    let mut axes_raw = [0i32; 8];
+                    let an = read_i32_stack(&self.arena[axes_idx], &mut axes_raw);
+                    let mut reduced = [false; 8];
+                    for &a in &axes_raw[..an] {
+                        let ax = if a < 0 {
+                            (rank as i32 + a).max(0) as usize
+                        } else {
+                            a as usize
+                        };
+                        if ax < rank {
+                            reduced[ax] = true;
+                        }
+                    }
+                    let mut kept_dims = [0usize; 8];
+                    let mut kept_n = 0usize;
+                    let mut reduce_count = 1usize;
+                    for d in 0..rank {
+                        if reduced[d] {
+                            reduce_count *= in0_t.shape[d].max(1);
+                        } else {
+                            kept_dims[kept_n] = in0_t.shape[d];
+                            kept_n += 1;
+                        }
+                    }
+                    let kept_strides = contiguous_strides(&kept_dims[..kept_n]);
+                    let out_elems = out_t.elem_count();
+                    self.scratch.f32_out.clear();
+                    self.scratch.f32_out.resize(out_elems, 0.0);
+
+                    let in_q = in0_t.primary_quant();
+                    let total = in0_t.elem_count();
+                    let mut coord = [0usize; 8];
+                    match in0_t.dtype {
+                        DType::F32 => {
+                            fill_f32_from_bytes(&self.arena[in0_idx], &mut self.scratch.f32_a)
+                        }
+                        DType::I8 | DType::U8 => {
+                            self.scratch.u8_tmp.clear();
+                            self.scratch.u8_tmp.extend_from_slice(&self.arena[in0_idx]);
+                        }
+                        _ => return Err(MlError::UnsupportedOp("mean dtype")),
+                    }
+                    for src_i in 0..total {
+                        let mut dst_i = 0usize;
+                        let mut ki = 0usize;
+                        for d in 0..rank {
+                            if !reduced[d] {
+                                dst_i += coord[d] * kept_strides[ki];
+                                ki += 1;
+                            }
+                        }
+                        let v = match in0_t.dtype {
+                            DType::F32 => self.scratch.f32_a[src_i],
+                            DType::I8 => in_q.dequantize_i8(self.scratch.u8_tmp[src_i] as i8),
+                            DType::U8 => in_q.dequantize_u8(self.scratch.u8_tmp[src_i]),
+                            _ => 0.0,
+                        };
+                        self.scratch.f32_out[dst_i] += v;
+                        for d in (0..rank).rev() {
+                            coord[d] += 1;
+                            if coord[d] < in0_t.shape[d] {
+                                break;
+                            }
+                            coord[d] = 0;
+                        }
+                    }
+                    let inv = 1.0 / (reduce_count.max(1) as f32);
+                    for v in &mut self.scratch.f32_out {
+                        *v *= inv;
+                    }
+                    let out_q = out_t.primary_quant();
+                    match out_t.dtype {
+                        DType::F32 => {
+                            write_f32_slice_into_bytes(
+                                &self.scratch.f32_out,
+                                &mut self.arena[out_idx],
+                            );
+                        }
+                        DType::I8 => {
+                            for (&v, d) in self
+                                .scratch
+                                .f32_out
+                                .iter()
+                                .zip(self.arena[out_idx].iter_mut())
+                            {
+                                *d = out_q.quantize_i8(v) as u8;
+                            }
+                        }
+                        DType::U8 => {
+                            for (&v, d) in self
+                                .scratch
+                                .f32_out
+                                .iter()
+                                .zip(self.arena[out_idx].iter_mut())
+                            {
+                                *d = out_q.quantize_u8(v);
+                            }
+                        }
+                        _ => return Err(MlError::UnsupportedOp("mean output dtype")),
+                    }
                 }
                 _ => return Err(MlError::UnsupportedOp("unimplemented TFLite builtin op")),
             }
@@ -1910,15 +3082,28 @@ pub mod builder {
                 BuiltinOp::Concatenation => 2,
                 BuiltinOp::Conv2d => 3,
                 BuiltinOp::DepthwiseConv2d => 4,
+                BuiltinOp::Dequantize => 6,
                 BuiltinOp::FullyConnected => 9,
                 BuiltinOp::Logistic => 14,
                 BuiltinOp::MaxPool2d => 17,
+                BuiltinOp::Mul => 18,
                 BuiltinOp::Relu => 19,
                 BuiltinOp::Relu6 => 21,
                 BuiltinOp::Reshape => 22,
                 BuiltinOp::Softmax => 25,
                 BuiltinOp::Custom => 32,
-                BuiltinOp::Dequantize => 108,
+                BuiltinOp::Pad => 34,
+                BuiltinOp::Transpose => 39,
+                BuiltinOp::Mean => 40,
+                BuiltinOp::Sub => 41,
+                BuiltinOp::Squeeze => 43,
+                BuiltinOp::StridedSlice => 45,
+                BuiltinOp::Split => 49,
+                BuiltinOp::PadV2 => 60,
+                BuiltinOp::Slice => 65,
+                BuiltinOp::ResizeNearestNeighbor => 97,
+                BuiltinOp::LeakyRelu => 98,
+                BuiltinOp::SplitV => 102,
                 BuiltinOp::Quantize => 114,
                 BuiltinOp::Unknown(v) => v,
             };
@@ -2075,9 +3260,15 @@ pub mod builder {
                 OpOptions::None => 0u8,
                 OpOptions::Conv2d { .. } => 1u8,
                 OpOptions::DepthwiseConv2d { .. } => 2u8,
-                OpOptions::Pool2d { .. } => 4u8,
+                OpOptions::Pool2d { .. } => 5u8,
                 OpOptions::Softmax { .. } => 9u8,
+                OpOptions::Concatenation { .. } => 10u8,
                 OpOptions::ActivationOnly(_) => 15u8,
+                OpOptions::StridedSlice { .. } => 32u8,
+                OpOptions::Reducer { .. } => 34u8,
+                OpOptions::Split { .. } => 36u8,
+                OpOptions::ResizeNearestNeighbor { .. } => 74u8,
+                OpOptions::LeakyRelu { .. } => 75u8,
             };
             let (o_tbl, o_p) = write_table_with_patches(
                 w,
@@ -2188,6 +3379,57 @@ pub mod builder {
             }
             OpOptions::Softmax { beta } => {
                 write_table_with_patches(w, &[Some(FieldVal::U32(beta.to_bits()))]).0
+            }
+            OpOptions::Concatenation { axis, activation } => {
+                write_table_with_patches(
+                    w,
+                    &[
+                        Some(FieldVal::I32(axis)),
+                        Some(FieldVal::U8(act_u8(activation))),
+                    ],
+                )
+                .0
+            }
+            OpOptions::StridedSlice {
+                begin_mask,
+                end_mask,
+                ellipsis_mask,
+                new_axis_mask,
+                shrink_axis_mask,
+            } => {
+                write_table_with_patches(
+                    w,
+                    &[
+                        Some(FieldVal::I32(begin_mask)),
+                        Some(FieldVal::I32(end_mask)),
+                        Some(FieldVal::I32(ellipsis_mask)),
+                        Some(FieldVal::I32(new_axis_mask)),
+                        Some(FieldVal::I32(shrink_axis_mask)),
+                    ],
+                )
+                .0
+            }
+            OpOptions::ResizeNearestNeighbor {
+                align_corners,
+                half_pixel_centers,
+            } => {
+                write_table_with_patches(
+                    w,
+                    &[
+                        Some(FieldVal::U8(u8::from(align_corners))),
+                        Some(FieldVal::U8(u8::from(half_pixel_centers))),
+                    ],
+                )
+                .0
+            }
+            OpOptions::LeakyRelu { alpha } => {
+                write_table_with_patches(w, &[Some(FieldVal::U32(alpha.to_bits()))]).0
+            }
+            OpOptions::Reducer { keep_dims } => {
+                write_table_with_patches(w, &[Some(FieldVal::U8(u8::from(keep_dims)))]).0
+            }
+            OpOptions::Split { num_splits } => {
+                write_table_with_patches(w, &[Some(FieldVal::I32(num_splits))]).0
             }
             OpOptions::None => 0,
         }

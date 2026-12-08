@@ -546,3 +546,352 @@ fn yolov8_and_yolov5_decode_letterbox_nms_and_topk_zero_alloc() {
     assert_eq!(topk[2].class_id, 4);
     assert!(topk[0].confidence > 0.7);
 }
+
+#[test]
+fn tflite_u8_and_yolo_ops_execute_with_zero_warm_allocs() {
+    // Build a synthetic graph exercising U8 Quantize/Pad/ResizeNN/StridedSlice/
+    // Concatenation (with requant)/Transpose/Mul (broadcast)/Sub/Logistic/Dequantize.
+    let i32_bytes =
+        |vals: &[i32]| -> Vec<u8> { vals.iter().flat_map(|&v| v.to_le_bytes()).collect() };
+    let model = TfliteModel {
+        version: 3,
+        description: "u8-and-yolo-ops".to_owned(),
+        opcodes: vec![
+            OpCode {
+                builtin: BuiltinOp::Pad,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::ResizeNearestNeighbor,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::StridedSlice,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Logistic,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Mul,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Concatenation,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Transpose,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Sub,
+                custom_code: String::new(),
+                version: 1,
+            },
+            OpCode {
+                builtin: BuiltinOp::Dequantize,
+                custom_code: String::new(),
+                version: 1,
+            },
+        ],
+        buffers: vec![
+            Vec::new(),                           // 0: dynamic
+            i32_bytes(&[0, 0, 0, 1, 0, 1, 0, 0]), // 1: pad [1,1,1,2] -> [1,2,2,2]
+            i32_bytes(&[4, 4]),                   // 2: resize target 4x4
+            i32_bytes(&[0, 0, 0, 0]),             // 3: slice begin
+            i32_bytes(&[1, 4, 4, 1]),             // 4: slice end (ch 0..1)
+            i32_bytes(&[1, 1, 1, 1]),             // 5: slice strides
+            vec![200u8],                          // 6: U8 scalar for broadcast Mul
+            i32_bytes(&[0, 3, 1, 2]),             // 7: perm NHWC -> NCHW
+            vec![128u8],                          // 8: U8 zero scalar for Sub
+        ],
+        subgraphs: vec![TfliteSubgraph {
+            name: "main".to_owned(),
+            inputs: vec![0],
+            outputs: vec![16],
+            tensors: vec![
+                // 0: input [1, 1, 1, 2] U8 (zp=128, scale=1/128)
+                TfliteTensor {
+                    name: "in".into(),
+                    shape: vec![1, 1, 1, 2],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 1: paddings [4, 2] I32
+                TfliteTensor {
+                    name: "pads".into(),
+                    shape: vec![4, 2],
+                    dtype: DType::I32,
+                    buffer: 1,
+                    scales: vec![],
+                    zero_points: vec![],
+                },
+                // 2: padded [1, 2, 2, 2] U8
+                TfliteTensor {
+                    name: "padded".into(),
+                    shape: vec![1, 2, 2, 2],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 3: resize size [2] I32
+                TfliteTensor {
+                    name: "size".into(),
+                    shape: vec![2],
+                    dtype: DType::I32,
+                    buffer: 2,
+                    scales: vec![],
+                    zero_points: vec![],
+                },
+                // 4: resized [1, 4, 4, 2] U8
+                TfliteTensor {
+                    name: "resized".into(),
+                    shape: vec![1, 4, 4, 2],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 5,6,7: slice begin/end/strides
+                TfliteTensor {
+                    name: "sb".into(),
+                    shape: vec![4],
+                    dtype: DType::I32,
+                    buffer: 3,
+                    scales: vec![],
+                    zero_points: vec![],
+                },
+                TfliteTensor {
+                    name: "se".into(),
+                    shape: vec![4],
+                    dtype: DType::I32,
+                    buffer: 4,
+                    scales: vec![],
+                    zero_points: vec![],
+                },
+                TfliteTensor {
+                    name: "ss".into(),
+                    shape: vec![4],
+                    dtype: DType::I32,
+                    buffer: 5,
+                    scales: vec![],
+                    zero_points: vec![],
+                },
+                // 8: sliced [1, 4, 4, 1] U8
+                TfliteTensor {
+                    name: "sliced".into(),
+                    shape: vec![1, 4, 4, 1],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 9: sig [1, 4, 4, 1] U8 (scale=1/256, zp=0)
+                TfliteTensor {
+                    name: "sig".into(),
+                    shape: vec![1, 4, 4, 1],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 256.0],
+                    zero_points: vec![0],
+                },
+                // 10: scalar U8 []
+                TfliteTensor {
+                    name: "sc".into(),
+                    shape: vec![],
+                    dtype: DType::U8,
+                    buffer: 6,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 11: mulled [1, 4, 4, 1] U8
+                TfliteTensor {
+                    name: "mulled".into(),
+                    shape: vec![1, 4, 4, 1],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 12: concat [1, 4, 4, 2] U8 (combines sig + mulled with different quant!)
+                TfliteTensor {
+                    name: "cat".into(),
+                    shape: vec![1, 4, 4, 2],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 13: perm [4] I32
+                TfliteTensor {
+                    name: "perm".into(),
+                    shape: vec![4],
+                    dtype: DType::I32,
+                    buffer: 7,
+                    scales: vec![],
+                    zero_points: vec![],
+                },
+                // 14: transposed [1, 2, 4, 4] U8
+                TfliteTensor {
+                    name: "tr".into(),
+                    shape: vec![1, 2, 4, 4],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 15: sub_zero [] U8 + subbed [1, 2, 4, 4] U8 -> actually reuse tensor 15 as zero, 16 as F32 out
+                TfliteTensor {
+                    name: "z".into(),
+                    shape: vec![],
+                    dtype: DType::U8,
+                    buffer: 8,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+                // 16: final F32 [1, 2, 4, 4]
+                TfliteTensor {
+                    name: "out".into(),
+                    shape: vec![1, 2, 4, 4],
+                    dtype: DType::F32,
+                    buffer: 0,
+                    scales: vec![],
+                    zero_points: vec![],
+                },
+                // 17: subbed [1, 2, 4, 4] U8
+                TfliteTensor {
+                    name: "subbed".into(),
+                    shape: vec![1, 2, 4, 4],
+                    dtype: DType::U8,
+                    buffer: 0,
+                    scales: vec![1.0 / 128.0],
+                    zero_points: vec![128],
+                },
+            ],
+            operators: vec![
+                TfliteOp {
+                    opcode_index: 0,
+                    inputs: vec![0, 1],
+                    outputs: vec![2],
+                    options: OpOptions::None,
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 1,
+                    inputs: vec![2, 3],
+                    outputs: vec![4],
+                    options: OpOptions::ResizeNearestNeighbor {
+                        align_corners: false,
+                        half_pixel_centers: true,
+                    },
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 2,
+                    inputs: vec![4, 5, 6, 7],
+                    outputs: vec![8],
+                    options: OpOptions::StridedSlice {
+                        begin_mask: 7,
+                        end_mask: 7,
+                        ellipsis_mask: 0,
+                        new_axis_mask: 0,
+                        shrink_axis_mask: 0,
+                    },
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 3,
+                    inputs: vec![8],
+                    outputs: vec![9],
+                    options: OpOptions::None,
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 4,
+                    inputs: vec![9, 10],
+                    outputs: vec![11],
+                    options: OpOptions::ActivationOnly(FusedActivation::None),
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 5,
+                    inputs: vec![9, 11],
+                    outputs: vec![12],
+                    options: OpOptions::Concatenation {
+                        axis: 3,
+                        activation: FusedActivation::None,
+                    },
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 6,
+                    inputs: vec![12, 13],
+                    outputs: vec![14],
+                    options: OpOptions::None,
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 7,
+                    inputs: vec![14, 15],
+                    outputs: vec![17],
+                    options: OpOptions::ActivationOnly(FusedActivation::None),
+                    custom_options: vec![],
+                },
+                TfliteOp {
+                    opcode_index: 8,
+                    inputs: vec![17],
+                    outputs: vec![16],
+                    options: OpOptions::None,
+                    custom_options: vec![],
+                },
+            ],
+        }],
+    };
+    let blob = serialize_tflite(&model);
+    let mut interp = TfliteInterpreter::from_bytes(&blob).expect("load u8+yolo ops model");
+    interp
+        .input_bytes_mut(0)
+        .unwrap()
+        .copy_from_slice(&[255, 128]);
+    interp.run().expect("warm run");
+    let (allocs, res) = count_allocs(|| {
+        for _ in 0..5 {
+            interp.run()?;
+        }
+        Ok::<(), MlError>(())
+    });
+    res.expect("steady run");
+    assert_eq!(
+        allocs, 0,
+        "U8 + YOLO ops must allocate 0 bytes warm, got {allocs}"
+    );
+    let out_bytes = interp.output_bytes(0).unwrap();
+    let out_f32: Vec<f32> = out_bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    assert_eq!(out_f32.len(), 32);
+    // Channel 0 (sig(1.0) ≈ 0.731 at top-left 2x2) > 0.6; Channel 1 (sig * (72/128) ≈ 0.41) > 0.3.
+    assert!(
+        out_f32[0] > 0.65 && out_f32[0] < 0.80,
+        "ch0[0]={}",
+        out_f32[0]
+    );
+    assert!(
+        out_f32[16] > 0.30 && out_f32[16] < 0.50,
+        "ch1[0]={}",
+        out_f32[16]
+    );
+}

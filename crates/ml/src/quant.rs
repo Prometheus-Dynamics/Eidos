@@ -41,6 +41,36 @@ impl QuantParams {
         };
         (rounded + self.zero_point).clamp(-128, 127) as i8
     }
+
+    #[inline]
+    pub fn dequantize_u8(self, q: u8) -> f32 {
+        (i32::from(q) - self.zero_point) as f32 * self.scale
+    }
+
+    #[inline]
+    pub fn quantize_u8(self, v: f32) -> u8 {
+        if self.scale <= 0.0 || !v.is_finite() {
+            return self.zero_point.clamp(0, 255) as u8;
+        }
+        let scaled = v / self.scale;
+        let rounded = if scaled >= 0.0 {
+            (scaled + 0.5) as i32
+        } else {
+            (scaled - 0.5) as i32
+        };
+        (rounded + self.zero_point).clamp(0, 255) as u8
+    }
+
+    /// Converts a `U8` tensor's affine quantization (`zp in 0..=255`) into the
+    /// exact algebraically equivalent signed `I8` quantization (`q_s = q_u ^ 0x80`,
+    /// `zp_s = zp_u - 128`).
+    #[inline]
+    pub const fn u8_as_shifted_i8(self) -> Self {
+        Self {
+            scale: self.scale,
+            zero_point: self.zero_point - 128,
+        }
+    }
 }
 
 /// Fixed-point requantization multiplier (`multiplier * 2^shift`, with

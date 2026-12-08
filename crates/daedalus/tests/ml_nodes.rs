@@ -426,3 +426,86 @@ fn ml_nodes_allocate_nothing_once_warm() {
     let _ = fs::remove_file(&yolo_path);
     let _ = fs::remove_file(&lbl_path);
 }
+
+#[test]
+#[ignore = "requires downloaded real .tflite models in EIDOS_ML_MODELS_DIR"]
+fn real_world_tflite_mobilenet_and_yolov8n_inference() {
+    let _exclusive = exclusive();
+    let dir = PathBuf::from(
+        std::env::var("EIDOS_ML_MODELS_DIR")
+            .expect("set EIDOS_ML_MODELS_DIR to directory with mobilenet + yolov8n .tflite files"),
+    );
+    let ctx = Ctx::new();
+
+    // 1. MobileNet v1 0.25 128 quant on grace_hopper.jpg -> expects "military uniform" in top-3.
+    let hopper_bytes = fs::read(dir.join("grace_hopper.jpg")).expect("read grace_hopper.jpg");
+    let hopper_lease = Arc::new(eidos_io::decode_jpeg(&hopper_bytes).expect("decode grace_hopper"));
+    let hopper_frame = common::styx_frame(&hopper_lease);
+
+    for model_name in [
+        "mobilenet_v1_0.25_128_quant.tflite",
+        "mobilenet_v1_1.0_224_quant.tflite",
+    ] {
+        let model_path = dir.join(model_name);
+        if !model_path.exists() {
+            continue;
+        }
+        let mut state = ClassifyState::default();
+        let cfg = ClassifyConfig {
+            model_path: model_path.to_string_lossy().into(),
+            labels_path: dir
+                .join("labels_mobilenet_quant_v1_224.txt")
+                .to_string_lossy()
+                .into(),
+            top_k: 5,
+            ..ClassifyConfig::default()
+        };
+        let out = classify(&ctx, &hopper_frame, cfg.clone(), &mut state).expect("classify cold");
+        let out2 = classify(&ctx, &hopper_frame, cfg, &mut state).expect("classify warm");
+        assert_eq!(out.items[0].class_id, out2.items[0].class_id);
+        assert!(
+            out2.items[0].confidence > 0.05,
+            "[{model_name}] expected calibrated top-1 probability > 0.05, got {:?}",
+            out2.items
+        );
+        assert!(
+            out2.items
+                .iter()
+                .any(|c| c.label.contains("military uniform")),
+            "[{model_name}] expected 'military uniform' in top-5, got {:?}",
+            out2.items
+        );
+    }
+
+    // 2. YOLOv8n INT8 (512x512) on bus.jpg -> expects "bus" and "person" detections.
+    let yolo_path = dir.join("yolov8n.tflite");
+    if yolo_path.exists() {
+        let bus_bytes = fs::read(dir.join("bus.jpg")).expect("read bus.jpg");
+        let bus_lease = Arc::new(eidos_io::decode_jpeg(&bus_bytes).expect("decode bus.jpg"));
+        let bus_frame = common::styx_frame(&bus_lease);
+        let mut state = YoloDetectState::default();
+        let cfg = YoloDetectConfig {
+            model_path: yolo_path.to_string_lossy().into(),
+            labels_path: dir.join("coco-labels.txt").to_string_lossy().into(),
+            confidence: 0.25,
+            iou_threshold: 0.45,
+            draw_overlay: true,
+            ..YoloDetectConfig::default()
+        };
+        let (dets, overlay) =
+            yolo_detect(&ctx, &bus_frame, cfg.clone(), &mut state).expect("yolo cold");
+        let (dets2, _) = yolo_detect(&ctx, &bus_frame, cfg, &mut state).expect("yolo warm");
+        assert!(overlay.is_some());
+        assert_eq!(dets.items.len(), dets2.items.len());
+        assert!(
+            dets2.items.iter().any(|d| d.label == "bus"),
+            "expected 'bus' detection on bus.jpg, got {:?}",
+            dets2.items
+        );
+        assert!(
+            dets2.items.iter().any(|d| d.label == "person"),
+            "expected 'person' detection on bus.jpg, got {:?}",
+            dets2.items
+        );
+    }
+}
