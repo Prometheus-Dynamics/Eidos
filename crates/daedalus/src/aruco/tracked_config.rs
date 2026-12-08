@@ -698,13 +698,16 @@ impl TrackedGroupConfig {
 
     /// The detector these settings describe.
     pub fn detector(&self) -> TrackedTagDetector {
+        let decoder = self.decode().decoder();
+        let marker_cells = decoder.marker_cells();
         TrackedTagDetector::new(
             TrackedTagStages {
                 mask: self.mask().stage_config(),
                 quads: self.quads().stage_config(),
-                decoder: self.decode().decoder(),
+                decoder,
                 validator: self.validate().validator(),
-                refiner: eidos_aruco::CornerRefiner::new(self.refine().stage_config()),
+                refiner: eidos_aruco::CornerRefiner::new(self.refine().stage_config())
+                    .with_marker_cells(marker_cells),
                 edge_offset: SUBPIXEL_QUAD_EDGE_OFFSET,
             },
             self.tracking(),

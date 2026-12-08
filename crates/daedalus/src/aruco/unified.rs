@@ -299,9 +299,18 @@ pub struct AprilTagPoseConfig {
         max = 1000,
         label = "Full search interval",
         group = "Detector",
-        description = "Frames between periodic full-frame searches in tracked mode."
+        description = "Frames between periodic full-frame searches in tracked mode when discovery_slices < 2."
     )]
     pub full_search_every: u32,
+    #[port(
+        default = 6,
+        min = 0,
+        max = 32,
+        label = "Discovery slices",
+        group = "Detector",
+        description = "Horizontal band slices for incremental FOV discovery in tracked mode (0/1 = legacy periodic full-frame search; >=2 spreads discovery evenly across N frames to eliminate P99/MAX frame spikes)."
+    )]
+    pub discovery_slices: u8,
     #[port(
         default = 1,
         min = 1,
@@ -395,6 +404,7 @@ impl Default for AprilTagPoseConfig {
             tracked: true,
             pyramid_level: 1,
             full_search_every: 12,
+            discovery_slices: 6,
             threads: 1,
             tag_size_m: 0.1651,
             refine_iterations: 0,
@@ -454,6 +464,7 @@ struct DetectorKey {
     tracked: bool,
     pyramid_level: u8,
     full_search_every: u32,
+    discovery_slices: u8,
 }
 
 struct UntrackedEngine {
@@ -762,6 +773,7 @@ pub fn apriltag_pose(
         tracked: config.tracked,
         pyramid_level: config.pyramid_level,
         full_search_every: config.full_search_every,
+        discovery_slices: config.discovery_slices,
     };
     if state.det_key != Some(key) {
         state.engine = Some(if config.tracked {
@@ -771,9 +783,16 @@ pub fn apriltag_pose(
                 full_search_every: config.full_search_every,
                 ..TrackedGroupConfig::default()
             };
-            let det = group_cfg
+            let mut det = group_cfg
                 .staged_mask_detector()
                 .with_level_shift(config.pyramid_level);
+            if config.discovery_slices >= 2 {
+                det = det.with_discovery_slices(config.discovery_slices);
+                // Seed cold-start frame 0 across the full FOV once so single-frame
+                // callers and startup streams lock immediately; frames 1..∞ use
+                // spike-free incremental band-sliced discovery.
+                det.request_full_search();
+            }
             let marker_cells = group_cfg.decode().decoder().marker_cells();
             DetectorEngine::Tracked {
                 detector: Box::new(det),
@@ -1260,8 +1279,8 @@ pub fn format_apriltag_json_with_fusion_status(
     let fusion_status = fusion_status.filter(|s| !s.is_empty());
     let det_count = detections.detections.items.len();
     let pose_count = poses.map_or(0, |p| p.poses.items.len());
-    let extra = if camera_pose.is_some() { 320 } else { 0 };
-    let mut out = String::with_capacity(96 + det_count * 128 + pose_count * 128 + extra);
+    let extra = if camera_pose.is_some() { 384 } else { 0 };
+    let mut out = String::with_capacity(160 + det_count * 224 + pose_count * 224 + extra);
 
     let family = if !detections.family.is_empty() {
         detections.family.as_str()
