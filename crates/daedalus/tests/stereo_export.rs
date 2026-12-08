@@ -791,40 +791,165 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
     .expect("auto-swap depth");
     let auto_valid = auto_depth.inverse_depth.iter().filter(|&&b| b > 0).count();
 
-    let mut auto_320_state = StereoDepthState::default();
-    let (auto_320_depth, _) = depth_stereo(
+    let mut raw_320_state = StereoDepthState::default();
+    let (raw_320_depth, _) = depth_stereo(
         &ctx,
         &left,
         &right,
         None,
         StereoDepthConfig {
             focal_px: 320.0,
+            post_filter: false,
             ..StereoDepthConfig::default()
         },
-        &mut auto_320_state,
+        &mut raw_320_state,
     )
-    .expect("auto-swap depth fx=320");
+    .expect("raw auto-swap depth fx=320");
+    let raw_320_valid = raw_320_depth
+        .inverse_depth
+        .iter()
+        .filter(|&&b| b > 0)
+        .count();
+
+    let mut auto_320_state = StereoDepthState::default();
+    let cfg_320 = StereoDepthConfig {
+        focal_px: 320.0,
+        ..StereoDepthConfig::default()
+    };
+    let (auto_320_depth, _) = depth_stereo(&ctx, &left, &right, None, cfg_320, &mut auto_320_state)
+        .expect("auto-swap depth fx=320");
     let auto_320_valid = auto_320_depth
         .inverse_depth
         .iter()
         .filter(|&&b| b > 0)
         .count();
 
-    let total = (auto_depth.width * auto_depth.height) as usize;
+    let smoothness = |inv: &[u8], w: usize, h: usize| -> (f64, f64) {
+        let mut sum_diff = 0u64;
+        let mut jumps = 0u64;
+        let mut pairs = 0u64;
+        for y in 0..h {
+            let row = &inv[y * w..(y + 1) * w];
+            for x in 0..(w - 1) {
+                let a = row[x];
+                let b = row[x + 1];
+                if a > 0 && b > 0 {
+                    let d = (i32::from(a) - i32::from(b)).unsigned_abs();
+                    sum_diff += u64::from(d);
+                    if d > 8 {
+                        jumps += 1;
+                    }
+                    pairs += 1;
+                }
+            }
+        }
+        if pairs == 0 {
+            (0.0, 0.0)
+        } else {
+            (
+                sum_diff as f64 / pairs as f64,
+                100.0 * jumps as f64 / pairs as f64,
+            )
+        }
+    };
+    let (w, h) = (
+        auto_320_depth.width as usize,
+        auto_320_depth.height as usize,
+    );
+    let (raw_mad, raw_jumps) = smoothness(&raw_320_depth.inverse_depth, w, h);
+    let (filt_mad, filt_jumps) = smoothness(&auto_320_depth.inverse_depth, w, h);
+
+    // Measure warm frame latency (AVG / P50 / P95 / P99 / MAX ms) over 25 frames
+    // for both raw SGBM and post-filtered SGBM.
+    let cfg_320_raw = StereoDepthConfig {
+        focal_px: 320.0,
+        post_filter: false,
+        ..StereoDepthConfig::default()
+    };
+    let mut raw_times_ms = Vec::with_capacity(25);
+    for _ in 0..25 {
+        let t0 = std::time::Instant::now();
+        let out = depth_stereo(&ctx, &left, &right, None, cfg_320_raw, &mut raw_320_state)
+            .expect("timed raw stereo");
+        raw_times_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+        drop(out);
+    }
+    raw_times_ms.sort_by(f64::total_cmp);
+    let raw_avg_ms = raw_times_ms.iter().sum::<f64>() / raw_times_ms.len() as f64;
+    let raw_p50_ms = raw_times_ms[raw_times_ms.len() / 2];
+
+    let mut times_ms = Vec::with_capacity(25);
+    for _ in 0..25 {
+        let t0 = std::time::Instant::now();
+        let out = depth_stereo(&ctx, &left, &right, None, cfg_320, &mut auto_320_state)
+            .expect("timed stereo");
+        times_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+        drop(out);
+    }
+    times_ms.sort_by(f64::total_cmp);
+    let avg_ms = times_ms.iter().sum::<f64>() / times_ms.len() as f64;
+    let p50_ms = times_ms[times_ms.len() / 2];
+    let p95_ms = times_ms[(times_ms.len() * 95) / 100];
+    let p99_ms = times_ms[(times_ms.len() * 99) / 100];
+    let max_ms = *times_ms.last().unwrap();
+
+    let dj = eidos_daedalus::stereo_export::format_depth_json(
+        &auto_320_depth,
+        None,
+        None,
+        eidos_daedalus::stereo_export::DepthJsonConfig {
+            focal_px: 320.0,
+            world_frame: false,
+            ..Default::default()
+        },
+    );
+    let dj_val: serde_json::Value = serde_json::from_str(&dj).expect("valid depth json");
+
+    if let Ok(dump_dir) = std::env::var("EIDOS_USB_STEREO_DUMP_DIR") {
+        let _ = std::fs::create_dir_all(&dump_dir);
+        let _ = std::fs::write(
+            format!("{dump_dir}/raw_inv.bin"),
+            &raw_320_depth.inverse_depth,
+        );
+        let _ = std::fs::write(
+            format!("{dump_dir}/filtered_inv.bin"),
+            &auto_320_depth.inverse_depth,
+        );
+    }
+
+    let total = w * h;
     println!(
-        "usb_stereo.jpg ({}x{}): no_swap(fx=600)={no_swap_valid}/{total} ({:.1}%), auto_swap(fx=600)={auto_valid}/{total} ({:.1}%), auto_swap(fx=320)={auto_320_valid}/{total} ({:.1}%)",
-        auto_depth.width,
-        auto_depth.height,
+        "usb_stereo.jpg ({w}x{h}): no_swap(fx=600)={no_swap_valid}/{total} ({:.1}%), auto_swap(fx=600)={auto_valid}/{total} ({:.1}%), raw(fx=320)={raw_320_valid}/{total} ({:.1}%), filtered(fx=320)={auto_320_valid}/{total} ({:.1}%)",
         100.0 * no_swap_valid as f64 / total as f64,
         100.0 * auto_valid as f64 / total as f64,
+        100.0 * raw_320_valid as f64 / total as f64,
         100.0 * auto_320_valid as f64 / total as f64,
+    );
+    println!(
+        "  smoothness: raw mad={raw_mad:.2} jump>8={raw_jumps:.2}% -> filtered mad={filt_mad:.2} jump>8={filt_jumps:.2}%"
+    );
+    println!(
+        "  depth_json: bytes={} grid={}x{} points={}",
+        dj.len(),
+        dj_val["grid_w"],
+        dj_val["grid_h"],
+        dj_val["points"].as_array().map_or(0, Vec::len),
+    );
+    println!(
+        "  warm latency (25 frames): raw AVG={raw_avg_ms:.2} P50={raw_p50_ms:.2} ms | filtered AVG={avg_ms:.2} P50={p50_ms:.2} P95={p95_ms:.2} P99={p99_ms:.2} MAX={max_ms:.2} ms (post-filter overhead: {:.2} ms)",
+        (avg_ms - raw_avg_ms).max(0.0)
     );
     assert!(
         auto_valid > 15_000 && auto_valid > no_swap_valid,
         "expected auto_swap_eyes to improve real usb_stereo.jpg coverage: auto={auto_valid}, no_swap={no_swap_valid}"
     );
     assert!(
-        auto_320_valid > 24_000,
-        "expected auto_swap_eyes + SGBM P1/P2 at 320px focal length to recover >31% valid depth: got {auto_320_valid}"
+        auto_320_valid > raw_320_valid && auto_320_valid > 27_000,
+        "expected edge-guided post-filter to increase valid depth: raw={raw_320_valid}, filtered={auto_320_valid}"
     );
+    assert!(
+        filt_mad < raw_mad,
+        "expected post-filter to smooth local depth noise: raw_mad={raw_mad:.2}, filt_mad={filt_mad:.2}"
+    );
+    assert!(dj.len() <= 60 * 1024);
 }

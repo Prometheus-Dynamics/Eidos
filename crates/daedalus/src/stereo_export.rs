@@ -204,7 +204,7 @@ pub struct StereoDepthConfig {
     )]
     pub block_size: u32,
     #[port(
-        default = 10,
+        default = 8,
         min = 0,
         max = 100,
         step = 1,
@@ -216,7 +216,7 @@ pub struct StereoDepthConfig {
     )]
     pub uniqueness_ratio: i32,
     #[port(
-        default = 50,
+        default = 100,
         min = 0,
         max = 500,
         step = 10,
@@ -296,6 +296,14 @@ pub struct StereoDepthConfig {
     )]
     pub auto_swap_eyes: bool,
     #[port(
+        default = true,
+        description = "Apply left-eye-guided disparity post-filtering (3x3 valid-only median, edge-guided hole fill, 5x5 joint bilateral smoothing, and temporal IIR stabilization).",
+        label = "Edge-aware post-filter",
+        group = "Stereo",
+        advanced = true
+    )]
+    pub post_filter: bool,
+    #[port(
         default = false,
         description = "Emit a colorized RGB24 depth preview frame on the preview output.",
         label = "Color preview",
@@ -312,14 +320,15 @@ impl Default for StereoDepthConfig {
             min_disparity: 0,
             num_disparities: 64,
             block_size: 5,
-            uniqueness_ratio: 10,
-            speckle_window_size: 50,
+            uniqueness_ratio: 8,
+            speckle_window_size: 100,
             speckle_range: 2,
             baseline_m: 0.06,
             focal_px: 600.0,
             min_depth_m: 0.2,
             max_depth_m: 6.0,
             auto_swap_eyes: true,
+            post_filter: true,
             preview: false,
         }
     }
@@ -502,12 +511,335 @@ fn probe_reversed_eyes(
     }
 }
 
+/// Gaussian luma-range weight LUT (`round(64 * exp(-d^2 / (2 * 14^2)))`) for
+/// fast integer joint bilateral filtering without `expf` or branches in inner loops.
+const BILATERAL_RANGE_LUT: [i32; 256] = {
+    const HEAD: [i32; 46] = [
+        64, 64, 63, 63, 61, 60, 58, 56, 54, 52, 50, 47, 44, 42, 39, 36, 33, 31, 28, 26, 23, 21, 19,
+        17, 15, 13, 11, 10, 9, 8, 6, 6, 5, 4, 3, 3, 2, 2, 2, 1, 1, 1, 1, 1, 0, 0,
+    ];
+    let mut lut = [0i32; 256];
+    let mut i = 0;
+    while i < HEAD.len() {
+        lut[i] = HEAD[i];
+        i += 1;
+    }
+    lut
+};
+
+/// Pass 1: Valid-only 3x3 median filter on fixed-point (`1/16 px`) disparity.
+///
+/// Removes isolated 1-2 px outlier speckles without blurring silhouettes or
+/// filling invalid pixels.
+fn median3x3_valid_only(
+    src: &[i16],
+    w: usize,
+    h: usize,
+    invalid_thresh: i32,
+    invalid_val: i16,
+    dst: &mut [i16],
+) {
+    dst.copy_from_slice(src);
+    if w < 3 || h < 3 {
+        return;
+    }
+    for y in 1..(h - 1) {
+        let row_p = (y - 1) * w;
+        let row_c = y * w;
+        let row_n = (y + 1) * w;
+        for x in 1..(w - 1) {
+            let center = src[row_c + x];
+            if i32::from(center) <= invalid_thresh {
+                dst[row_c + x] = invalid_val;
+                continue;
+            }
+            let mut vals = [0i16; 9];
+            let mut n = 0usize;
+            for &v in &[
+                src[row_p + x - 1],
+                src[row_p + x],
+                src[row_p + x + 1],
+                src[row_c + x - 1],
+                center,
+                src[row_c + x + 1],
+                src[row_n + x - 1],
+                src[row_n + x],
+                src[row_n + x + 1],
+            ] {
+                if i32::from(v) > invalid_thresh {
+                    vals[n] = v;
+                    n += 1;
+                }
+            }
+            if n < 3 {
+                dst[row_c + x] = invalid_val;
+            } else {
+                // Insertion sort on tiny 3..=9 stack array.
+                for i in 1..n {
+                    let key = vals[i];
+                    let mut j = i;
+                    while j > 0 && vals[j - 1] > key {
+                        vals[j] = vals[j - 1];
+                        j -= 1;
+                    }
+                    vals[j] = key;
+                }
+                dst[row_c + x] = vals[n / 2];
+            }
+        }
+    }
+}
+
+/// Pass 2: Left-eye-luma-guided small-hole fill (radius 1..=3 px).
+///
+/// Fills invalid pixels only when at least 2 nearby valid neighbors share
+/// similar left-eye luma (`|I(p) - I(q)| <= 20`). When matching neighbors
+/// straddle a depth discontinuity, prefers the background (lower-disparity)
+/// plane so foreground object boundaries stay razor sharp.
+fn edge_guided_hole_fill(
+    src: &[i16],
+    guide: &[u8],
+    w: usize,
+    h: usize,
+    invalid_thresh: i32,
+    dst: &mut [i16],
+) {
+    const OFFSETS: [(isize, isize, i32); 20] = [
+        // Radius 1 (weight 4)
+        (-1, 0, 4),
+        (1, 0, 4),
+        (0, -1, 4),
+        (0, 1, 4),
+        (-1, -1, 3),
+        (1, -1, 3),
+        (-1, 1, 3),
+        (1, 1, 3),
+        // Radius 2 (weight 2)
+        (-2, 0, 2),
+        (2, 0, 2),
+        (0, -2, 2),
+        (0, 2, 2),
+        (-2, -2, 2),
+        (2, -2, 2),
+        (-2, 2, 2),
+        (2, 2, 2),
+        // Radius 3 cardinals (weight 1)
+        (-3, 0, 1),
+        (3, 0, 1),
+        (0, -3, 1),
+        (0, 3, 1),
+    ];
+    const MAX_LUMA_DIFF: i32 = 20;
+    const JUMP_GUARD: i32 = 6 * DISP_SCALE;
+    const BG_BAND: i32 = 3 * DISP_SCALE;
+
+    dst.copy_from_slice(src);
+    if w < 7 || h < 7 {
+        return;
+    }
+    for y in 3..(h - 3) {
+        let row = y * w;
+        for x in 3..(w - 3) {
+            let idx = row + x;
+            if i32::from(src[idx]) > invalid_thresh {
+                continue;
+            }
+            let i0 = i32::from(guide[idx]);
+            // Quick skip for interior of large invalid voids (e.g. left blind strip).
+            if i32::from(src[idx - 1]) <= invalid_thresh
+                && i32::from(src[idx + 1]) <= invalid_thresh
+                && i32::from(src[idx - w]) <= invalid_thresh
+                && i32::from(src[idx + w]) <= invalid_thresh
+                && i32::from(src[idx - 2]) <= invalid_thresh
+                && i32::from(src[idx + 2]) <= invalid_thresh
+                && i32::from(src[idx - 2 * w]) <= invalid_thresh
+                && i32::from(src[idx + 2 * w]) <= invalid_thresh
+                && i32::from(src[idx - 3]) <= invalid_thresh
+                && i32::from(src[idx + 3]) <= invalid_thresh
+                && i32::from(src[idx - 3 * w]) <= invalid_thresh
+                && i32::from(src[idx + 3 * w]) <= invalid_thresh
+            {
+                continue;
+            }
+            let mut d_sum = 0i32;
+            let mut w_sum = 0i32;
+            let mut count = 0u32;
+            let mut min_d = i32::MAX;
+            let mut max_d = i32::MIN;
+            let mut samples = [(0i32, 0i32); 20];
+            let mut n_samples = 0usize;
+
+            for &(dx, dy, sw) in &OFFSETS {
+                let nx = (x as isize + dx) as usize;
+                let ny = (y as isize + dy) as usize;
+                let nidx = ny * w + nx;
+                let nd = i32::from(src[nidx]);
+                if nd <= invalid_thresh {
+                    continue;
+                }
+                let diff = (i32::from(guide[nidx]) - i0).abs();
+                if diff <= MAX_LUMA_DIFF {
+                    let wt = sw * (24 - diff);
+                    d_sum += nd * wt;
+                    w_sum += wt;
+                    count += 1;
+                    min_d = min_d.min(nd);
+                    max_d = max_d.max(nd);
+                    samples[n_samples] = (nd, wt);
+                    n_samples += 1;
+                }
+            }
+
+            if count >= 2 && w_sum > 0 {
+                if max_d - min_d <= JUMP_GUARD {
+                    dst[idx] = ((d_sum + w_sum / 2) / w_sum) as i16;
+                } else {
+                    // Occlusion boundary: select background (smaller disparity) cluster.
+                    let mut bg_d = 0i32;
+                    let mut bg_w = 0i32;
+                    let mut bg_n = 0u32;
+                    for &(nd, wt) in &samples[..n_samples] {
+                        if nd <= min_d + BG_BAND {
+                            bg_d += nd * wt;
+                            bg_w += wt;
+                            bg_n += 1;
+                        }
+                    }
+                    if bg_n >= 2 && bg_w > 0 {
+                        dst[idx] = ((bg_d + bg_w / 2) / bg_w) as i16;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Pass 3: Fast integer 5x5 joint bilateral filter guided by left-eye luma
+/// with a hard disparity-jump guard (`<= 4 px`) to prevent foreground/background
+/// bleeding across visual or geometric edges.
+fn joint_bilateral_5x5(
+    src: &[i16],
+    guide: &[u8],
+    w: usize,
+    h: usize,
+    invalid_thresh: i32,
+    dst: &mut [i16],
+) {
+    const SPATIAL_1D: [i32; 5] = [1, 2, 3, 2, 1];
+    const DISP_GUARD: i32 = 4 * DISP_SCALE;
+
+    dst.copy_from_slice(src);
+    if w < 5 || h < 5 {
+        return;
+    }
+    for y in 2..(h - 2) {
+        let row_c = y * w;
+        let s_rows = [
+            &src[(y - 2) * w..(y - 1) * w],
+            &src[(y - 1) * w..row_c],
+            &src[row_c..(y + 1) * w],
+            &src[(y + 1) * w..(y + 2) * w],
+            &src[(y + 2) * w..(y + 3) * w],
+        ];
+        let g_rows = [
+            &guide[(y - 2) * w..(y - 1) * w],
+            &guide[(y - 1) * w..row_c],
+            &guide[row_c..(y + 1) * w],
+            &guide[(y + 1) * w..(y + 2) * w],
+            &guide[(y + 2) * w..(y + 3) * w],
+        ];
+        let dst_row = &mut dst[row_c..(y + 1) * w];
+        for x in 2..(w - 2) {
+            let dc = i32::from(s_rows[2][x]);
+            if dc <= invalid_thresh {
+                continue;
+            }
+            let ic = i32::from(g_rows[2][x]);
+            let mut d_sum = 0i32;
+            let mut w_sum = 0i32;
+            for ky in 0..5 {
+                let wy = SPATIAL_1D[ky];
+                let sr = &s_rows[ky][x - 2..x + 3];
+                let gr = &g_rows[ky][x - 2..x + 3];
+                for kx in 0..5 {
+                    let nd = i32::from(sr[kx]);
+                    if nd <= invalid_thresh || (nd - dc).abs() > DISP_GUARD {
+                        continue;
+                    }
+                    let luma_diff = (i32::from(gr[kx]) - ic).unsigned_abs() as usize;
+                    let rw = BILATERAL_RANGE_LUT[luma_diff & 0xFF];
+                    let wt = wy * SPATIAL_1D[kx] * rw;
+                    d_sum += nd * wt;
+                    w_sum += wt;
+                }
+            }
+            if w_sum > 0 {
+                dst_row[x] = ((d_sum + w_sum / 2) / w_sum) as i16;
+            }
+        }
+    }
+}
+
+/// Pass 4: Lightweight temporal IIR stabilizer (`alpha = 0.55`) across
+/// consecutive frames when both left-eye luma (`|ΔI| <= 12`) and disparity
+/// (`|Δd| <= 3 px`) are stable, with instantaneous reset on motion or scene change.
+#[allow(clippy::too_many_arguments)]
+fn temporal_iir_stabilize(
+    disp: &mut [i16],
+    guide: &[u8],
+    prev_disp: &mut Vec<i16>,
+    prev_luma: &mut Vec<u8>,
+    prev_dims: &mut (usize, usize),
+    w: usize,
+    h: usize,
+    invalid_thresh: i32,
+) {
+    const LUMA_STATIC_MAX: i32 = 12;
+    const DISP_STATIC_MAX: i32 = 3 * DISP_SCALE;
+
+    let n = w * h;
+    if *prev_dims != (w, h) || prev_disp.len() != n || prev_luma.len() != n {
+        prev_disp.clear();
+        prev_disp.extend_from_slice(&disp[..n]);
+        prev_luma.clear();
+        prev_luma.extend_from_slice(&guide[..n]);
+        *prev_dims = (w, h);
+        return;
+    }
+
+    for i in 0..n {
+        let d_now = i32::from(disp[i]);
+        let d_prev = i32::from(prev_disp[i]);
+        let i_now = i32::from(guide[i]);
+        let i_prev = i32::from(prev_luma[i]);
+        let d_out = if d_now > invalid_thresh
+            && d_prev > invalid_thresh
+            && (i_now - i_prev).abs() <= LUMA_STATIC_MAX
+            && (d_now - d_prev).abs() <= DISP_STATIC_MAX
+        {
+            ((d_now * 55 + d_prev * 45 + 50) / 100) as i16
+        } else {
+            d_now as i16
+        };
+        disp[i] = d_out;
+        prev_disp[i] = d_out;
+        prev_luma[i] = guide[i];
+    }
+}
+
 /// Persistent scratch and pools of `eidos:depth.stereo`.
 #[derive(Default)]
 pub struct StereoDepthState {
     sgbm: Option<(StereoSgbmConfig, StereoSgbm)>,
     bm: Option<(StereoBmConfig, StereoBm)>,
     disparity: Vec<i16>,
+    guide_luma: Vec<u8>,
+    disp_a: Vec<i16>,
+    disp_b: Vec<i16>,
+    prev_disp: Vec<i16>,
+    prev_luma: Vec<u8>,
+    prev_dims: (usize, usize),
+    prev_swapped: bool,
     depths: OutputPool<DenseDepth>,
     preview_pool: Option<((u32, u32), FramePool<()>)>,
     frame_counter: u64,
@@ -599,7 +931,29 @@ pub fn depth_stereo(
     };
 
     let min_disp = config.min_disparity.max(0);
+    let invalid_thresh = ((min_disp - 1) * DISP_SCALE).max(0);
+    let invalid_val = ((min_disp - 1) * DISP_SCALE) as i16;
+    if swapped != state.prev_swapped {
+        state.prev_dims = (0, 0);
+        state.prev_swapped = swapped;
+    }
+
     ctx.timed(DepthStereoMetric::StereoNs, || -> Result<(), Fault> {
+        if config.post_filter {
+            // Copy tight left-eye luma guide before matcher consumes BorrowedLuma.
+            let n = w * h;
+            state.guide_luma.clear();
+            state
+                .guide_luma
+                .reserve(n.saturating_sub(state.guide_luma.capacity()));
+            for y in 0..h {
+                if let Some(row) = match_left.row(y) {
+                    state.guide_luma.extend_from_slice(&row[..w]);
+                } else {
+                    state.guide_luma.resize(state.guide_luma.len() + w, 0);
+                }
+            }
+        }
         match config.algorithm {
             StereoAlgorithm::Sgbm => {
                 let want = config.sgbm_config();
@@ -612,7 +966,7 @@ pub fn depth_stereo(
                 };
                 matcher
                     .compute(match_left, match_right, &mut state.disparity)
-                    .map_err(node_error)
+                    .map_err(node_error)?;
             }
             StereoAlgorithm::Bm => {
                 let want = config.bm_config(w.min(h));
@@ -625,9 +979,52 @@ pub fn depth_stereo(
                 };
                 matcher
                     .compute(match_left, match_right, &mut state.disparity)
-                    .map_err(node_error)
+                    .map_err(node_error)?;
             }
         }
+        if config.post_filter && state.disparity.len() == w * h && state.guide_luma.len() == w * h {
+            let n = w * h;
+            state.disp_a.resize(n, invalid_val);
+            state.disp_b.resize(n, invalid_val);
+            median3x3_valid_only(
+                &state.disparity,
+                w,
+                h,
+                invalid_thresh,
+                invalid_val,
+                &mut state.disp_a,
+            );
+            edge_guided_hole_fill(
+                &state.disp_a,
+                &state.guide_luma,
+                w,
+                h,
+                invalid_thresh,
+                &mut state.disp_b,
+            );
+            joint_bilateral_5x5(
+                &state.disp_b,
+                &state.guide_luma,
+                w,
+                h,
+                invalid_thresh,
+                &mut state.disp_a,
+            );
+            temporal_iir_stabilize(
+                &mut state.disp_a,
+                &state.guide_luma,
+                &mut state.prev_disp,
+                &mut state.prev_luma,
+                &mut state.prev_dims,
+                w,
+                h,
+                invalid_thresh,
+            );
+            state.disparity.copy_from_slice(&state.disp_a);
+        } else if !config.post_filter {
+            state.prev_dims = (0, 0);
+        }
+        Ok(())
     })?;
 
     let fx = match camera {
@@ -647,7 +1044,6 @@ pub fn depth_stereo(
     let inv_span = 254.0f32 / (near - far);
     // `z = fx * baseline / (d16 / 16) => 1/z = d16 / (16 * fx * baseline)`
     let inv_fx_b_scale = 1.0f32 / ((DISP_SCALE as f64) * fx * baseline) as f32;
-    let invalid_thresh = ((min_disp - 1) * DISP_SCALE).max(0);
 
     state.frame_counter = state.frame_counter.wrapping_add(1);
     let frame_id = if stamp.sequence != 0 {
@@ -1034,15 +1430,16 @@ impl Default for DepthJsonConfig {
 }
 
 /// Target maximum dimension of the compact 2D inverse-depth overlay grid in
-/// `eidos:export.depth_json` (e.g. `64×48` = 3072 u8 bytes -> 4096 base64 chars).
-const DEPTH_GRID_MAX_DIM: usize = 64;
+/// `eidos:export.depth_json` (e.g. `160×120` = 19,200 u8 bytes -> 25,600 base64
+/// chars, 6.25x higher resolution than `64×48`).
+const DEPTH_GRID_MAX_DIM: usize = 160;
 
 /// Hard JSON byte ceiling so `eidos:export.depth_json` stays comfortably under
-/// Orion's 64 KiB IPC frame limit even when `grid_b64` is included.
+/// Orion's 64 KiB IPC frame limit even when the `160×120` `grid_b64` is included.
 const DEPTH_JSON_MAX_BYTES: usize = 60 * 1024;
 
 /// Downsamples `inverse_depth` (`w × h`, `0` = invalid, `1..=255` = far..near)
-/// into a compact aspect-preserving grid (`<= 64×64`) stored in `grid_buf`.
+/// into a compact aspect-preserving grid (`<= 160×160`) stored in `grid_buf`.
 /// Returns `(grid_w, grid_h, total_valid_pixels)`.
 fn downsample_depth_grid(
     inverse_depth: &[u8],
@@ -1206,10 +1603,16 @@ pub fn format_depth_json(
             None
         };
 
+        // Dynamically bound emitted 3D points so `grid_b64` + `points` always
+        // span the full frame evenly and stay strictly under `DEPTH_JSON_MAX_BYTES`.
+        let remaining_bytes = DEPTH_JSON_MAX_BYTES.saturating_sub(out.len() + 64);
+        let byte_capped_points = (remaining_bytes / 36).max(1);
+        let effective_max_points = max_points.min(byte_capped_points);
+
         // Pick an effective stride that evenly spans the full frame within
-        // max_points while never dropping below the configured stride.
+        // effective_max_points while never dropping below the configured stride.
         let mut stride = base_stride;
-        while total_valid / (stride * stride) > max_points {
+        while total_valid / (stride * stride) > effective_max_points {
             stride += 1;
         }
 
@@ -1263,7 +1666,7 @@ pub fn format_depth_json(
                     b,
                 );
                 emitted += 1;
-                if emitted >= max_points {
+                if emitted >= effective_max_points {
                     break 'rows;
                 }
             }
@@ -1715,10 +2118,10 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&dj).expect("valid depth json");
         assert_eq!(parsed["width"], 160);
         assert_eq!(parsed["height"], 120);
-        assert_eq!(parsed["grid_w"], 64);
-        assert_eq!(parsed["grid_h"], 48);
+        assert_eq!(parsed["grid_w"], 160);
+        assert_eq!(parsed["grid_h"], 120);
         let grid_b64 = parsed["grid_b64"].as_str().expect("grid_b64 string");
-        assert_eq!(grid_b64.len(), 4096);
+        assert_eq!(grid_b64.len(), 25600);
         let pts = parsed["points"].as_array().expect("points array");
         assert!(!pts.is_empty() && pts.len() <= 512);
         let zs: Vec<f64> = pts.iter().map(|p| p[2].as_f64().unwrap()).collect();
@@ -1797,8 +2200,8 @@ mod tests {
             assert_eq!(out, expected);
         }
 
-        // Dense 640x480 depth map stays well under Orion's 64 KiB IPC frame limit
-        // even with max_points = 4096 and full 64x48 base64 grid included.
+        // Dense 640x480 depth map stays strictly under Orion's 60 KiB JSON budget
+        // even with full 160x120 base64 grid (25,600 chars) and max_points = 4096.
         let mut inv = vec![128u8; 640 * 480];
         // Mark top-left 10x10 corner invalid (0) to verify zero preservation.
         for y in 0..10 {
@@ -1814,17 +2217,17 @@ mod tests {
         };
         let default_json = format_depth_json(&dense, None, None, DepthJsonConfig::default());
         assert!(
-            default_json.len() < 48 * 1024,
-            "default depth_json should be well under 48 KiB, got {} bytes",
+            default_json.len() <= DEPTH_JSON_MAX_BYTES,
+            "default 160x120 depth_json must stay <= 60 KiB, got {} bytes",
             default_json.len()
         );
         let parsed: serde_json::Value =
             serde_json::from_str(&default_json).expect("valid default depth json");
-        assert_eq!(parsed["grid_w"], 64);
-        assert_eq!(parsed["grid_h"], 48);
+        assert_eq!(parsed["grid_w"], 160);
+        assert_eq!(parsed["grid_h"], 120);
         let b64 = parsed["grid_b64"].as_str().expect("grid_b64");
-        assert_eq!(b64.len(), 4096);
-        // Cell (0,0) covers x=0..10, y=0..10 which is all 0 -> first byte is 0 -> starts with 'A'.
+        assert_eq!(b64.len(), 25600);
+        // Cell (0,0) covers x=0..4, y=0..4 which is all 0 -> first byte is 0 -> starts with 'A'.
         assert!(
             b64.starts_with('A'),
             "expected invalid cell (0,0) == 0, got {}",
@@ -1832,7 +2235,7 @@ mod tests {
         );
         assert!(parsed["points"].as_array().unwrap().len() <= 1024);
 
-        // Even with max_points cranked to 4096, hard ceiling keeps payload < 60 KiB.
+        // Even with max_points cranked to 4096, hard ceiling keeps payload <= 60 KiB.
         let huge_cfg = DepthJsonConfig {
             stride: 1,
             max_points: 4096,
@@ -1841,11 +2244,112 @@ mod tests {
         let capped_json = format_depth_json(&dense, None, None, huge_cfg);
         assert!(
             capped_json.len() <= DEPTH_JSON_MAX_BYTES,
-            "capped depth_json exceeded 60 KiB: {} bytes",
+            "capped 160x120 depth_json exceeded 60 KiB: {} bytes",
             capped_json.len()
         );
         let _: serde_json::Value =
             serde_json::from_str(&capped_json).expect("capped depth json must remain valid JSON");
+    }
+
+    #[test]
+    fn disparity_post_filter_removes_speckles_fills_holes_preserves_edges_and_stabilizes() {
+        let (w, h) = (40usize, 30usize);
+        let invalid_val = -DISP_SCALE as i16;
+        let invalid_thresh = 0i32;
+
+        // Sharp vertical edge at x = 20: left half foreground (luma=40, disp=24 px),
+        // right half background (luma=200, disp=8 px).
+        let mut guide = vec![0u8; w * h];
+        let mut disp = vec![invalid_val; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                if x < 20 {
+                    guide[y * w + x] = 40;
+                    disp[y * w + x] = (24 * DISP_SCALE) as i16;
+                } else {
+                    guide[y * w + x] = 200;
+                    disp[y * w + x] = (8 * DISP_SCALE) as i16;
+                }
+            }
+        }
+        // Inject a 1-pixel outlier speckle inside background.
+        disp[15 * w + 30] = (50 * DISP_SCALE) as i16;
+        // Inject a small 2x2 hole inside the background (same luma 200).
+        for dy in 0..2 {
+            for dx in 0..2 {
+                disp[(10 + dy) * w + (28 + dx)] = invalid_val;
+            }
+        }
+        // Inject a 1-pixel hole right on the background side of the edge (x=20, luma=200):
+        // must fill from background (8 px), NOT bleed foreground (24 px)!
+        disp[15 * w + 20] = invalid_val;
+
+        let mut buf_a = vec![invalid_val; w * h];
+        let mut buf_b = vec![invalid_val; w * h];
+        median3x3_valid_only(&disp, w, h, invalid_thresh, invalid_val, &mut buf_a);
+        assert_eq!(
+            buf_a[15 * w + 30],
+            (8 * DISP_SCALE) as i16,
+            "3x3 median must wipe isolated outlier speckle"
+        );
+
+        edge_guided_hole_fill(&buf_a, &guide, w, h, invalid_thresh, &mut buf_b);
+        assert_eq!(
+            buf_b[10 * w + 28],
+            (8 * DISP_SCALE) as i16,
+            "edge-guided hole fill must close small same-luma hole"
+        );
+        assert_eq!(
+            buf_b[15 * w + 20],
+            (8 * DISP_SCALE) as i16,
+            "edge-guided hole fill must not bleed foreground disparity across visual edge"
+        );
+
+        joint_bilateral_5x5(&buf_b, &guide, w, h, invalid_thresh, &mut buf_a);
+        // Edge must remain razor-sharp on both sides of x = 20!
+        assert_eq!(
+            buf_a[15 * w + 19],
+            (24 * DISP_SCALE) as i16,
+            "joint bilateral must preserve foreground side of edge"
+        );
+        assert_eq!(
+            buf_a[15 * w + 20],
+            (8 * DISP_SCALE) as i16,
+            "joint bilateral must preserve background side of edge"
+        );
+
+        // Temporal IIR: small jitter (+1 px) on static pixel blends by alpha=0.55;
+        // big jump (+10 px) or motion resets instantaneously.
+        let mut prev_disp = Vec::new();
+        let mut prev_luma = Vec::new();
+        let mut prev_dims = (0, 0);
+        temporal_iir_stabilize(
+            &mut buf_a,
+            &guide,
+            &mut prev_disp,
+            &mut prev_luma,
+            &mut prev_dims,
+            w,
+            h,
+            invalid_thresh,
+        );
+        let mut frame2 = buf_a.clone();
+        frame2[15 * w + 30] = (9 * DISP_SCALE) as i16; // +1 px shimmer on static background
+        frame2[15 * w + 32] = (18 * DISP_SCALE) as i16; // +10 px sudden scene change
+        temporal_iir_stabilize(
+            &mut frame2,
+            &guide,
+            &mut prev_disp,
+            &mut prev_luma,
+            &mut prev_dims,
+            w,
+            h,
+            invalid_thresh,
+        );
+        // Expected blended value: (144*55 + 128*45 + 50)/100 = 137 (8.56 px).
+        assert_eq!(frame2[15 * w + 30], 137);
+        // Expected instant reset on +10 px jump: 288 (18.0 px).
+        assert_eq!(frame2[15 * w + 32], (18 * DISP_SCALE) as i16);
     }
 
     #[test]
