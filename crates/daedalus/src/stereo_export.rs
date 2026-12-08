@@ -67,6 +67,38 @@ fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
+/// Encodes `bytes` as standard RFC 4648 base64 directly into `out`.
+fn encode_base64_into(bytes: &[u8], out: &mut String) {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut i = 0;
+    while i + 3 <= bytes.len() {
+        let n =
+            (u32::from(bytes[i]) << 16) | (u32::from(bytes[i + 1]) << 8) | u32::from(bytes[i + 2]);
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        out.push(TABLE[(n & 0x3F) as usize] as char);
+        i += 3;
+    }
+    match bytes.len() - i {
+        1 => {
+            let n = u32::from(bytes[i]) << 16;
+            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+            out.push('=');
+            out.push('=');
+        }
+        2 => {
+            let n = (u32::from(bytes[i]) << 16) | (u32::from(bytes[i + 1]) << 8);
+            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+            out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+            out.push('=');
+        }
+        _ => {}
+    }
+}
+
 /// Maps normalized inverse depth `t` in `[0, 1]` (`0` = far, `1` = near) to an
 /// RGB8 color (blue far -> cyan -> green -> yellow -> red near).
 #[inline]
@@ -745,11 +777,11 @@ pub struct DepthJsonConfig {
     )]
     pub stride: u32,
     #[port(
-        default = 2048,
+        default = 1024,
         min = 1,
-        max = 20000,
+        max = 4096,
         step = 64,
-        description = "Maximum number of 3D points emitted per JSON message.",
+        description = "Maximum number of 3D points emitted per JSON message (capped to keep total payload under 64 KiB).",
         label = "Max points",
         group = "Export",
         advanced = false
@@ -805,7 +837,7 @@ impl Default for DepthJsonConfig {
     fn default() -> Self {
         Self {
             stride: 4,
-            max_points: 2048,
+            max_points: 1024,
             min_m: 0.2,
             max_m: 6.0,
             focal_px: 600.0,
@@ -814,8 +846,68 @@ impl Default for DepthJsonConfig {
     }
 }
 
+/// Target maximum dimension of the compact 2D inverse-depth overlay grid in
+/// `eidos:export.depth_json` (e.g. `64×48` = 3072 u8 bytes -> 4096 base64 chars).
+const DEPTH_GRID_MAX_DIM: usize = 64;
+
+/// Hard JSON byte ceiling so `eidos:export.depth_json` stays comfortably under
+/// Orion's 64 KiB IPC frame limit even when `grid_b64` is included.
+const DEPTH_JSON_MAX_BYTES: usize = 60 * 1024;
+
+/// Downsamples `inverse_depth` (`w × h`, `0` = invalid, `1..=255` = far..near)
+/// into a compact aspect-preserving grid (`<= 64×64`) stored in `grid_buf`.
+/// Returns `(grid_w, grid_h, total_valid_pixels)`.
+fn downsample_depth_grid(
+    inverse_depth: &[u8],
+    w: usize,
+    h: usize,
+    grid_buf: &mut [u8; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM],
+) -> (usize, usize, usize) {
+    if w == 0 || h == 0 || inverse_depth.len() < w * h {
+        return (0, 0, 0);
+    }
+    let (grid_w, grid_h) = if w >= h {
+        let gw = w.min(DEPTH_GRID_MAX_DIM);
+        let gh = ((h * gw + w / 2) / w).clamp(1, DEPTH_GRID_MAX_DIM);
+        (gw, gh)
+    } else {
+        let gh = h.min(DEPTH_GRID_MAX_DIM);
+        let gw = ((w * gh + h / 2) / h).clamp(1, DEPTH_GRID_MAX_DIM);
+        (gw, gh)
+    };
+
+    let mut total_valid = 0usize;
+    for gy in 0..grid_h {
+        let sy0 = gy * h / grid_h;
+        let sy1 = ((gy + 1) * h / grid_h).max(sy0 + 1).min(h);
+        for gx in 0..grid_w {
+            let sx0 = gx * w / grid_w;
+            let sx1 = ((gx + 1) * w / grid_w).max(sx0 + 1).min(w);
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for sy in sy0..sy1 {
+                let row = &inverse_depth[sy * w..sy * w + w];
+                for &v in &row[sx0..sx1] {
+                    if v > 0 {
+                        sum += u32::from(v);
+                        count += 1;
+                    }
+                }
+            }
+            total_valid += count as usize;
+            grid_buf[gy * grid_w + gx] = if count == 0 {
+                0
+            } else {
+                ((sum + count / 2) / count).clamp(1, 255) as u8
+            };
+        }
+    }
+    (grid_w, grid_h, total_valid)
+}
+
 /// Unprojects a [`DenseDepth`] (`eidos:dense_depth`) into a compact colored 3D
-/// point cloud JSON string for stock `daedalusd` IPC streaming.
+/// point cloud + 2D inverse-depth overlay grid JSON string for stock `daedalusd`
+/// IPC streaming.
 pub fn format_depth_json(
     depth: &DenseDepth,
     camera: Option<&CameraCalibration>,
@@ -826,21 +918,35 @@ pub fn format_depth_json(
     let h = depth.height as usize;
     let min_m = config.min_m.max(0.05);
     let max_m = config.max_m.max(min_m + 0.05);
-    let max_points = (config.max_points as usize).max(1);
+    let max_points = (config.max_points as usize).clamp(1, 4096);
     let base_stride = (config.stride as usize).max(1);
 
-    let mut out = String::with_capacity(128 + max_points.min(4096) * 34);
+    let mut grid_buf = [0u8; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM];
+    let (grid_w, grid_h, total_valid) =
+        downsample_depth_grid(&depth.inverse_depth, w, h, &mut grid_buf);
+    let grid_len = grid_w * grid_h;
+    let grid_b64_len = grid_len.div_ceil(3) * 4;
+
+    let mut out = String::with_capacity(
+        (256 + grid_b64_len + max_points.min(1536) * 34).min(DEPTH_JSON_MAX_BYTES),
+    );
     let _ = write!(
         out,
-        "{{\"frame\":{},\"width\":{},\"height\":{},\"min_m\":{:.3},\"max_m\":{:.3},\"points\":[",
+        "{{\"frame\":{},\"width\":{},\"height\":{},\"min_m\":{:.3},\"max_m\":{:.3},\"grid_w\":{},\"grid_h\":{},\"grid_b64\":\"",
         depth.frame,
         depth.width,
         depth.height,
         finite_f64(min_m),
         finite_f64(max_m),
+        grid_w,
+        grid_h,
     );
+    if grid_len > 0 {
+        encode_base64_into(&grid_buf[..grid_len], &mut out);
+    }
+    out.push_str("\",\"points\":[");
 
-    if w > 0 && h > 0 && depth.inverse_depth.len() >= w * h {
+    if w > 0 && h > 0 && depth.inverse_depth.len() >= w * h && total_valid > 0 {
         let (fx, fy, cx, cy) =
             match camera.filter(|c| c.is_calibrated() && c.fx > 0.0 && c.fy > 0.0) {
                 Some(cam) => {
@@ -913,10 +1019,10 @@ pub fn format_depth_json(
             None
         };
 
-        // Pick an effective stride that keeps sampled pixels within max_points
-        // while never dropping below the configured stride.
+        // Pick an effective stride that evenly spans the full frame within
+        // max_points while never dropping below the configured stride.
         let mut stride = base_stride;
-        while w.div_ceil(stride) * h.div_ceil(stride) > max_points * 4 {
+        while total_valid / (stride * stride) > max_points {
             stride += 1;
         }
 
@@ -928,6 +1034,9 @@ pub fn format_depth_json(
                 let byte = row[x];
                 if byte == 0 {
                     continue;
+                }
+                if out.len() + 64 >= DEPTH_JSON_MAX_BYTES {
+                    break 'rows;
                 }
                 let t = (f64::from(byte) - 1.0) / 254.0;
                 let inv_z = far + t * span;
@@ -1419,6 +1528,10 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&dj).expect("valid depth json");
         assert_eq!(parsed["width"], 160);
         assert_eq!(parsed["height"], 120);
+        assert_eq!(parsed["grid_w"], 64);
+        assert_eq!(parsed["grid_h"], 48);
+        let grid_b64 = parsed["grid_b64"].as_str().expect("grid_b64 string");
+        assert_eq!(grid_b64.len(), 4096);
         let pts = parsed["points"].as_array().expect("points array");
         assert!(!pts.is_empty() && pts.len() <= 512);
         let zs: Vec<f64> = pts.iter().map(|p| p[2].as_f64().unwrap()).collect();
@@ -1427,6 +1540,74 @@ mod tests {
             (mean_z - 2.0).abs() < 0.25,
             "expected stereo plane depth near 2.0 m, got {mean_z:.3} m"
         );
+    }
+
+    #[test]
+    fn depth_json_base64_and_orion_64kib_budget() {
+        // RFC 4648 base64 vectors.
+        for (input, expected) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"fooba", "Zm9vYmE="),
+            (b"foobar", "Zm9vYmFy"),
+        ] {
+            let mut out = String::new();
+            encode_base64_into(input, &mut out);
+            assert_eq!(out, expected);
+        }
+
+        // Dense 640x480 depth map stays well under Orion's 64 KiB IPC frame limit
+        // even with max_points = 4096 and full 64x48 base64 grid included.
+        let mut inv = vec![128u8; 640 * 480];
+        // Mark top-left 10x10 corner invalid (0) to verify zero preservation.
+        for y in 0..10 {
+            for x in 0..10 {
+                inv[y * 640 + x] = 0;
+            }
+        }
+        let dense = DenseDepth {
+            frame: 7,
+            width: 640,
+            height: 480,
+            inverse_depth: inv,
+        };
+        let default_json = format_depth_json(&dense, None, None, DepthJsonConfig::default());
+        assert!(
+            default_json.len() < 48 * 1024,
+            "default depth_json should be well under 48 KiB, got {} bytes",
+            default_json.len()
+        );
+        let parsed: serde_json::Value =
+            serde_json::from_str(&default_json).expect("valid default depth json");
+        assert_eq!(parsed["grid_w"], 64);
+        assert_eq!(parsed["grid_h"], 48);
+        let b64 = parsed["grid_b64"].as_str().expect("grid_b64");
+        assert_eq!(b64.len(), 4096);
+        // Cell (0,0) covers x=0..10, y=0..10 which is all 0 -> first byte is 0 -> starts with 'A'.
+        assert!(
+            b64.starts_with('A'),
+            "expected invalid cell (0,0) == 0, got {}",
+            &b64[..4]
+        );
+        assert!(parsed["points"].as_array().unwrap().len() <= 1024);
+
+        // Even with max_points cranked to 4096, hard ceiling keeps payload < 60 KiB.
+        let huge_cfg = DepthJsonConfig {
+            stride: 1,
+            max_points: 4096,
+            ..DepthJsonConfig::default()
+        };
+        let capped_json = format_depth_json(&dense, None, None, huge_cfg);
+        assert!(
+            capped_json.len() <= DEPTH_JSON_MAX_BYTES,
+            "capped depth_json exceeded 60 KiB: {} bytes",
+            capped_json.len()
+        );
+        let _: serde_json::Value =
+            serde_json::from_str(&capped_json).expect("capped depth json must remain valid JSON");
     }
 
     #[test]
