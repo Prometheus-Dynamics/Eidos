@@ -1430,16 +1430,68 @@ impl Default for DepthJsonConfig {
 }
 
 /// Target maximum dimension of the compact 2D inverse-depth overlay grid in
-/// `eidos:export.depth_json` (e.g. `160×120` = 19,200 u8 bytes -> 25,600 base64
-/// chars, 6.25x higher resolution than `64×48`).
-const DEPTH_GRID_MAX_DIM: usize = 160;
+/// `eidos:export.depth_json` (e.g. `200×150` = 30,000 u8 bytes -> 40,000 base64
+/// chars, comfortably under Orion's 64 KiB IPC frame limit while leaving ~20 KiB
+/// for backward-compatible `points`).
+const DEPTH_GRID_MAX_DIM: usize = 200;
 
 /// Hard JSON byte ceiling so `eidos:export.depth_json` stays comfortably under
-/// Orion's 64 KiB IPC frame limit even when the `160×120` `grid_b64` is included.
+/// Orion's 64 KiB IPC frame limit even when the `200×150` `grid_b64` is included.
 const DEPTH_JSON_MAX_BYTES: usize = 60 * 1024;
 
+/// Maximum inverse-depth deviation from a cell's median allowed into the
+/// downsampled cell average; wider jumps are depth discontinuities whose
+/// arithmetic average would create mid-air "flying pixels" when unprojected.
+const DEPTH_GRID_INLIER_DELTA: u8 = 12;
+
+/// Combines valid (`1..=255`) inverse-depth samples inside one downsampling cell
+/// without averaging across foreground/background depth discontinuities.
+#[inline]
+fn reduce_depth_cell(vals: &mut [u8], n: usize) -> u8 {
+    match n {
+        0 => 0,
+        1 => vals[0],
+        2 => {
+            let (a, b) = (vals[0], vals[1]);
+            if a.abs_diff(b) <= DEPTH_GRID_INLIER_DELTA {
+                (u16::from(a) + u16::from(b)).div_ceil(2) as u8
+            } else {
+                // Depth discontinuity: keep the nearer (foreground) surface to
+                // avoid generating a mid-air flying pixel.
+                a.max(b)
+            }
+        }
+        _ => {
+            // Insertion sort on small cell slices (<= 64 samples, typically 3..16).
+            for i in 1..n {
+                let key = vals[i];
+                let mut j = i;
+                while j > 0 && vals[j - 1] > key {
+                    vals[j] = vals[j - 1];
+                    j -= 1;
+                }
+                vals[j] = key;
+            }
+            // Upper median (`n / 2`) picks the foreground cluster on an even
+            // 50/50 split instead of blending across the discontinuity.
+            let median = vals[n / 2];
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for &v in &vals[..n] {
+                if v.abs_diff(median) <= DEPTH_GRID_INLIER_DELTA {
+                    sum += u32::from(v);
+                    count += 1;
+                }
+            }
+            ((sum + count / 2) / count).clamp(1, 255) as u8
+        }
+    }
+}
+
 /// Downsamples `inverse_depth` (`w × h`, `0` = invalid, `1..=255` = far..near)
-/// into a compact aspect-preserving grid (`<= 160×160`) stored in `grid_buf`.
+/// into a compact aspect-preserving grid (`<= 200×200`) stored in `grid_buf`,
+/// using bilateral-safe median-consistent averaging to prevent flying pixels
+/// across depth discontinuities.
 /// Returns `(grid_w, grid_h, total_valid_pixels)`.
 fn downsample_depth_grid(
     inverse_depth: &[u8],
@@ -1460,33 +1512,126 @@ fn downsample_depth_grid(
         (gw, gh)
     };
 
+    if grid_w == w && grid_h == h {
+        let len = w * h;
+        grid_buf[..len].copy_from_slice(&inverse_depth[..len]);
+        let total_valid = inverse_depth[..len].iter().filter(|&&v| v > 0).count();
+        return (grid_w, grid_h, total_valid);
+    }
+
     let mut total_valid = 0usize;
+    let mut samples = [0u8; 64];
     for gy in 0..grid_h {
         let sy0 = gy * h / grid_h;
         let sy1 = ((gy + 1) * h / grid_h).max(sy0 + 1).min(h);
+        let step_y = (sy1 - sy0).div_ceil(8).max(1);
         for gx in 0..grid_w {
             let sx0 = gx * w / grid_w;
             let sx1 = ((gx + 1) * w / grid_w).max(sx0 + 1).min(w);
-            let mut sum = 0u32;
-            let mut count = 0u32;
-            for sy in sy0..sy1 {
-                let row = &inverse_depth[sy * w..sy * w + w];
-                for &v in &row[sx0..sx1] {
-                    if v > 0 {
-                        sum += u32::from(v);
-                        count += 1;
+            let step_x = (sx1 - sx0).div_ceil(8).max(1);
+            let mut n = 0usize;
+            if step_x == 1 && step_y == 1 {
+                for sy in sy0..sy1 {
+                    let row = &inverse_depth[sy * w..sy * w + w];
+                    for &v in &row[sx0..sx1] {
+                        if v > 0 {
+                            samples[n] = v;
+                            n += 1;
+                        }
+                    }
+                }
+                total_valid += n;
+            } else {
+                for sy in sy0..sy1 {
+                    let row = &inverse_depth[sy * w..sy * w + w];
+                    let sample_row = (sy - sy0).is_multiple_of(step_y);
+                    for (dx, &v) in row[sx0..sx1].iter().enumerate() {
+                        if v > 0 {
+                            total_valid += 1;
+                            if sample_row && dx.is_multiple_of(step_x) && n < samples.len() {
+                                samples[n] = v;
+                                n += 1;
+                            }
+                        }
                     }
                 }
             }
-            total_valid += count as usize;
-            grid_buf[gy * grid_w + gx] = if count == 0 {
-                0
-            } else {
-                ((sum + count / 2) / count).clamp(1, 255) as u8
-            };
+            grid_buf[gy * grid_w + gx] = reduce_depth_cell(&mut samples, n);
         }
     }
     (grid_w, grid_h, total_valid)
+}
+
+/// Resolves `(fx, fy, cx, cy)` scaled to the `w × h` depth map resolution.
+fn resolve_depth_intrinsics(
+    w: usize,
+    h: usize,
+    camera: Option<&CameraCalibration>,
+    pose: Option<&MapPose>,
+    config: DepthJsonConfig,
+) -> (f64, f64, f64, f64) {
+    if w == 0 || h == 0 {
+        let f = config.focal_px.max(1.0);
+        return (f, f, 0.0, 0.0);
+    }
+    match camera.filter(|c| c.is_calibrated() && c.fx > 0.0 && c.fy > 0.0) {
+        Some(cam) => {
+            let sx = if cam.width > 0 {
+                w as f64 / f64::from(cam.width)
+            } else {
+                1.0
+            };
+            let sy = if cam.height > 0 {
+                h as f64 / f64::from(cam.height)
+            } else {
+                1.0
+            };
+            let cx = if cam.cx > 0.0 {
+                cam.cx * sx
+            } else {
+                w as f64 * 0.5
+            };
+            let cy = if cam.cy > 0.0 {
+                cam.cy * sy
+            } else {
+                h as f64 * 0.5
+            };
+            (cam.fx * sx, cam.fy * sy, cx, cy)
+        }
+        None => match pose.and_then(|p| {
+            p.camera
+                .as_ref()
+                .filter(|c| c.intrinsics.fx > 0.0 && c.intrinsics.fy > 0.0)
+                .map(|c| (c, p.calibration.width, p.calibration.height))
+        }) {
+            Some((cam, cal_w, cal_h)) => {
+                let sx = if cal_w > 0 {
+                    w as f64 / cal_w as f64
+                } else if cam.intrinsics.cx > 0.0 {
+                    w as f64 / (cam.intrinsics.cx * 2.0)
+                } else {
+                    1.0
+                };
+                let sy = if cal_h > 0 {
+                    h as f64 / cal_h as f64
+                } else if cam.intrinsics.cy > 0.0 {
+                    h as f64 / (cam.intrinsics.cy * 2.0)
+                } else {
+                    1.0
+                };
+                (
+                    cam.intrinsics.fx * sx,
+                    cam.intrinsics.fy * sy,
+                    cam.intrinsics.cx * sx,
+                    cam.intrinsics.cy * sy,
+                )
+            }
+            None => {
+                let f = config.focal_px.max(1.0);
+                (f, f, w as f64 * 0.5, h as f64 * 0.5)
+            }
+        },
+    }
 }
 
 /// Unprojects a [`DenseDepth`] (`eidos:dense_depth`) into a compact colored 3D
@@ -1505,6 +1650,14 @@ pub fn format_depth_json(
     let max_points = (config.max_points as usize).clamp(1, 4096);
     let base_stride = (config.stride as usize).max(1);
 
+    let (fx, fy, cx, cy) = resolve_depth_intrinsics(w, h, camera, pose, config);
+    let world_xform = if config.world_frame {
+        pose.and_then(|p| p.estimate.as_ref())
+            .map(|e| e.reference_from_camera)
+    } else {
+        None
+    };
+
     let mut grid_buf = [0u8; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM];
     let (grid_w, grid_h, total_valid) =
         downsample_depth_grid(&depth.inverse_depth, w, h, &mut grid_buf);
@@ -1512,18 +1665,45 @@ pub fn format_depth_json(
     let grid_b64_len = grid_len.div_ceil(3) * 4;
 
     let mut out = String::with_capacity(
-        (256 + grid_b64_len + max_points.min(1536) * 34).min(DEPTH_JSON_MAX_BYTES),
+        (384 + grid_b64_len + max_points.min(1536) * 34).min(DEPTH_JSON_MAX_BYTES),
     );
     let _ = write!(
         out,
-        "{{\"frame\":{},\"width\":{},\"height\":{},\"min_m\":{:.3},\"max_m\":{:.3},\"grid_w\":{},\"grid_h\":{},\"grid_b64\":\"",
+        "{{\"frame\":{},\"width\":{},\"height\":{},\"min_m\":{:.3},\"max_m\":{:.3},\"fx\":{:.3},\"fy\":{:.3},\"cx\":{:.3},\"cy\":{:.3}",
         depth.frame,
         depth.width,
         depth.height,
         finite_f64(min_m),
         finite_f64(max_m),
-        grid_w,
-        grid_h,
+        finite_f64(fx),
+        finite_f64(fy),
+        finite_f64(cx),
+        finite_f64(cy),
+    );
+    if let Some(xf) = world_xform {
+        let m = xf.rotation.m;
+        let t = xf.translation;
+        let _ = write!(
+            out,
+            ",\"world_from_cam\":[{:.5},{:.5},{:.5},{:.4},{:.5},{:.5},{:.5},{:.4},{:.5},{:.5},{:.5},{:.4}]",
+            finite_f64(m[0][0]),
+            finite_f64(m[0][1]),
+            finite_f64(m[0][2]),
+            finite_f64(t.x),
+            finite_f64(m[1][0]),
+            finite_f64(m[1][1]),
+            finite_f64(m[1][2]),
+            finite_f64(t.y),
+            finite_f64(m[2][0]),
+            finite_f64(m[2][1]),
+            finite_f64(m[2][2]),
+            finite_f64(t.z),
+        );
+    }
+    let _ = write!(
+        out,
+        ",\"grid_w\":{},\"grid_h\":{},\"grid_b64\":\"",
+        grid_w, grid_h
     );
     if grid_len > 0 {
         encode_base64_into(&grid_buf[..grid_len], &mut out);
@@ -1531,77 +1711,11 @@ pub fn format_depth_json(
     out.push_str("\",\"points\":[");
 
     if w > 0 && h > 0 && depth.inverse_depth.len() >= w * h && total_valid > 0 {
-        let (fx, fy, cx, cy) =
-            match camera.filter(|c| c.is_calibrated() && c.fx > 0.0 && c.fy > 0.0) {
-                Some(cam) => {
-                    let sx = if cam.width > 0 {
-                        w as f64 / f64::from(cam.width)
-                    } else {
-                        1.0
-                    };
-                    let sy = if cam.height > 0 {
-                        h as f64 / f64::from(cam.height)
-                    } else {
-                        1.0
-                    };
-                    let cx = if cam.cx > 0.0 {
-                        cam.cx * sx
-                    } else {
-                        w as f64 * 0.5
-                    };
-                    let cy = if cam.cy > 0.0 {
-                        cam.cy * sy
-                    } else {
-                        h as f64 * 0.5
-                    };
-                    (cam.fx * sx, cam.fy * sy, cx, cy)
-                }
-                None => match pose.and_then(|p| {
-                    p.camera
-                        .as_ref()
-                        .filter(|c| c.intrinsics.fx > 0.0 && c.intrinsics.fy > 0.0)
-                        .map(|c| (c, p.calibration.width, p.calibration.height))
-                }) {
-                    Some((cam, cal_w, cal_h)) => {
-                        let sx = if cal_w > 0 {
-                            w as f64 / cal_w as f64
-                        } else if cam.intrinsics.cx > 0.0 {
-                            w as f64 / (cam.intrinsics.cx * 2.0)
-                        } else {
-                            1.0
-                        };
-                        let sy = if cal_h > 0 {
-                            h as f64 / cal_h as f64
-                        } else if cam.intrinsics.cy > 0.0 {
-                            h as f64 / (cam.intrinsics.cy * 2.0)
-                        } else {
-                            1.0
-                        };
-                        (
-                            cam.intrinsics.fx * sx,
-                            cam.intrinsics.fy * sy,
-                            cam.intrinsics.cx * sx,
-                            cam.intrinsics.cy * sy,
-                        )
-                    }
-                    None => {
-                        let f = config.focal_px.max(1.0);
-                        (f, f, w as f64 * 0.5, h as f64 * 0.5)
-                    }
-                },
-            };
         let inv_fx = 1.0 / fx;
         let inv_fy = 1.0 / fy;
         let far = 1.0 / max_m;
         let near = 1.0 / min_m;
         let span = near - far;
-
-        let world_xform = if config.world_frame {
-            pose.and_then(|p| p.estimate.as_ref())
-                .map(|e| e.reference_from_camera)
-        } else {
-            None
-        };
 
         // Dynamically bound emitted 3D points so `grid_b64` + `points` always
         // span the full frame evenly and stay strictly under `DEPTH_JSON_MAX_BYTES`.
@@ -2201,7 +2315,7 @@ mod tests {
         }
 
         // Dense 640x480 depth map stays strictly under Orion's 60 KiB JSON budget
-        // even with full 160x120 base64 grid (25,600 chars) and max_points = 4096.
+        // even with full 200x150 base64 grid (40,000 chars) and max_points = 4096.
         let mut inv = vec![128u8; 640 * 480];
         // Mark top-left 10x10 corner invalid (0) to verify zero preservation.
         for y in 0..10 {
@@ -2218,22 +2332,35 @@ mod tests {
         let default_json = format_depth_json(&dense, None, None, DepthJsonConfig::default());
         assert!(
             default_json.len() <= DEPTH_JSON_MAX_BYTES,
-            "default 160x120 depth_json must stay <= 60 KiB, got {} bytes",
+            "default 200x150 depth_json must stay <= 60 KiB, got {} bytes",
             default_json.len()
         );
         let parsed: serde_json::Value =
             serde_json::from_str(&default_json).expect("valid default depth json");
-        assert_eq!(parsed["grid_w"], 160);
-        assert_eq!(parsed["grid_h"], 120);
+        assert_eq!(parsed["grid_w"], 200);
+        assert_eq!(parsed["grid_h"], 150);
+        assert_eq!(parsed["fx"].as_f64(), Some(600.0));
+        assert_eq!(parsed["fy"].as_f64(), Some(600.0));
+        assert_eq!(parsed["cx"].as_f64(), Some(320.0));
+        assert_eq!(parsed["cy"].as_f64(), Some(240.0));
+        assert!(
+            parsed.get("world_from_cam").is_none(),
+            "world_from_cam should be omitted when pose is None"
+        );
         let b64 = parsed["grid_b64"].as_str().expect("grid_b64");
-        assert_eq!(b64.len(), 25600);
-        // Cell (0,0) covers x=0..4, y=0..4 which is all 0 -> first byte is 0 -> starts with 'A'.
+        assert_eq!(b64.len(), 40000);
+        // Cell (0,0) covers x=0..3, y=0..3 which is all 0 -> first byte is 0 -> starts with 'A'.
         assert!(
             b64.starts_with('A'),
             "expected invalid cell (0,0) == 0, got {}",
             &b64[..4]
         );
-        assert!(parsed["points"].as_array().unwrap().len() <= 1024);
+        let pts = parsed["points"].as_array().unwrap();
+        assert!(
+            !pts.is_empty() && pts.len() <= 1024,
+            "expected backward-compat points within budget, got {}",
+            pts.len()
+        );
 
         // Even with max_points cranked to 4096, hard ceiling keeps payload <= 60 KiB.
         let huge_cfg = DepthJsonConfig {
@@ -2244,11 +2371,177 @@ mod tests {
         let capped_json = format_depth_json(&dense, None, None, huge_cfg);
         assert!(
             capped_json.len() <= DEPTH_JSON_MAX_BYTES,
-            "capped 160x120 depth_json exceeded 60 KiB: {} bytes",
+            "capped 200x150 depth_json exceeded 60 KiB: {} bytes",
             capped_json.len()
         );
         let _: serde_json::Value =
             serde_json::from_str(&capped_json).expect("capped depth json must remain valid JSON");
+    }
+
+    #[test]
+    fn depth_json_exports_scaled_intrinsics_and_world_from_cam_matching_points() {
+        let dense = DenseDepth {
+            frame: 9,
+            width: 320,
+            height: 240,
+            inverse_depth: vec![128u8; 320 * 240],
+        };
+        // Calibration authored at 640x480 must scale by 0.5x to match 320x240 depth.
+        let cam = CameraCalibration {
+            fx: 640.0,
+            fy: 620.0,
+            cx: 310.0,
+            cy: 230.0,
+            width: 640,
+            height: 480,
+            ..CameraCalibration::default()
+        };
+        let xf = Se3Transform {
+            rotation: RotationMatrix3 {
+                m: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            },
+            translation: Translation3 {
+                x: 1.25,
+                y: -0.5,
+                z: 0.75,
+            },
+        };
+        let pose = MapPose {
+            frame: 9,
+            t_ns: 0,
+            sequence: 9,
+            state: "tracking",
+            reason: String::new(),
+            estimate: Some(eidos_mapping::PoseEstimate {
+                reference_from_camera: xf,
+                covariance: [[0.0; 6]; 6],
+                sigma: eidos_estimation::PoseSigma {
+                    position_m: [0.01; 3],
+                    rotation_deg: [0.1; 3],
+                },
+                source: "map",
+                rms_px: 0.2,
+                points: 50,
+                hypotheses: Vec::new(),
+                chosen: 0,
+                why: String::new(),
+                rig: None,
+            }),
+            weak: None,
+            calibration: eidos_mapping::CalibrationInfo::default(),
+            camera: None,
+            alignment: eidos_mapping::AlignmentState {
+                aligned: true,
+                matched_tags: 1,
+                residual_m: 0.01,
+            },
+        };
+
+        let js = format_depth_json(
+            &dense,
+            Some(&cam),
+            Some(&pose),
+            DepthJsonConfig {
+                stride: 32,
+                max_points: 64,
+                min_m: 0.2,
+                max_m: 6.0,
+                focal_px: 999.0,
+                world_frame: true,
+            },
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&js).expect("valid depth json");
+        assert_eq!(parsed["grid_w"], 200);
+        assert_eq!(parsed["grid_h"], 150);
+        assert_eq!(parsed["fx"].as_f64(), Some(320.0));
+        assert_eq!(parsed["fy"].as_f64(), Some(310.0));
+        assert_eq!(parsed["cx"].as_f64(), Some(155.0));
+        assert_eq!(parsed["cy"].as_f64(), Some(115.0));
+
+        let mat: Vec<f64> = parsed["world_from_cam"]
+            .as_array()
+            .expect("world_from_cam array")
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        assert_eq!(mat.len(), 12);
+        assert!((mat[0] - 0.0).abs() < 1e-5);
+        assert!((mat[1] - (-1.0)).abs() < 1e-5);
+        assert!((mat[3] - 1.25).abs() < 1e-4);
+        assert!((mat[4] - 1.0).abs() < 1e-5);
+        assert!((mat[7] - (-0.5)).abs() < 1e-4);
+        assert!((mat[10] - 1.0).abs() < 1e-5);
+        assert!((mat[11] - 0.75).abs() < 1e-4);
+
+        // Unproject pixel (0, 0) using exported intrinsics + world_from_cam and verify
+        // it matches the first emitted 3D point in `points`.
+        let fx = parsed["fx"].as_f64().unwrap();
+        let fy = parsed["fy"].as_f64().unwrap();
+        let cx = parsed["cx"].as_f64().unwrap();
+        let cy = parsed["cy"].as_f64().unwrap();
+        let inv_z = (1.0 / 6.0) + ((128.0 - 1.0) / 254.0) * (1.0 / 0.2 - 1.0 / 6.0);
+        let zc = 1.0 / inv_z;
+        let xc = (0.0 - cx) / fx * zc;
+        let yc = (0.0 - cy) / fy * zc;
+        let wx = mat[0] * xc + mat[1] * yc + mat[2] * zc + mat[3];
+        let wy = mat[4] * xc + mat[5] * yc + mat[6] * zc + mat[7];
+        let wz = mat[8] * xc + mat[9] * yc + mat[10] * zc + mat[11];
+        let pt0 = parsed["points"][0].as_array().expect("first point");
+        assert!((pt0[0].as_f64().unwrap() - wx).abs() < 2e-3);
+        assert!((pt0[1].as_f64().unwrap() - wy).abs() < 2e-3);
+        assert!((pt0[2].as_f64().unwrap() - wz).abs() < 2e-3);
+
+        // When world_frame is false, world_from_cam must be omitted.
+        let cam_only = format_depth_json(
+            &dense,
+            Some(&cam),
+            Some(&pose),
+            DepthJsonConfig {
+                world_frame: false,
+                ..DepthJsonConfig::default()
+            },
+        );
+        let parsed_cam: serde_json::Value = serde_json::from_str(&cam_only).unwrap();
+        assert!(parsed_cam.get("world_from_cam").is_none());
+    }
+
+    #[test]
+    fn downsample_depth_grid_prevents_flying_pixels_and_smooths_continuous_surfaces() {
+        let (w, h) = (320usize, 240usize);
+        let mut inv = vec![40u8; w * h];
+        // Sharp vertical foreground/background boundary at x = 159 (straddles a 2-pixel cell
+        // when downsampling 320 -> 200) and sharp horizontal boundary at y = 119.
+        for y in 0..119 {
+            for x in 0..159 {
+                inv[y * w + x] = 200;
+            }
+        }
+        let mut grid_buf = [0u8; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM];
+        let (gw, gh, valid) = downsample_depth_grid(&inv, w, h, &mut grid_buf);
+        assert_eq!((gw, gh), (200, 150));
+        assert_eq!(valid, w * h);
+        for &v in &grid_buf[..gw * gh] {
+            assert!(
+                v == 40 || v == 200,
+                "flying pixel detected across sharp depth edge: got {v} (expected 40 or 200)"
+            );
+        }
+
+        // On a smooth continuous surface within +-12, samples average cleanly.
+        let mut smooth = vec![120u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                smooth[y * w + x] = 120 + ((x + y) % 5) as u8; // 120..=124
+            }
+        }
+        let (gw2, gh2, _) = downsample_depth_grid(&smooth, w, h, &mut grid_buf);
+        assert_eq!((gw2, gh2), (200, 150));
+        for &v in &grid_buf[..gw2 * gh2] {
+            assert!(
+                (120..=124).contains(&v),
+                "smooth surface value out of range: {v}"
+            );
+        }
     }
 
     #[test]
