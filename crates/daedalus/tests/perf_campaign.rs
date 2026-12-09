@@ -17,7 +17,10 @@ use eidos_aruco::ArucoDictionaryKind;
 use eidos_daedalus::aruco::{
     AprilTagPoseConfig, AprilTagPoseState, apriltag_pose, format_apriltag_json,
 };
-use eidos_daedalus::ml::{ClassifyConfig, ClassifyState, classify, format_detections_2d_json};
+use eidos_daedalus::frames::StyxFrame;
+use eidos_daedalus::ml::{
+    ClassifyConfig, ClassifyState, MlAccelerator, classify, format_detections_2d_json,
+};
 use eidos_daedalus::stereo_export::{
     DepthJsonConfig, SplitSbsConfig, SplitSbsState, StereoDepthConfig, StereoDepthState,
     depth_stereo, format_depth_json, split_sbs,
@@ -294,72 +297,110 @@ fn bench_perf_campaign_all() {
     // -----------------------------------------------------------------------
     // 3. ml-classify-live (real mobilenet_v1_0.5_160_quant.tflite)
     // -----------------------------------------------------------------------
-    let model_path =
-        Path::new("/mnt/nvme-wd/agy/target/helios/ml-models/mobilenet_v1_0.5_160_quant.tflite");
-    let labels_path = Path::new("/mnt/nvme-wd/agy/target/helios/ml-models/imagenet_labels.txt");
-    let img_path = Path::new("/mnt/nvme-wd/agy/wt/eidos/Myra.jpg");
+    // The model directory and image can be moved (EIDOS_ML_MODELS_DIR,
+    // EIDOS_PERF_IMAGE) so the same binary runs on a board. With
+    // EIDOS_PERF_NPU_DEVICE set (a Lemnos npu/1 device name; "any" for the
+    // first), a second row runs Google's Edge TPU build of the same model on
+    // that device through lemnosd (EIDOS_LEMNOS_SOCKET, else the default).
+    let models = std::env::var("EIDOS_ML_MODELS_DIR")
+        .unwrap_or_else(|_| "/mnt/nvme-wd/agy/target/helios/ml-models".to_owned());
+    let models = Path::new(&models);
+    let img_path = std::env::var("EIDOS_PERF_IMAGE")
+        .unwrap_or_else(|_| "/mnt/nvme-wd/agy/wt/eidos/Myra.jpg".to_owned());
+    let img_path = Path::new(&img_path);
+    let labels_path = models.join("imagenet_labels.txt");
+    let model_path = models.join("mobilenet_v1_0.5_160_quant.tflite");
     if model_path.exists() && img_path.exists() {
-        let img_bytes = std::fs::read(img_path).expect("read Myra.jpg");
-        let img_lease = Arc::new(eidos_io::decode_jpeg(&img_bytes).expect("decode Myra.jpg"));
+        let img_bytes = std::fs::read(img_path).expect("read the perf image");
+        let img_lease = Arc::new(eidos_io::decode_jpeg(&img_bytes).expect("decode the perf image"));
         let img_frame = common::styx_frame(&img_lease);
-        let mut cls_state = ClassifyState::default();
         let cfg = ClassifyConfig {
             model_path: model_path.to_string_lossy().into(),
             labels_path: labels_path.to_string_lossy().into(),
             top_k: 5,
             ..ClassifyConfig::default()
         };
-        for _ in 0..3 {
-            let out = classify(&ctx, &img_frame, cfg.clone(), &mut cls_state).expect("warmup ml");
+        ml_classify_live(&ctx, &img_frame, "mobilenet_v1_0.5_160", cfg);
+        if let Ok(device) = std::env::var("EIDOS_PERF_NPU_DEVICE") {
+            let cfg = ClassifyConfig {
+                model_path: models
+                    .join("mobilenet_v1_0.5_160_quant_edgetpu.tflite")
+                    .to_string_lossy()
+                    .into(),
+                labels_path: labels_path.to_string_lossy().into(),
+                top_k: 5,
+                accelerator: MlAccelerator::Npu,
+                npu_device: if device == "any" {
+                    String::new()
+                } else {
+                    device
+                },
+                lemnos_socket: std::env::var("EIDOS_LEMNOS_SOCKET")
+                    .unwrap_or_else(|_| ClassifyConfig::default().lemnos_socket),
+            };
+            ml_classify_live(&ctx, &img_frame, "mobilenet_v1_0.5_160 edgetpu npu/1", cfg);
+        }
+    }
+}
+
+/// 3 warm-up frames (the Edge TPU's first run also loads its parameters), 30
+/// timed frames, then the heap allocations over 5 more.
+#[allow(clippy::print_stdout)]
+fn ml_classify_live(ctx: &Ctx, frame: &StyxFrame, label: &str, cfg: ClassifyConfig) {
+    let mut cls_state = ClassifyState::default();
+    for _ in 0..3 {
+        let out = classify(ctx, frame, cfg.clone(), &mut cls_state).expect("warmup ml");
+        drop(out);
+    }
+    let mut cls_ms = Vec::with_capacity(30);
+    let mut json_ms = Vec::with_capacity(30);
+    let (mut pre_us, mut h2d_us, mut inv_us, mut d2h_us, mut post_us) =
+        (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut top1_id = 0u32;
+    let mut top1_conf = 0.0f32;
+    let cfgs: Vec<ClassifyConfig> = (0..30).map(|_| cfg.clone()).collect();
+    for c in cfgs {
+        let t0 = Instant::now();
+        let out = classify(ctx, frame, c, &mut cls_state).expect("classify");
+        let t1 = Instant::now();
+        let js = format_detections_2d_json(None, Some(&out));
+        let t2 = Instant::now();
+        pre_us += out.timing_us.preprocess_us;
+        h2d_us += out.timing_us.h2d_us;
+        inv_us += out.timing_us.invoke_us;
+        d2h_us += out.timing_us.d2h_us;
+        post_us += out.timing_us.postprocess_us;
+        if let Some(first) = out.items.first() {
+            top1_id = first.class_id;
+            top1_conf = first.confidence;
+        }
+        cls_ms.push((t1 - t0).as_secs_f64() * 1e3);
+        json_ms.push((t2 - t1).as_secs_f64() * 1e3);
+        std::hint::black_box(&js);
+    }
+    let alloc_cfgs: Vec<ClassifyConfig> = (0..5).map(|_| cfg.clone()).collect();
+    let (ml_allocs, ()) = allocations_during(|| {
+        for c in alloc_cfgs {
+            let out = classify(ctx, frame, c, &mut cls_state).expect("alloc ml");
             drop(out);
         }
-        let mut cls_ms = Vec::with_capacity(30);
-        let mut json_ms = Vec::with_capacity(30);
-        let mut pre_us = 0u64;
-        let mut inv_us = 0u64;
-        let mut post_us = 0u64;
-        let mut top1_id = 0u32;
-        let mut top1_conf = 0.0f32;
-        let cfgs: Vec<ClassifyConfig> = (0..30).map(|_| cfg.clone()).collect();
-        for c in cfgs {
-            let t0 = Instant::now();
-            let out = classify(&ctx, &img_frame, c, &mut cls_state).expect("classify");
-            let t1 = Instant::now();
-            let js = format_detections_2d_json(None, Some(&out));
-            let t2 = Instant::now();
-            pre_us += out.timing_us.preprocess_us;
-            inv_us += out.timing_us.invoke_us;
-            post_us += out.timing_us.postprocess_us;
-            if let Some(first) = out.items.first() {
-                top1_id = first.class_id;
-                top1_conf = first.confidence;
-            }
-            cls_ms.push((t1 - t0).as_secs_f64() * 1e3);
-            json_ms.push((t2 - t1).as_secs_f64() * 1e3);
-            std::hint::black_box(&js);
-        }
-        let alloc_cfgs: Vec<ClassifyConfig> = (0..5).map(|_| cfg.clone()).collect();
-        let (ml_allocs, ()) = allocations_during(|| {
-            for c in alloc_cfgs {
-                let out = classify(&ctx, &img_frame, c, &mut cls_state).expect("alloc ml");
-                drop(out);
-            }
-        });
-        let sc = summarize(&mut cls_ms);
-        let sj = summarize(&mut json_ms);
-        println!(
-            "[ml-classify-live mobilenet_v1_0.5_160 (30f)] top1={top1_id} ({top1_conf:.3}) | \
-             AVG={:.3} P50={:.3} P90={:.3} P99={:.3} MAX={:.3} ms \
-             (pre={}us inv={}us post={}us) | json AVG={:.4} ms | warm_allocs(5f)={ml_allocs}",
-            sc.avg,
-            sc.p50,
-            sc.p90,
-            sc.p99,
-            sc.max,
-            pre_us / 30,
-            inv_us / 30,
-            post_us / 30,
-            sj.avg,
-        );
-    }
+    });
+    let sc = summarize(&mut cls_ms);
+    let sj = summarize(&mut json_ms);
+    println!(
+        "[ml-classify-live {label} (30f)] top1={top1_id} ({top1_conf:.3}) | \
+         AVG={:.3} P50={:.3} P90={:.3} P99={:.3} MAX={:.3} ms \
+         (pre={}us inv={}us post={}us; h2d={}us d2h={}us) | json AVG={:.4} ms | warm_allocs(5f)={ml_allocs}",
+        sc.avg,
+        sc.p50,
+        sc.p90,
+        sc.p99,
+        sc.max,
+        pre_us / 30,
+        inv_us / 30,
+        post_us / 30,
+        h2d_us / 30,
+        d2h_us / 30,
+        sj.avg,
+    );
 }
