@@ -334,6 +334,10 @@ fn translating_single_camera_live_map_to_dense_map_to_depth_json_emits_real_metr
     );
 }
 
+/// Keyframe steps per tick in the budgeted test: the first keyframe's depth
+/// comes out a dozen ticks after its neighbour window closes.
+const STEPS_PER_TICK: u32 = 200;
+
 #[test]
 fn default_budgeted_dense_map_emits_monocular_depth_json_without_calibration_wire() {
     let reg = registry();
@@ -354,12 +358,21 @@ fn default_budgeted_dense_map_emits_monocular_depth_json_without_calibration_wir
         Lit::Str("apriltag_36h11".to_owned()),
     );
 
-    // Zero config overrides on `dense.map` at all: exercises the real default
-    // `budget_ms = 2.0` incremental pacing + `pose.camera` adoption + `depth_hz`
-    // emission end-to-end.
+    // Budgeted incremental pacing + `pose.camera` adoption + the default
+    // `depth_hz` emission, end-to-end. The one override is the budget's unit:
+    // `budget_steps` runs the same incremental path as the default
+    // `budget_ms = 2.0`, but the deadline is a step count, so the result does
+    // not depend on the build or the host's load. (A keyframe here is about
+    // 2,000-2,600 steps: ~25 ms of release CPU, but ~0.4 s or more in a debug
+    // build, more than 160 ticks of 2 ms can hold.)
     b.add_node(ids::DENSE_MAP, "dense_map");
     b.from_host("frame", "dense_map", "frame");
     b.connect("live_map", "pose", "dense_map", "pose");
+    b.set_const(
+        "dense_map",
+        "budget_steps",
+        Lit::Int(i64::from(STEPS_PER_TICK)),
+    );
 
     b.add_node(ids::DEPTH_JSON, "depth_json");
     b.connect("dense_map", "depth", "depth_json", "depth");
@@ -398,6 +411,7 @@ fn default_budgeted_dense_map_emits_monocular_depth_json_without_calibration_wir
             .expect("take timing")
             .expect("timing");
         assert_ne!(timing.state, "waiting");
+        assert_eq!(timing.budget_steps, u64::from(STEPS_PER_TICK));
         last_timing = Some(timing);
 
         if let Some(json_str) = host.host().take::<String>("depth_json").expect("take json") {
