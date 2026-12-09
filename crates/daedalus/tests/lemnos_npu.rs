@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use eidos_daedalus::lemnos_npu::{
-    Completion, FramedProgram, LemnosNpuDelegate, NpuLink, RETRY_FIRST,
+    Completion, FramedProgram, LemnosNpuDelegate, NpuLink, RETRY_FIRST, frame_ltpu,
 };
 use eidos_ml::backend::{AcceleratorKind, DType, InferenceBackend, MlError};
 use eidos_ml::tflite::builder::serialize_tflite;
@@ -420,4 +420,50 @@ fn a_run_that_never_completes_drops_the_link() {
     assert!(output_ok(&interp, 8));
     let s = fake.state();
     assert_eq!((s.connects, s.loads), (2, 2));
+}
+
+/// Google's Edge TPU build of MobileNet v1 0.5/160 (google-coral/test_data), framed by the code
+/// the node uses: one Edge TPU op, its options framed as an LTPU program, and slots that hold
+/// the op's tensors.
+#[test]
+#[ignore = "requires mobilenet_v1_0.5_160_quant_edgetpu.tflite in EIDOS_ML_MODELS_DIR"]
+#[allow(clippy::print_stdout)]
+fn a_real_edgetpu_model_frames_into_slots_that_hold_its_tensors() {
+    let dir = std::path::PathBuf::from(
+        std::env::var("EIDOS_ML_MODELS_DIR").expect("set EIDOS_ML_MODELS_DIR"),
+    );
+    let bytes = std::fs::read(dir.join("mobilenet_v1_0.5_160_quant_edgetpu.tflite"))
+        .expect("read the Edge TPU model");
+    let model = TfliteModel::from_bytes(&bytes).expect("parse");
+    assert!(model.has_edgetpu_ops());
+    let ops = model.edgetpu_delegates();
+    assert_eq!(ops.len(), 1, "one Edge TPU op");
+    let op = &ops[0];
+    let framed = frame_ltpu(&op.executable_bytes).expect("frame");
+    let tensors = &model.subgraphs[op.subgraph_index].tensors;
+    let sizes =
+        |ids: &[usize]| -> Vec<usize> { ids.iter().map(|&i| tensors[i].elem_count()).collect() };
+    let (ins, outs) = (sizes(&op.input_tensors), sizes(&op.output_tensors));
+    println!(
+        "program {} B; input slots {:?} for tensors {ins:?}; output slots {:?} for tensors {outs:?}",
+        framed.program.len(),
+        framed.input_bytes,
+        framed.output_bytes,
+    );
+    assert!(!framed.program.is_empty());
+    assert_eq!(ins, [160 * 160 * 3]);
+    assert_eq!(outs, [1001]);
+    assert_eq!(framed.input_bytes.len(), ins.len());
+    assert_eq!(framed.output_bytes.len(), outs.len());
+    for (slot, tensor) in framed
+        .input_bytes
+        .iter()
+        .zip(&ins)
+        .chain(framed.output_bytes.iter().zip(&outs))
+    {
+        assert!(
+            *slot as usize >= *tensor,
+            "slot {slot} B < tensor {tensor} B"
+        );
+    }
 }
