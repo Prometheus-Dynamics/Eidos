@@ -14,7 +14,7 @@ scripts/release-check.sh. Lanes and their variants:
 A lane name alone means all its variants; `all` means every variant.
 
 Selection. The default comes from the change: every file changed since
-`git merge-base origin/next HEAD` (committed, staged, unstaged, untracked)
+`git merge-base origin/dev HEAD` (committed, staged, unstaged, untracked)
 selects lanes by scripts/gate-lanes.map (first matching pattern), else, for
 Rust files, by the architectures the file names (its cfgs, its path, and the
 cfg of the `mod` declaration that includes it): host always, plus every arch
@@ -23,7 +23,7 @@ selects host only and its edited lines select armv7 when they are width-,
 float- or libm-sensitive (WIDTH_FLOAT). Other files: documentation no tracked
 code or script names selects host:checks, the rest host:main. The default
 also includes every variant that is more than DRIFT_COMMITS commits or
-DRIFT_DAYS days behind on origin/next, and every blocked variant (a red
+DRIFT_DAYS days behind on origin/dev, and every blocked variant (a red
 catch-up). `--lanes` adds lanes; `--drop LANE:REASON` removes a default lane
 and records it as not run with the reason (a blocked or drifted lane cannot be
 dropped). Unknown lane names fail. `--only LANES` runs exactly those lanes
@@ -64,7 +64,7 @@ that has them.
 Behind. `lanes-behind.sh [REV]` reads the trailers of REV's first-parent
 history and the catch-up records: per variant, the last commit it passed at
 and how far REV is past it. `gate.sh --catch-up` runs the behind variants on
-origin/next (a clean checkout of it) when no landing is running; a red variant
+origin/dev (a clean checkout of it) when no landing is running; a red variant
 is bisected over its behind range and blocked (blocks/) until a gate passes it.
 
 Release. `release-check.sh COMMIT` refuses unless every variant passed (or was
@@ -98,7 +98,7 @@ ALL = [f"{l}:{v}" for l, vs in LANES.items() for v in vs]
 BARE_SECTION = {"thumbv7em": "thumbv7em-none-eabihf", "aarch64-none": "aarch64-unknown-none",
                 "riscv32imc": "riscv32imc-unknown-none-elf"}
 # The branch landings go to (EIDOS_GATE_UPSTREAM names another, e.g. for proofs).
-DEFAULT_UPSTREAM = "origin/next"
+DEFAULT_UPSTREAM = "origin/dev"
 UPSTREAM = os.environ.get("EIDOS_GATE_UPSTREAM", DEFAULT_UPSTREAM)
 DRIFT_COMMITS = 10
 DRIFT_DAYS = 3

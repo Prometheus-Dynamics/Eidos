@@ -4,7 +4,7 @@
 #   scripts/gate.sh [--lanes LIST] [--drop LANE:REASON]... [--dry-run]
 #   scripts/gate.sh --only LANES   # exactly these lanes; the rest are recorded as behind
 #   scripts/gate.sh --check-only [LANES]  # pre-gate clippy -D warnings + test builds (no qemu)
-#   scripts/gate.sh --catch-up     # the behind lanes, on a clean checkout of origin/next
+#   scripts/gate.sh --catch-up     # the behind lanes, on a clean checkout of origin/dev
 #   scripts/gate.sh --trailer      # the commit trailers of this tree's green run
 cd "$(dirname "$0")/.." || exit 2
 case "${1:-}" in
