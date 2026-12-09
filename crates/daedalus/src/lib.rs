@@ -43,6 +43,8 @@ pub mod faults;
 pub mod feature_tracks;
 pub mod frames;
 pub mod ids;
+#[cfg(feature = "lemnos-npu")]
+pub mod lemnos_npu;
 pub mod localization;
 pub mod mapping;
 pub mod ml;

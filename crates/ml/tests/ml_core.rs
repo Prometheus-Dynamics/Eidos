@@ -475,6 +475,94 @@ fn tflite_edgetpu_custom_op_extracts_payload_and_invokes_npu_delegate() {
     assert_eq!(interp.output_bytes(0).unwrap(), &[11, 12, 13, 14]);
 }
 
+/// The interpreter hands a delegate its tensors in place: no copy through scratch buffers and
+/// no heap allocation per warm run, so the only copies are the delegate's own into and out of
+/// the device's buffers.
+#[test]
+fn npu_delegate_runs_in_place_with_zero_warm_allocs() {
+    const N: usize = 4096;
+    let tensor = |name: &str| TfliteTensor {
+        name: name.to_owned(),
+        shape: vec![1, N],
+        dtype: DType::U8,
+        buffer: 0,
+        scales: vec![1.0],
+        zero_points: vec![0],
+    };
+    let model = TfliteModel {
+        version: 3,
+        description: "npu-in-place".to_owned(),
+        opcodes: vec![OpCode {
+            builtin: BuiltinOp::Custom,
+            custom_code: EDGETPU_CUSTOM_OP.to_owned(),
+            version: 1,
+        }],
+        buffers: vec![Vec::new()],
+        subgraphs: vec![TfliteSubgraph {
+            name: "main".to_owned(),
+            inputs: vec![0],
+            outputs: vec![1],
+            tensors: vec![tensor("in"), tensor("out")],
+            operators: vec![TfliteOp {
+                opcode_index: 0,
+                inputs: vec![0],
+                outputs: vec![1],
+                options: OpOptions::None,
+                custom_options: vec![1, 2, 3],
+            }],
+        }],
+    };
+    let parsed = TfliteModel::from_bytes(&serialize_tflite(&model)).expect("parse");
+
+    struct AddOne;
+    impl NpuDelegate for AddOne {
+        fn name(&self) -> &str {
+            "add-one"
+        }
+        fn device_path(&self) -> &str {
+            ""
+        }
+        fn invoke(
+            &mut self,
+            _payload: &EdgeTpuDelegatePayload,
+            inputs: &[&[u8]],
+            outputs: &mut [&mut [u8]],
+        ) -> Result<(), MlError> {
+            assert_eq!((inputs.len(), outputs.len()), (1, 1));
+            for (o, i) in outputs[0].iter_mut().zip(inputs[0]) {
+                *o = i.wrapping_add(1);
+            }
+            Ok(())
+        }
+    }
+
+    let mut interp = TfliteInterpreter::new(parsed, Some(Box::new(AddOne))).expect("init");
+    for (k, b) in interp.input_bytes_mut(0).unwrap().iter_mut().enumerate() {
+        *b = k as u8;
+    }
+    interp.run().expect("cold run");
+    interp.run().expect("warm-up run");
+    let (allocs, ran) = count_allocs(|| (0..16).try_for_each(|_| interp.run()));
+    ran.expect("warm runs");
+    assert_eq!(allocs, 0, "{allocs} heap allocations over 16 warm NPU runs");
+    let out = interp.output_bytes(0).unwrap();
+    assert!(
+        out.iter()
+            .enumerate()
+            .all(|(k, &b)| b == (k as u8).wrapping_add(1))
+    );
+
+    // An op that names one tensor as both input and output can't be lent in place: refused at
+    // construction, never at a run.
+    let mut twice = model.clone();
+    twice.subgraphs[0].operators[0].outputs = vec![0];
+    let parsed = TfliteModel::from_bytes(&serialize_tflite(&twice)).expect("parse");
+    assert!(matches!(
+        TfliteInterpreter::new(parsed, Some(Box::new(AddOne))),
+        Err(MlError::InvalidFormat(_))
+    ));
+}
+
 #[test]
 fn yolov8_and_yolov5_decode_letterbox_nms_and_topk_zero_alloc() {
     // Source frame 1280x720 letterboxed to 640x640 (scale = 0.5, pad_x = 0, pad_y = 140).
@@ -894,141 +982,6 @@ fn tflite_u8_and_yolo_ops_execute_with_zero_warm_allocs() {
         "ch1[0]={}",
         out_f32[16]
     );
-}
-
-#[test]
-fn lemnos_npu_delegate_load_attach_run_and_timing() {
-    use eidos_ml::{
-        LemnosNpuCounters, LemnosNpuDelegate, LemnosNpuInfo, LemnosNpuTransport, LemnosRunJob,
-        LemnosRunStatus,
-    };
-
-    struct MockTransport {
-        loaded_program: Option<Vec<u8>>,
-        slots: Vec<Vec<u8>>,
-        jobs: u64,
-        unloaded: u32,
-    }
-    impl LemnosNpuTransport for MockTransport {
-        fn device_path(&self) -> &str {
-            "/dev/apex_0"
-        }
-        fn info(&mut self) -> Result<LemnosNpuInfo, MlError> {
-            Ok(LemnosNpuInfo {
-                max_program_bytes: 1024,
-                max_programs: 4,
-                max_attached: 8,
-            })
-        }
-        fn load(&mut self, program_bytes: &[u8]) -> Result<u32, MlError> {
-            self.loaded_program = Some(program_bytes.to_vec());
-            Ok(42)
-        }
-        fn unload(&mut self, program: u32) -> Result<(), MlError> {
-            assert_eq!(program, 42);
-            self.unloaded += 1;
-            Ok(())
-        }
-        fn attach(&mut self, program: u32, slot: u16, bytes: u32) -> Result<u32, MlError> {
-            assert_eq!(program, 42);
-            if self.slots.len() <= usize::from(slot) {
-                self.slots.resize(usize::from(slot) + 1, Vec::new());
-            }
-            self.slots[usize::from(slot)] = vec![0u8; bytes as usize];
-            Ok(u32::from(slot) + 100)
-        }
-        fn write_slot(&mut self, program: u32, slot: u16, data: &[u8]) -> Result<(), MlError> {
-            assert_eq!(program, 42);
-            self.slots[usize::from(slot)].copy_from_slice(data);
-            Ok(())
-        }
-        fn submit_and_wait(&mut self, job: LemnosRunJob) -> Result<LemnosRunStatus, MlError> {
-            assert_eq!(job.program, 42);
-            self.jobs += 1;
-            let src = self.slots[0].clone();
-            for (o, &i) in self.slots[1].iter_mut().zip(src.iter()) {
-                *o = i.wrapping_mul(3);
-            }
-            Ok(LemnosRunStatus::Done)
-        }
-        fn read_slot(&mut self, program: u32, slot: u16, out: &mut [u8]) -> Result<(), MlError> {
-            assert_eq!(program, 42);
-            out.copy_from_slice(&self.slots[usize::from(slot)]);
-            Ok(())
-        }
-        fn counters(&mut self) -> Result<LemnosNpuCounters, MlError> {
-            Ok(LemnosNpuCounters {
-                jobs: self.jobs,
-                errors: 0,
-            })
-        }
-    }
-
-    let model = TfliteModel {
-        version: 3,
-        description: "lemnos-npu1-test".to_owned(),
-        opcodes: vec![OpCode {
-            builtin: BuiltinOp::Custom,
-            custom_code: EDGETPU_CUSTOM_OP.to_owned(),
-            version: 1,
-        }],
-        buffers: vec![Vec::new()],
-        subgraphs: vec![TfliteSubgraph {
-            name: "main".to_owned(),
-            inputs: vec![0],
-            outputs: vec![1],
-            tensors: vec![
-                TfliteTensor {
-                    name: "in".to_owned(),
-                    shape: vec![1, 4],
-                    dtype: DType::U8,
-                    buffer: 0,
-                    scales: vec![1.0],
-                    zero_points: vec![0],
-                },
-                TfliteTensor {
-                    name: "out".to_owned(),
-                    shape: vec![1, 4],
-                    dtype: DType::U8,
-                    buffer: 0,
-                    scales: vec![1.0],
-                    zero_points: vec![0],
-                },
-            ],
-            operators: vec![TfliteOp {
-                opcode_index: 0,
-                inputs: vec![0],
-                outputs: vec![1],
-                options: OpOptions::None,
-                custom_options: vec![0xDE, 0xAD, 0xBE, 0xEF],
-            }],
-        }],
-    };
-    let blob = serialize_tflite(&model);
-    let parsed = TfliteModel::from_bytes(&blob).expect("parse");
-    let delegate = LemnosNpuDelegate::new(MockTransport {
-        loaded_program: None,
-        slots: Vec::new(),
-        jobs: 0,
-        unloaded: 0,
-    });
-    let mut interp =
-        TfliteInterpreter::new(parsed, Some(Box::new(delegate))).expect("init lemnos npu");
-    assert_eq!(interp.active_accelerator(), AcceleratorKind::Npu);
-    interp
-        .input_bytes_mut(0)
-        .unwrap()
-        .copy_from_slice(&[2, 5, 10, 20]);
-    interp.run().expect("run 1");
-    assert_eq!(interp.output_bytes(0).unwrap(), &[6, 15, 30, 60]);
-    interp
-        .input_bytes_mut(0)
-        .unwrap()
-        .copy_from_slice(&[1, 3, 7, 9]);
-    interp.run().expect("run 2");
-    assert_eq!(interp.output_bytes(0).unwrap(), &[3, 9, 21, 27]);
-    // Verify timing struct is populated without panicking.
-    let _t = interp.last_npu_timing();
 }
 
 #[test]

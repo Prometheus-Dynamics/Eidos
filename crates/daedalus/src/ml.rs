@@ -22,7 +22,7 @@ use eidos_core::{
     BufferSize, ColorRange, ColorSpace, EidosError, FourCc, FrameEntry, FramePool, MediaFormat,
     Resolution, allocate_host_frame, eidos_packed_layouts,
 };
-use eidos_ml::backend::{AcceleratorKind, DType, InferenceBackend};
+use eidos_ml::backend::{AcceleratorKind, DType, InferenceBackend, MlError};
 use eidos_ml::tflite::{TfliteInterpreter, TfliteModel};
 use eidos_ml::vision::{
     ClassScore, Detection2d, YoloFormat, decode_topk_f32_into, decode_yolo_f32_into,
@@ -267,7 +267,12 @@ struct ModelKey {
     labels_path: String,
     accelerator: MlAccelerator,
     npu_device: String,
+    lemnos_socket: String,
 }
+
+/// The socket `lemnosd` listens on unless its configuration says otherwise; the ML nodes'
+/// `lemnos_socket` default.
+pub const DEFAULT_LEMNOS_SOCKET: &str = "/run/lemnos/lemnosd.sock";
 
 struct LoadedModel {
     interp: TfliteInterpreter,
@@ -277,6 +282,51 @@ struct LoadedModel {
     in_c: usize,
     rgb_buf: Vec<u8>,
     out_f32: Vec<f32>,
+}
+
+/// The delegate an Edge TPU model runs through: the Lemnos `npu/1` device `npu_device` (the
+/// first one when empty) on `lemnosd` at `lemnos_socket`. The link is made at the first run and
+/// made again whenever it breaks, so a model loads whether or not the device is up yet.
+#[cfg(feature = "lemnos-npu")]
+fn npu_delegate(
+    npu_device: &str,
+    lemnos_socket: &str,
+) -> Result<Box<dyn eidos_ml::NpuDelegate>, Fault> {
+    use crate::lemnos_npu::{LemnosLink, LemnosNpuDelegate, frame_ltpu};
+    let socket = if lemnos_socket.is_empty() {
+        DEFAULT_LEMNOS_SOCKET
+    } else {
+        lemnos_socket
+    };
+    Ok(Box::new(LemnosNpuDelegate::new(
+        npu_device,
+        LemnosLink::connector(socket.into(), npu_device.to_owned()),
+        frame_ltpu,
+    )))
+}
+
+#[cfg(not(feature = "lemnos-npu"))]
+fn npu_delegate(
+    _npu_device: &str,
+    _lemnos_socket: &str,
+) -> Result<Box<dyn eidos_ml::NpuDelegate>, Fault> {
+    Err(Fault {
+        code: 1,
+        reason: "an Edge TPU model needs eidos-daedalus built with the lemnos-npu feature",
+    })
+}
+
+/// A failed run as a fault, keeping the reason the interpreter or its NPU delegate gave.
+fn run_fault(e: &MlError) -> Fault {
+    let reason = match e {
+        MlError::InvalidFormat(r)
+        | MlError::UnsupportedOp(r)
+        | MlError::ShapeMismatch(r)
+        | MlError::IndexOutOfBounds(r)
+        | MlError::NpuUnavailable(r) => r,
+        MlError::Io(_) => "the NPU link to lemnosd failed; retrying after a backoff",
+    };
+    Fault { code: 1, reason }
 }
 
 fn load_labels(path: &str) -> Vec<String> {
@@ -298,7 +348,8 @@ fn load_tflite_model(
     model_path: &str,
     labels_path: &str,
     accelerator: MlAccelerator,
-    _npu_device: &str,
+    npu_device: &str,
+    lemnos_socket: &str,
 ) -> Result<LoadedModel, Fault> {
     let bytes = fs::read(model_path).map_err(|_| Fault {
         code: 1,
@@ -314,7 +365,18 @@ fn load_tflite_model(
             reason: "NPU requested but model has no edgetpu-custom-op delegate payload",
         });
     }
-    let interp = TfliteInterpreter::new(model, None).map_err(|_| Fault {
+    if accelerator == MlAccelerator::Cpu && model.has_edgetpu_ops() {
+        return Err(Fault {
+            code: 1,
+            reason: "accelerator is cpu but the model is compiled for the Edge TPU",
+        });
+    }
+    let delegate = if model.has_edgetpu_ops() {
+        Some(npu_delegate(npu_device, lemnos_socket)?)
+    } else {
+        None
+    };
+    let interp = TfliteInterpreter::new(model, delegate).map_err(|_| Fault {
         code: 1,
         reason: "failed to initialize TFLite interpreter",
     })?;
@@ -590,13 +652,21 @@ pub struct YoloDetectConfig {
     )]
     pub accelerator: MlAccelerator,
     #[port(
-        default = "/dev/apex_0",
-        description = "Lemnos npu/1 or EdgeTPU device path used when accelerator is auto/npu.",
+        default = "",
+        description = "Lemnos npu/1 device name an Edge TPU model runs on; empty takes the first npu/1 device.",
         label = "NPU device",
         group = "Runtime",
         advanced = true
     )]
     pub npu_device: String,
+    #[port(
+        default = "/run/lemnos/lemnosd.sock",
+        description = "Socket of the lemnosd that serves the NPU device.",
+        label = "Lemnos socket",
+        group = "Runtime",
+        advanced = true
+    )]
+    pub lemnos_socket: String,
     #[port(
         default = true,
         description = "Emit an annotated RG24 bounding-box preview frame on the overlay output.",
@@ -615,7 +685,8 @@ impl Default for YoloDetectConfig {
             confidence: 0.25,
             iou_threshold: 0.45,
             accelerator: MlAccelerator::Auto,
-            npu_device: "/dev/apex_0".to_owned(),
+            npu_device: String::new(),
+            lemnos_socket: DEFAULT_LEMNOS_SOCKET.to_owned(),
             draw_overlay: true,
         }
     }
@@ -688,6 +759,7 @@ pub fn yolo_detect(
             || k.labels_path != config.labels_path
             || k.accelerator != config.accelerator
             || k.npu_device != config.npu_device
+            || k.lemnos_socket != config.lemnos_socket
     });
     if need_reload {
         let loaded = load_tflite_model(
@@ -695,6 +767,7 @@ pub fn yolo_detect(
             &config.labels_path,
             config.accelerator,
             &config.npu_device,
+            &config.lemnos_socket,
         )?;
         state.loaded = Some(loaded);
         state.key = Some(ModelKey {
@@ -702,6 +775,7 @@ pub fn yolo_detect(
             labels_path: config.labels_path,
             accelerator: config.accelerator,
             npu_device: config.npu_device,
+            lemnos_socket: config.lemnos_socket,
         });
     }
 
@@ -726,10 +800,7 @@ pub fn yolo_detect(
             let t1 = Instant::now();
             pack_rgb_into_input(loaded)?;
             let t2 = Instant::now();
-            loaded.interp.run().map_err(|_| Fault {
-                code: 1,
-                reason: "yolo inference failed",
-            })?;
+            loaded.interp.run().map_err(|e| run_fault(&e))?;
             let t3 = Instant::now();
             unpack_output_to_f32(loaded)?;
             let t4 = Instant::now();
@@ -896,13 +967,21 @@ pub struct ClassifyConfig {
     )]
     pub accelerator: MlAccelerator,
     #[port(
-        default = "/dev/apex_0",
-        description = "Lemnos npu/1 or EdgeTPU device path used when accelerator is auto/npu.",
+        default = "",
+        description = "Lemnos npu/1 device name an Edge TPU model runs on; empty takes the first npu/1 device.",
         label = "NPU device",
         group = "Runtime",
         advanced = true
     )]
     pub npu_device: String,
+    #[port(
+        default = "/run/lemnos/lemnosd.sock",
+        description = "Socket of the lemnosd that serves the NPU device.",
+        label = "Lemnos socket",
+        group = "Runtime",
+        advanced = true
+    )]
+    pub lemnos_socket: String,
 }
 
 impl Default for ClassifyConfig {
@@ -912,7 +991,8 @@ impl Default for ClassifyConfig {
             labels_path: String::new(),
             top_k: 5,
             accelerator: MlAccelerator::Auto,
-            npu_device: "/dev/apex_0".to_owned(),
+            npu_device: String::new(),
+            lemnos_socket: DEFAULT_LEMNOS_SOCKET.to_owned(),
         }
     }
 }
@@ -978,6 +1058,7 @@ pub fn classify(
             || k.labels_path != config.labels_path
             || k.accelerator != config.accelerator
             || k.npu_device != config.npu_device
+            || k.lemnos_socket != config.lemnos_socket
     });
     if need_reload {
         let loaded = load_tflite_model(
@@ -985,6 +1066,7 @@ pub fn classify(
             &config.labels_path,
             config.accelerator,
             &config.npu_device,
+            &config.lemnos_socket,
         )?;
         state.loaded = Some(loaded);
         state.key = Some(ModelKey {
@@ -992,6 +1074,7 @@ pub fn classify(
             labels_path: config.labels_path,
             accelerator: config.accelerator,
             npu_device: config.npu_device,
+            lemnos_socket: config.lemnos_socket,
         });
     }
 
@@ -1016,10 +1099,7 @@ pub fn classify(
             let t1 = Instant::now();
             pack_rgb_into_input(loaded)?;
             let t2 = Instant::now();
-            loaded.interp.run().map_err(|_| Fault {
-                code: 1,
-                reason: "classify inference failed",
-            })?;
+            loaded.interp.run().map_err(|e| run_fault(&e))?;
             let t3 = Instant::now();
             unpack_output_to_f32(loaded)?;
             let t4 = Instant::now();

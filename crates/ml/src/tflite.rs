@@ -11,8 +11,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::backend::{
-    AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, MlError, NpuDelegate,
-    NpuInvokeTiming, TensorSpec,
+    AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, MlError, NPU_MAX_SLOTS,
+    NpuDelegate, NpuInvokeTiming, TensorSpec,
 };
 use crate::ops::{
     AddQuantParams, Conv2dParams, DepthwiseConv2dParams, Pool2dParams, avg_pool2d_f32,
@@ -768,7 +768,7 @@ impl TfliteModel {
     }
 
     /// Extracts all `edgetpu-custom-op` delegate executable payloads present in
-    /// the model, ready for direct handoff to Lemnos `npu/1`.
+    /// the model, for an [`NpuDelegate`] to convert and load.
     pub fn edgetpu_delegates(&self) -> Vec<EdgeTpuDelegatePayload> {
         let mut out = Vec::new();
         for (sg_idx, sg) in self.subgraphs.iter().enumerate() {
@@ -840,7 +840,6 @@ struct RunScratch {
     f32_bias: Vec<f32>,
     f32_out: Vec<f32>,
     u8_tmp: Vec<u8>,
-    edgetpu_in_bufs: Vec<Vec<u8>>,
     edgetpu_out_bufs: Vec<Vec<u8>>,
 }
 
@@ -1278,7 +1277,6 @@ impl TfliteInterpreter {
             f32_bias: Vec::with_capacity(max_f32_elems),
             f32_out: Vec::with_capacity(max_mixed),
             u8_tmp: Vec::with_capacity(max_bytes),
-            edgetpu_in_bufs: Vec::new(),
             edgetpu_out_bufs: Vec::new(),
         };
 
@@ -1286,7 +1284,6 @@ impl TfliteInterpreter {
         // `run()` does 0 float/heap setup and never re-decodes constant weights.
         let mut ops = Vec::with_capacity(sg.operators.len());
         let mut uses_npu = false;
-        let mut max_edgetpu_in = 0usize;
         let mut max_edgetpu_out = 0usize;
         for (op_idx, op) in sg.operators.iter().enumerate() {
             let opcode = model
@@ -1315,7 +1312,23 @@ impl TfliteInterpreter {
                     .filter(|&&i| i >= 0)
                     .map(|&i| i as usize)
                     .collect();
-                max_edgetpu_in = max_edgetpu_in.max(input_tensors.len());
+                if input_tensors.len() > NPU_MAX_SLOTS || output_tensors.len() > NPU_MAX_SLOTS {
+                    return Err(MlError::InvalidFormat(
+                        "edgetpu-custom-op has more tensors than NPU_MAX_SLOTS",
+                    ));
+                }
+                let all = || input_tensors.iter().chain(&output_tensors);
+                if all().any(|&t| t >= sg.tensors.len()) {
+                    return Err(MlError::IndexOutOfBounds("edgetpu-custom-op tensor index"));
+                }
+                if all()
+                    .enumerate()
+                    .any(|(k, t)| all().skip(k + 1).any(|u| u == t))
+                {
+                    return Err(MlError::InvalidFormat(
+                        "edgetpu-custom-op names one tensor twice",
+                    ));
+                }
                 max_edgetpu_out = max_edgetpu_out.max(output_tensors.len());
                 edgetpu_payload = Some(EdgeTpuDelegatePayload {
                     subgraph_index: 0,
@@ -1425,12 +1438,8 @@ impl TfliteInterpreter {
             });
         }
 
-        if max_edgetpu_in > 0 {
-            scratch.edgetpu_in_bufs = vec![Vec::with_capacity(max_bytes); max_edgetpu_in];
-        }
-        if max_edgetpu_out > 0 {
-            scratch.edgetpu_out_bufs = vec![Vec::with_capacity(max_bytes); max_edgetpu_out];
-        }
+        // Empty places the outputs are swapped into while a delegate runs: no capacity needed.
+        scratch.edgetpu_out_bufs = (0..max_edgetpu_out).map(|_| Vec::new()).collect();
 
         let active_accel = if uses_npu && npu_delegate.is_some() {
             AcceleratorKind::Npu
@@ -1517,35 +1526,45 @@ impl InferenceBackend for TfliteInterpreter {
                         "model requires edgetpu-custom-op delegate (Lemnos npu/1)",
                     ));
                 };
+                // The delegate gets the tensors in place: the outputs are moved out of the arena
+                // for the call (a swap of `Vec` headers, never a copy or an allocation) so the
+                // inputs can be lent from it at the same time. `new` checked that the payload's
+                // tensors are distinct and at most `NPU_MAX_SLOTS` each way.
                 let n_in = payload.input_tensors.len();
                 let n_out = payload.output_tensors.len();
-                for (slot, &idx) in payload.input_tensors.iter().enumerate() {
-                    let dst = &mut self.scratch.edgetpu_in_bufs[slot];
-                    dst.clear();
-                    dst.extend_from_slice(&self.arena[idx]);
-                }
                 for (slot, &idx) in payload.output_tensors.iter().enumerate() {
-                    let dst = &mut self.scratch.edgetpu_out_bufs[slot];
-                    dst.clear();
-                    dst.resize(self.arena[idx].len(), 0);
+                    core::mem::swap(
+                        &mut self.arena[idx],
+                        &mut self.scratch.edgetpu_out_bufs[slot],
+                    );
                 }
-                let in_refs: Vec<&[u8]> = self.scratch.edgetpu_in_bufs[..n_in]
-                    .iter()
-                    .map(Vec::as_slice)
-                    .collect();
-                let mut out_refs: Vec<&mut [u8]> = self.scratch.edgetpu_out_bufs[..n_out]
-                    .iter_mut()
-                    .map(Vec::as_mut_slice)
-                    .collect();
-                delegate.invoke(payload, &in_refs, &mut out_refs)?;
+                let invoked = {
+                    let mut in_refs: [&[u8]; NPU_MAX_SLOTS] = [&[]; NPU_MAX_SLOTS];
+                    for (slot, &idx) in payload.input_tensors.iter().enumerate() {
+                        in_refs[slot] = self.arena[idx].as_slice();
+                    }
+                    let mut out_refs: [&mut [u8]; NPU_MAX_SLOTS] =
+                        core::array::from_fn(|_| <&mut [u8]>::default());
+                    for (slot, buf) in self.scratch.edgetpu_out_bufs[..n_out]
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        out_refs[slot] = buf.as_mut_slice();
+                    }
+                    delegate.invoke(payload, &in_refs[..n_in], &mut out_refs[..n_out])
+                };
+                for (slot, &idx) in payload.output_tensors.iter().enumerate() {
+                    core::mem::swap(
+                        &mut self.arena[idx],
+                        &mut self.scratch.edgetpu_out_bufs[slot],
+                    );
+                }
+                invoked?;
                 let dt = delegate.last_timing();
                 self.last_npu_timing.h2d_ns = self.last_npu_timing.h2d_ns.saturating_add(dt.h2d_ns);
                 self.last_npu_timing.invoke_ns =
                     self.last_npu_timing.invoke_ns.saturating_add(dt.invoke_ns);
                 self.last_npu_timing.d2h_ns = self.last_npu_timing.d2h_ns.saturating_add(dt.d2h_ns);
-                for (slot, &idx) in payload.output_tensors.iter().enumerate() {
-                    self.arena[idx].copy_from_slice(&self.scratch.edgetpu_out_bufs[slot]);
-                }
                 continue;
             }
 

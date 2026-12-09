@@ -27,6 +27,8 @@ simd = ["eidos-daedalus/simd"]
 neon = ["simd", "eidos-daedalus/neon"]
 rvv = ["simd", "eidos-daedalus/rvv"]
 x86 = ["eidos-daedalus/x86"]
+# Edge TPU models on a Lemnos `npu/1` device (see eidos-daedalus).
+lemnos-npu = ["eidos-daedalus/lemnos-npu"]
 
 # `export_eidos_plugin!` (`daedalus::export_plugin!`) emits
 # `#[unsafe(no_mangle)]` entry points, which the workspace's

@@ -41,6 +41,11 @@ eidos-motion = { workspace = true, features = ["std"] }
 eidos-reconstruction = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true
+lemnos-client = { workspace = true, optional = true }
+lemnos-contract-npu = { workspace = true, optional = true }
+lemnos-coral-edgetpu-frame = { workspace = true, optional = true }
+lemnos-core = { workspace = true, optional = true }
+lemnos-linux-stream = { workspace = true, optional = true }
 serde.workspace = true
 # The host-facing JSON outputs (`calibration.camera`'s `frame_json` and
 # `result_json`): non-finite floats are written as null.
@@ -162,6 +167,15 @@ x86 = [
 # The workspace lints, with `unsafe_code` denied rather than forbidden so the
 # allocation test can install a counting global allocator.
 backend-test-override = ["eidos-frame/backend-test-override"]
+# Runs the ML nodes' Edge TPU models on a Lemnos `npu/1` device (the Coral USB through
+# `coral-edgetpu`), over `lemnosd`. Off by default: without it an Edge TPU model is refused at load.
+lemnos-npu = [
+    "dep:lemnos-client",
+    "dep:lemnos-contract-npu",
+    "dep:lemnos-coral-edgetpu-frame",
+    "dep:lemnos-core",
+    "dep:lemnos-linux-stream",
+]
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

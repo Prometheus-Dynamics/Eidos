@@ -105,6 +105,14 @@ serde_json = "1.0.157"
 # Spin locks and once-cells for builds without std (eidos_core::sync).
 spin = { version = "0.12", default-features = false, features = ["spin_mutex", "once"] }
 sha2 = "0.11.3"
+# Lemnos, for `eidos-daedalus`'s opt-in `lemnos-npu` feature only (the `npu/1` delegate):
+# pinned at the Lemnos rev Styx and Daedalus pin, so the lock holds one Lemnos.
+lemnos-client = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
+# Lemnos's Edge TPU framer: no dependencies, so its own newer rev adds no second Lemnos crate.
+lemnos-coral-edgetpu-frame = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "650d0e5fbf5120b2d886dca473ed7ee8d34b3fa8" }
+lemnos-contract-npu = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479" }
+lemnos-core = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false, features = ["std"] }
+lemnos-linux-stream = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false, features = ["client"] }
 smallvec = "1.16.6"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # Styx `next` leaf crates, locked by commit (e5f697e2).

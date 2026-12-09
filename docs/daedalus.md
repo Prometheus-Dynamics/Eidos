@@ -1378,6 +1378,40 @@ top-right, bottom-right, bottom-left (detections from elsewhere). Other flags:
 `--layout FILE.json` (a `eidos:known_tag_poses` list), `--prior FILE`,
 `--max-views`, `--min-size`, `--min-sharpness`, `--frames`.
 
+## ML nodes on an Edge TPU (`lemnos-npu`)
+
+`eidos:ml.classify` and `eidos:ml.yolo_detect` run a `.tflite` model on the CPU, or, for a
+model compiled for the Edge TPU (one `edgetpu-custom-op`), on a Lemnos `npu/1` device: the
+Coral USB accelerator through Lemnos's `coral-edgetpu` driver. That needs `eidos-daedalus` (or
+the plugin, `eidos-daedalus-plugin`) built with the `lemnos-npu` feature. It is off by
+default, and without it an Edge TPU model is refused at load with a fault that says so.
+
+| Config | Default | Meaning |
+|---|---|---|
+| `accelerator` | `auto` | `auto` runs an Edge TPU model on the NPU and any other model on the CPU; `npu` refuses a model that isn't compiled for the Edge TPU; `cpu` refuses one that is. |
+| `npu_device` | empty | The Lemnos device name; empty takes the first `npu/1` device. |
+| `lemnos_socket` | `/run/lemnos/lemnosd.sock` | The `lemnosd` that serves it. |
+
+How a run goes (`eidos_daedalus::lemnos_npu`):
+
+- The op's options are framed as an `LTPU` program by Lemnos's own framer
+  (`lemnos-coral-edgetpu-frame`). Its slots are the model's inputs, then its outputs.
+- The program is loaded from one buffer of the device's job stream. Slot `k` is attached to
+  buffer `k`, and the buffer the program came from becomes the result buffer. The board file
+  must give that stream at least slots + 1 buffers, each as large as the program (for
+  example `buffers = 8, buffer_bytes = 8 MiB`).
+- Each run writes the inputs straight from the interpreter's tensors into their buffers,
+  posts one job, waits for its completion, and reads the outputs straight back. That is one
+  copy each way, with no heap allocation once warm. `h2d_ns`, `invoke_ns` and `d2h_ns` time
+  the three parts.
+- Nothing gives up. The link to `lemnosd` is made at the first run, without waiting for a
+  missing service. A link that can't be made, or that breaks, is made again no sooner than a
+  backoff that doubles from 250 ms to 5 s; until then each frame faults at once.
+- A run the device refuses (the program went with an earlier connection) loads the program
+  again on the next run. A run the chip fails is reported, and the program stays loaded.
+- A run that hasn't completed in 2 s is reported, and the next run first waits for that
+  completion. If it still doesn't come, the link is dropped and made again.
+
 ## Catalog nodes
 
 Every other operation is a node generated from the op crates' catalogs. Each

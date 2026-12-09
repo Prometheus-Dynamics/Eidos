@@ -8,8 +8,7 @@
 //!   `avg_pool2d`, `relu`, `relu6`, `add`, `softmax`), with optional aarch64
 //!   NEON acceleration (`feature = "neon"`).
 //! - [`tflite`]: zero-dependency pure-Rust `"TFL3"` FlatBuffer parser,
-//!   `edgetpu-custom-op` payload extractor for Lemnos `npu/1`, and CPU/NPU
-//!   interpreter.
+//!   `edgetpu-custom-op` payload extractor, and CPU/NPU interpreter.
 //! - [`vision`]: letterbox pre-processing (including direct `FrameRef` ingest
 //!   with `feature = "frame"`), YOLOv5/v8/v11 decode + class-aware IoU NMS,
 //!   and Top-K classification decode.
@@ -30,8 +29,7 @@ pub mod vision;
 mod x86;
 
 pub use backend::{
-    AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, LemnosNpuCounters,
-    LemnosNpuDelegate, LemnosNpuInfo, LemnosNpuTransport, LemnosRunJob, LemnosRunStatus, MlError,
+    AcceleratorKind, DType, EdgeTpuDelegatePayload, InferenceBackend, MlError, NPU_MAX_SLOTS,
     NpuDelegate, NpuInvokeTiming, TensorSpec,
 };
 #[cfg(feature = "std")]

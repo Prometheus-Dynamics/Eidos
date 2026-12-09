@@ -295,6 +295,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "iou_threshold",
             "accelerator",
             "npu_device",
+            "lemnos_socket",
             "draw_overlay",
         ],
     ),
@@ -306,6 +307,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "top_k",
             "accelerator",
             "npu_device",
+            "lemnos_socket",
         ],
     ),
 ];

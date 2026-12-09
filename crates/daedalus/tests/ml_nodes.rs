@@ -535,3 +535,108 @@ fn real_world_tflite_mobilenet_and_yolov8n_inference() {
         );
     }
 }
+
+/// A 32x32 RGB classifier compiled for the Edge TPU: its one op is `edgetpu-custom-op`.
+fn build_edgetpu_classifier_bytes() -> Vec<u8> {
+    let tensor = |name: &str, shape: Vec<usize>| TfliteTensor {
+        name: name.to_owned(),
+        shape,
+        dtype: DType::U8,
+        buffer: 0,
+        scales: vec![1.0 / 128.0],
+        zero_points: vec![128],
+    };
+    serialize_tflite(&TfliteModel {
+        version: 3,
+        description: "edgetpu classifier".to_owned(),
+        opcodes: vec![OpCode {
+            builtin: BuiltinOp::Custom,
+            custom_code: eidos_ml::EDGETPU_CUSTOM_OP.to_owned(),
+            version: 1,
+        }],
+        buffers: vec![Vec::new()],
+        subgraphs: vec![TfliteSubgraph {
+            name: "main".to_owned(),
+            inputs: vec![0],
+            outputs: vec![1],
+            tensors: vec![tensor("in", vec![1, 32, 32, 3]), tensor("out", vec![1, 3])],
+            operators: vec![TfliteOp {
+                opcode_index: 0,
+                inputs: vec![0],
+                outputs: vec![1],
+                options: OpOptions::None,
+                custom_options: vec![1, 2, 3],
+            }],
+        }],
+    })
+}
+
+fn edgetpu_classify(
+    accelerator: eidos_daedalus::ml::MlAccelerator,
+    lemnos_socket: &str,
+    tag: &str,
+) -> (ClassifyConfig, PathBuf) {
+    let path = temp_file(&format!("edgetpu_{tag}.tflite"));
+    fs::write(&path, build_edgetpu_classifier_bytes()).unwrap();
+    let cfg = ClassifyConfig {
+        model_path: path.to_string_lossy().into(),
+        accelerator,
+        lemnos_socket: lemnos_socket.to_owned(),
+        ..ClassifyConfig::default()
+    };
+    (cfg, path)
+}
+
+#[test]
+fn an_edgetpu_model_on_the_cpu_accelerator_is_refused_at_load() {
+    let _exclusive = exclusive();
+    let (cfg, path) = edgetpu_classify(eidos_daedalus::ml::MlAccelerator::Cpu, "", "cpu");
+    let lease = solid_rgb_frame(32, 32, [1, 2, 3], 1);
+    let frame = common::styx_frame(&lease);
+    let fault = classify(&Ctx::new(), &frame, cfg, &mut ClassifyState::default())
+        .expect_err("an Edge TPU model can't run on the CPU");
+    assert!(fault.reason.contains("Edge TPU"), "{}", fault.reason);
+    let _ = fs::remove_file(&path);
+}
+
+#[cfg(not(feature = "lemnos-npu"))]
+#[test]
+fn an_edgetpu_model_without_lemnos_npu_says_what_it_needs() {
+    let _exclusive = exclusive();
+    let (cfg, path) = edgetpu_classify(eidos_daedalus::ml::MlAccelerator::Auto, "", "nofeature");
+    let lease = solid_rgb_frame(32, 32, [1, 2, 3], 1);
+    let frame = common::styx_frame(&lease);
+    let fault = classify(&Ctx::new(), &frame, cfg, &mut ClassifyState::default())
+        .expect_err("no NPU delegate in this build");
+    assert!(fault.reason.contains("lemnos-npu"), "{}", fault.reason);
+    let _ = fs::remove_file(&path);
+}
+
+/// With no `lemnosd` at the socket the model still loads; each frame faults with the reason,
+/// and a frame inside the backoff costs no connection attempt.
+#[cfg(feature = "lemnos-npu")]
+#[test]
+fn an_edgetpu_model_with_no_lemnosd_faults_each_frame_without_stalling() {
+    let _exclusive = exclusive();
+    let socket = temp_file("no_lemnosd.sock");
+    let (cfg, path) = edgetpu_classify(
+        eidos_daedalus::ml::MlAccelerator::Auto,
+        &socket.to_string_lossy(),
+        "nolemnosd",
+    );
+    let lease = solid_rgb_frame(32, 32, [1, 2, 3], 1);
+    let frame = common::styx_frame(&lease);
+    let ctx = Ctx::new();
+    let mut state = ClassifyState::default();
+    let first = classify(&ctx, &frame, cfg.clone(), &mut state).expect_err("no lemnosd");
+    assert!(first.reason.contains("NPU link"), "{}", first.reason);
+    let t = std::time::Instant::now();
+    let second = classify(&ctx, &frame, cfg, &mut state).expect_err("still backing off");
+    assert!(
+        second.reason.contains("waiting to retry"),
+        "{}",
+        second.reason
+    );
+    assert!(t.elapsed() < std::time::Duration::from_millis(50));
+    let _ = fs::remove_file(&path);
+}
