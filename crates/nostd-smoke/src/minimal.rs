@@ -146,7 +146,7 @@ pub fn run_direct(
             offset: 7,
         })
         .apply(ThresholdArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut mask,
         })?;
         let packer = Rgb565FramePacker::new(mask.as_frame())?;
@@ -159,7 +159,7 @@ pub fn run_direct(
     #[cfg(feature = "minimal-canny")]
     {
         Canny::new(CannyConfig::new(50.0, 150.0)).apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut edges,
         })?;
         let packer = Rgb565FramePacker::new(edges.as_frame())?;
@@ -205,8 +205,8 @@ pub fn run_direct(
             ..FrameDifferenceConfig::default()
         })
         .apply(FrameDifferenceArgs {
-            prev: &src,
-            current: edges.as_frame(),
+            prev: (&src).into(),
+            current: edges.as_frame().into(),
             dst: &mut motion,
         })?;
         let packer = Rgb565FramePacker::new(motion.as_frame())?;
