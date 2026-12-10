@@ -15,6 +15,7 @@
  * corner order, pixel-centre coordinates).
  *
  * usage: napa_detect_bench RAW W H FRAMES MIN_TAG_PX OUT.jsonl OUT_ms.csv
+ * The family is tag36h11, or tag$TAG_FAMILY (TAG_FAMILY=16h5 for tag16h5).
  */
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
@@ -72,15 +73,17 @@ int main(int argc, char **argv) {
     if (max_frames > 0 && n > max_frames) n = max_frames;
     uint8_t *work = malloc(fb);
 
+    char family[32];
+    snprintf(family, sizeof family, "tag%s", getenv("TAG_FAMILY") ? getenv("TAG_FAMILY") : "36h11");
     napa_family_layout layout;
-    if (napa_family_info("tag36h11", &layout) != 0) { fprintf(stderr, "no tag36h11\n"); return 1; }
+    if (napa_family_info(family, &layout) != 0) { fprintf(stderr, "no family %s\n", family); return 1; }
     if (napa_params_size() != (int)sizeof(napa_params)) {
         fprintf(stderr, "napa_params layout mismatch: header %zu, library %d\n", sizeof(napa_params),
                 napa_params_size());
         return 1;
     }
     napa_params params = { min_tag_px, layout.recommended_hamming, 20, 22, 25, 2 };
-    napa_detector *det = napa_create();
+    napa_detector *det = napa_create_family(family);
     if (!det) { fprintf(stderr, "napa_create failed\n"); return 1; }
     napa_detection out[MAX_OUT];
 

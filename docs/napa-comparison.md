@@ -1081,6 +1081,11 @@ These scripts give one.
 - **Run.**
   - `run-kit.sh KIT FRAMES OUT [CPU] [ROUNDS]` runs every detector on every set, alternating
     the order by round. It logs load, clock and temperature beside each run.
+  - A set may hold a `family` file (`36h11`, the default, or `16h5`) and a `tag_size_m` file
+    (the pose rows' tag side, default 0.1651). Every detector then reads that family: Eidos
+    through `--dictionary apriltag_16h5`, the NAPA, AprilTag and OpenCV runners through
+    `TAG_FAMILY` (OpenCV's runner also takes `--dict`). A recording with no truth file is
+    timed and its detections kept; recall is scored by hand per id.
   - `kit_table.py OUT FRAMES` scores the runs against the truth with `score.py`'s rules. It
     prints one row per set and detector: AVG and P99 ms, fps, recall, false positives,
     poses, CPU % and peak RSS.

@@ -5,7 +5,9 @@
 #
 # KIT: the aarch64 kit (measure, tag_compare_bench, napa_detect_bench, opencv_detect_bench,
 # apriltag_detect_bench). FRAMES: one directory per frame set, named NAME-WxH, each with
-# frames.raw (headerless 8-bit grey, frames back to back) and, for scoring, truth.jsonl.
+# frames.raw (headerless 8-bit grey, frames back to back) and, for scoring, truth.jsonl. A set
+# may hold `family` (36h11, the default, or 16h5: every detector reads that family) and
+# `tag_size_m` (the pose rows' tag side, default 0.1651), one word each.
 # OUT: results in run_group.sh's layout, so `score.py OUT FRAMES` scores them:
 # OUT/<set>/<det>_dets.jsonl (round 1; later rounds <det>_rN_dets.jsonl), <det>_rN_ms.csv,
 # and <det>_rN.txt with the runner's summary and the measure line.
@@ -14,19 +16,24 @@
 # the detectors in the given order, r2 in reverse, and so on. Load, clock and temperature are
 # logged next to every run. Pose rows solve each tag's 6-DOF pose inside the timed region,
 # with the same pinhole camera for every detector (fx = fy = 0.8 W, centre (W-1)/2, (H-1)/2,
-# tags 0.1651 m) and no distortion. LOCK=FILE (the Raze's /run/lock/raze-gpu.lock) holds that
+# tags 0.1651 m or the set's tag_size_m) and no distortion. LOCK=FILE (the Raze's /run/lock/raze-gpu.lock) holds that
 # flock around every run, as board.sh does. Services are left as they are; load is logged.
 #
 # Detectors (default: all):
 #   eidos_full eidos_tracked eidos_full_pose   Eidos (tag_compare_bench, shipping defaults)
 #   napa napa_m16                              NAPA v0.6.2 defaults, min_tag_px 22 / 16
-#   ocv ocv_pose                               OpenCV 5.0.0 ArUco, DICT_APRILTAG_36h11, defaults
+#   ocv ocv_pose                               OpenCV 5.0.0 ArUco, DICT_APRILTAG_36h11 (or _16h5), defaults
 #   at_d2 at_d2_pose                           AprilTag 3.4.5, decimate 2 (WPILib's default)
 # Shell built-ins plus grep, date, cat and sha256sum only: the Raze's busybox has no basename,
 # tee, cut, tr, tar or chmod, so the kit ships loose binaries and this script needs none of them.
 set -u
 KIT=$1; FRAMES=$2; OUT=$3; CPU=${4:-3}; ROUNDS=${5:-2}
 DETS=${6:-"eidos_full eidos_tracked eidos_full_pose napa napa_m16 ocv ocv_pose at_d2 at_d2_pose"}
+# Files copied by content (a board with no chmod) can lose their modes: name the binary
+# before flock or measure fails on it.
+for b in measure tag_compare_bench napa_detect_bench opencv_detect_bench apriltag_detect_bench; do
+    [ -x "$KIT/$b" ] || { echo "$KIT/$b is missing or not executable (install -m 0755 it)" >&2; exit 2; }
+done
 mkdir -p "$OUT"
 {
     echo "date $(date -u +%Y-%m-%dT%H:%M:%SZ) cpu $CPU rounds $ROUNDS"
@@ -45,9 +52,15 @@ load1() { read -r l _ < /proc/loadavg; echo "$l"; }
 oneline() { o=""; while IFS= read -r x; do o="$o$x "; done < "$1"; echo "$o"; }
 reverse() { r=""; for x in $1; do r="$x $r"; done; echo "$r"; }
 for set_dir in "$FRAMES"/*/; do
+    [ -f "${set_dir%/}/frames.raw" ] || continue   # no sets (the glob stays literal) or not a set
     set_dir=${set_dir%/}; name=${set_dir##*/}; wh=${name##*-}; W=${wh%x*}; H=${wh#*x}
     RAW=$set_dir/frames.raw; O=$OUT/$name; mkdir -p "$O"
-    POSE="$((W * 8 / 10)),$((W * 8 / 10)),$(( (W - 1) / 2 )).$(( (W - 1) % 2 * 5 )),$(( (H - 1) / 2 )).$(( (H - 1) % 2 * 5 )),0.1651"
+    FAMILY=36h11; [ -f "$set_dir/family" ] && read -r FAMILY < "$set_dir/family"
+    SIZE=0.1651; [ -f "$set_dir/tag_size_m" ] && read -r SIZE < "$set_dir/tag_size_m"
+    case $FAMILY in 36h11|16h5) ;; *) echo "$name: family $FAMILY: 36h11 or 16h5" >&2; exit 2 ;; esac
+    export TAG_FAMILY=$FAMILY
+    log "$name family tag$FAMILY tag_size_m $SIZE"
+    POSE="$((W * 8 / 10)),$((W * 8 / 10)),$(( (W - 1) / 2 )).$(( (W - 1) % 2 * 5 )),$(( (H - 1) / 2 )).$(( (H - 1) % 2 * 5 )),$SIZE"
     r=1
     while [ "$r" -le "$ROUNDS" ]; do
         order=$DETS; [ $((r % 2)) = 0 ] && order=$(reverse "$DETS")
@@ -58,9 +71,9 @@ for set_dir in "$FRAMES"/*/; do
             [ -n "${LOCK:-}" ] && set -- flock "$LOCK" "$@"
             case $d in
                 eidos_full|eidos_tracked) set -- "$@" "$KIT/tag_compare_bench" --raw "$RAW" --width "$W" --height "$H" \
-                    --mode "${d#eidos_}" --warmup 1 --jsonl "$dets" --ms-csv "$ms" ;;
+                    --dictionary "apriltag_$FAMILY" --mode "${d#eidos_}" --warmup 1 --jsonl "$dets" --ms-csv "$ms" ;;
                 eidos_full_pose) set -- "$@" "$KIT/tag_compare_bench" --raw "$RAW" --width "$W" --height "$H" \
-                    --mode full --warmup 1 --pose "$POSE" --jsonl "$dets" --ms-csv "$ms" ;;
+                    --dictionary "apriltag_$FAMILY" --mode full --warmup 1 --pose "$POSE" --jsonl "$dets" --ms-csv "$ms" ;;
                 napa) set -- "$@" "$KIT/napa_detect_bench" "$RAW" "$W" "$H" 0 22 "$dets" "$ms" ;;
                 napa_m16) set -- "$@" "$KIT/napa_detect_bench" "$RAW" "$W" "$H" 0 16 "$dets" "$ms" ;;
                 ocv) set -- "$@" "$KIT/opencv_detect_bench" --raw "$RAW" --width "$W" --height "$H" \

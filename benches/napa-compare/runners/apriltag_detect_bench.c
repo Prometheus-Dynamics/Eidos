@@ -20,6 +20,7 @@
 #include "apriltag.h"
 #include "apriltag_pose.h"
 #include "tag36h11.h"
+#include "tag16h5.h"
 #include "common/image_u8.h"
 #include "common/zarray.h"
 
@@ -77,7 +78,11 @@ int main(int argc, char **argv) {
     if (max_frames > 0 && n > max_frames) n = max_frames;
     uint8_t *work = malloc(fb);
 
-    apriltag_family_t *tf = tag36h11_create();
+    /* tag36h11, or tag16h5 with TAG_FAMILY=16h5. */
+    const char *family = getenv("TAG_FAMILY") ? getenv("TAG_FAMILY") : "36h11";
+    int f16h5 = strcmp(family, "16h5") == 0;
+    if (!f16h5 && strcmp(family, "36h11") != 0) { fprintf(stderr, "TAG_FAMILY: 36h11 or 16h5\n"); return 1; }
+    apriltag_family_t *tf = f16h5 ? tag16h5_create() : tag36h11_create();
     apriltag_detector_t *td = apriltag_detector_create();
     apriltag_detector_add_family(td, tf);
     td->quad_decimate = decimate;
@@ -140,7 +145,7 @@ int main(int argc, char **argv) {
     printf("\n");
 
     apriltag_detector_destroy(td);
-    tag36h11_destroy(tf);
+    if (f16h5) tag16h5_destroy(tf); else tag36h11_destroy(tf);
     fclose(jsonl);
     fclose(msf);
     close(fd);

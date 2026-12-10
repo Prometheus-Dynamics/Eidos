@@ -33,6 +33,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/objdetect/aruco_detector.hpp>
 #include <opencv2/geometry/3d.hpp>
+#include <cstdlib>
 #include <opencv2/objdetect/aruco_dictionary.hpp>
 
 static std::string arg(int argc, char** argv, const std::string& name, const std::string& def = "") {
@@ -87,8 +88,14 @@ int main(int argc, char** argv) {
 
     if (!arg(argc, argv, "--error-correction", "").empty())
         params.errorCorrectionRate = std::stod(arg(argc, argv, "--error-correction"));  // diagnostic only
+    // The family: --dict, else TAG_FAMILY, else 36h11.
+    const char* env_family = std::getenv("TAG_FAMILY");
+    const std::string dict = arg(argc, argv, "--dict", env_family ? env_family : "36h11");
+    if (dict != "36h11" && dict != "16h5") { std::cerr << "--dict: 36h11 or 16h5\n"; return 2; }
+    const bool family16h5 = dict == "16h5";
     cv::aruco::ArucoDetector detector(
-        cv::aruco::getPredefinedDictionary(cv::aruco::DICT_APRILTAG_36h11), params);
+        cv::aruco::getPredefinedDictionary(family16h5 ? cv::aruco::DICT_APRILTAG_16h5
+                                                      : cv::aruco::DICT_APRILTAG_36h11), params);
 
     // Each frame is read into one reused buffer before the timer starts, so the timed
     // call runs on a frame already in memory, as in aruco_video_staged.
