@@ -50,6 +50,12 @@
 //!
 //! `--frames 0` (or none) reads every frame.
 //!
+//! `--pose FX,FY,CX,CY,SIZE_M` also solves each kept tag's 6-DOF pose
+//! (`eidos_aruco::estimate_tag_pose_from_corners`: square IPPE with the
+//! default refinement, a pinhole camera of those intrinsics, tags `SIZE_M`
+//! metres wide) inside the timed region, so `ms` is detection plus pose.
+//! The summary line counts the poses solved.
+//!
 //! `--fine-start B` starts the tracked detector's full-resolution band
 //! sweep at band `B` (0 by default; `fine_band_count` bands). Which band the
 //! sweep is on when a tag enters decides how soon it is found, so the
@@ -116,15 +122,18 @@ struct Args {
     fine_start: usize,
     dictionary: Dictionary,
     stage_metrics: Option<String>,
+    pose: Option<([f64; 4], f32)>,
 }
 
 const USAGE: &str = "tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked \
 [--frames N] [--warmup N] [--companion on|off] [--level LEVEL] [--cold on|off] \
-[--fine-start B] [--dictionary NAME] [--stage-metrics OUT.csv] --jsonl OUT.jsonl --ms-csv OUT.csv";
+[--fine-start B] [--dictionary NAME] [--stage-metrics OUT.csv] [--pose FX,FY,CX,CY,SIZE_M] \
+--jsonl OUT.jsonl --ms-csv OUT.csv";
 
 fn parse_args() -> BoxResult<Args> {
     let (mut raw, mut width, mut height, mut mode) = (None, None, None, None);
     let (mut frames, mut warmup, mut jsonl, mut ms_csv) = (None, 0, None, None);
+    let mut pose = None;
     let (mut companion, mut level, mut cold) = (false, None, false);
     let mut fine_start = 0;
     let mut dictionary = Dictionary::AprilTag36h11;
@@ -165,6 +174,17 @@ fn parse_args() -> BoxResult<Args> {
             }
             "--jsonl" => jsonl = Some(PathBuf::from(value()?)),
             "--ms-csv" => ms_csv = Some(PathBuf::from(value()?)),
+            "--pose" => {
+                let v: Vec<f64> = value()?
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("--pose: {e}"))?;
+                let [fx, fy, cx, cy, size] = v[..] else {
+                    return Err("--pose takes FX,FY,CX,CY,SIZE_M".into());
+                };
+                pose = Some(([fx, fy, cx, cy], size as f32));
+            }
             "--fine-start" => fine_start = value()?.parse()?,
             "--stage-metrics" => {
                 if !cfg!(all(feature = "stage-metrics", target_os = "linux")) {
@@ -197,6 +217,7 @@ fn parse_args() -> BoxResult<Args> {
         cold,
         jsonl: jsonl.ok_or_else(|| missing("--jsonl"))?,
         ms_csv: ms_csv.ok_or_else(|| missing("--ms-csv"))?,
+        pose,
         fine_start,
         dictionary,
         stage_metrics,
@@ -448,6 +469,16 @@ fn main() -> BoxResult<()> {
     writeln!(csv, "frame,ms,detections,level_ms")?;
     let mut times = Vec::with_capacity(count);
     let mut total = 0usize;
+    let mut posed = 0usize;
+    let calibration = args.pose.map(|([fx, fy, cx, cy], size)| {
+        let calibration = eidos_aruco::CameraCalibration {
+            intrinsics: eidos_aruco::CameraIntrinsics::new(fx, fy, cx, cy),
+            distortion: eidos_aruco::DistortionCoefficients::default(),
+            undistort_iters: 5,
+            lens_model: eidos_aruco::LensModel::Pinhole,
+        };
+        (calibration, size)
+    });
     #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
     if args.stage_metrics.is_some() {
         let counted = eidos_benches::stage_metrics::start()?;
@@ -458,7 +489,27 @@ fn main() -> BoxResult<()> {
         if let Some(levels) = &mut levels {
             levels.read_exact(&mut level)?;
         }
-        let (ms, level_ms) = runner.frame(index, &pixels, &level)?;
+        let (mut ms, level_ms) = runner.frame(index, &pixels, &level)?;
+        if let Some((calibration, size)) = calibration {
+            let start = Instant::now();
+            for (detection, quad) in runner
+                .out
+                .validated
+                .kept
+                .items
+                .iter()
+                .zip(&runner.out.refined.items)
+            {
+                let pose = eidos_aruco::estimate_tag_pose_from_corners(
+                    detection.id,
+                    quad.corners,
+                    calibration,
+                    size,
+                );
+                posed += usize::from(black_box(pose).is_some());
+            }
+            ms += start.elapsed().as_secs_f64() * 1e3;
+        }
         #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
         eidos_benches::stage_metrics::frame_done();
         times.push(ms);
@@ -495,7 +546,7 @@ fn main() -> BoxResult<()> {
     }
     times.sort_by(f64::total_cmp);
     println!(
-        "frames {count} mode {} companion {}{}{} p50 {:.4} p99 {:.4} max {:.4} detections {total}",
+        "frames {count} mode {} companion {}{}{} p50 {:.4} p99 {:.4} max {:.4} detections {total} avg {:.4}{}",
         match args.mode {
             Mode::Full => "full",
             Mode::Search => "search",
@@ -511,6 +562,12 @@ fn main() -> BoxResult<()> {
         percentile(&times, 0.50),
         percentile(&times, 0.99),
         times.last().copied().unwrap_or(0.0),
+        times.iter().sum::<f64>() / times.len().max(1) as f64,
+        if calibration.is_some() {
+            format!(" poses {posed}")
+        } else {
+            String::new()
+        },
     );
     Ok(())
 }

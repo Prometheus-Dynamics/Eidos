@@ -6,9 +6,11 @@
  *
  * Times napa_detect per frame, one thread. Each frame is copied untimed into a reused buffer,
  * as the other runners do; one untimed warm-up call on frame 0 comes first. Parameters are the
- * Python package's NapaDetector defaults (napa_detector.py): min_tag_px 32, max_hamming the
- * family's recommended value, min_contrast 20, min_border_cells 22, sharpening 0.25, 64 results;
- * --min-tag-px changes the first. Writes the same JSON-lines shape as the other runners:
+ * Python package's NapaDetector defaults (napa_detector.py, v0.6.2): min_tag_px 22, max_hamming
+ * the family's recommended value, min_contrast 20, min_border_cells 22, sharpening 0.25,
+ * split_touching "auto" (2), 64 results, one thread, the optional passes off; MIN_TAG_PX
+ * changes the first. Built against a header whose napa_params layout the library doesn't
+ * read (napa_params_size), it refuses to run. Writes the same JSON-lines shape as the other runners:
  * {"frame":i,"markers":[{"id":..,"corners":[[x,y]x4]}]}, corners as NAPA reports them (OpenCV
  * corner order, pixel-centre coordinates).
  *
@@ -62,7 +64,12 @@ int main(int argc, char **argv) {
 
     napa_family_layout layout;
     if (napa_family_info("tag36h11", &layout) != 0) { fprintf(stderr, "no tag36h11\n"); return 1; }
-    napa_params params = { min_tag_px, layout.recommended_hamming, 20, 22, 25 };
+    if (napa_params_size() != (int)sizeof(napa_params)) {
+        fprintf(stderr, "napa_params layout mismatch: header %zu, library %d\n", sizeof(napa_params),
+                napa_params_size());
+        return 1;
+    }
+    napa_params params = { min_tag_px, layout.recommended_hamming, 20, 22, 25, 2 };
     napa_detector *det = napa_create();
     if (!det) { fprintf(stderr, "napa_create failed\n"); return 1; }
     napa_detection out[MAX_OUT];

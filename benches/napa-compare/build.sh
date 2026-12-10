@@ -7,8 +7,9 @@
 #   build.sh OUT_DIR
 #
 # Environment:
-#   NAPA_SRC      NAPA checkout (git clone https://github.com/zwatx/NAPA; measured at
-#                 de613adcd5a047e0f9345b7cfebcfd879cac8d98). Compiled as NAPA's own CMake and
+#   NAPA_SRC      NAPA source (https://github.com/zwatx/NAPA; the runner follows v0.6.2,
+#                 a9311ea76d1be809c56e2d3ad3807a34e593317d, whose napa_params has split_touching;
+#                 de613adc and older lack it and are refused at run time). Compiled as NAPA's own CMake and
 #                 setup.py do: -O3 -std=c99 -fvisibility=hidden -fno-wrapv. SIMD is NAPA's
 #                 default: SSE2 (+ runtime SSSE3) on x86-64, NEON on aarch64.
 #   NAPA_COMPARE_REFS  1 also builds the AprilTag and OpenCV runners (the final check's
