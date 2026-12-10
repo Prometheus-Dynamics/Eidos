@@ -155,24 +155,39 @@ fn mapper_heap(width: usize, height: usize) -> (i64, i64) {
     (setup, held)
 }
 
-/// The mapper reading borrowed frames holds no frame of its own: its only
-/// frame-sized buffers are a half-size level per tick, returned to its pool.
-/// Its setup-sized storage depends on the map's capacity, not on the frame
-/// size (the same bytes at both sizes), so a held frame
-/// shows as the heap growing with the frame: from 640x400 to 1280x800 a held
-/// full frame would add 768,000 bytes.
+/// Bytes of the Lucas-Kanade pyramid the mapper's flow keeps between ticks
+/// at `width` x `height`: levels 1 and up of the previous and the current
+/// frame, packed (level 0, the frame itself, is read in place).
+fn lk_pyramid_bytes(width: usize, height: usize) -> i64 {
+    let levels = MapperConfig::new(0.1651, width, height).tracker.lk_levels as usize;
+    let coarse: usize = (1..levels).map(|i| (width >> i) * (height >> i)).sum();
+    2 * coarse as i64
+}
+
+/// The mapper reading borrowed frames holds no frame of its own: it reads
+/// the caller's frame in place, and the caller holds the previous one. The
+/// frame-sized buffers it keeps are a half-size level per tick, returned to
+/// its pool, and the Lucas-Kanade pyramid of the previous and current frame
+/// above full size (`lk_pyramid_bytes`: two thirds of a frame at 4 levels;
+/// the mapper builds it from the first frame on, tracks or not). Its
+/// setup-sized storage depends on the map's capacity, not on the frame size
+/// (the same bytes at both sizes), so a held frame shows as the heap growing
+/// with the frame beyond those: from 640x400 to 1280x800 a held full frame
+/// would add 768,000 bytes.
 #[test]
 fn mapper_with_borrowed_frames_holds_no_frame_buffers() {
     let _alone = one_at_a_time();
     let (small_setup, small_held) = mapper_heap(640, 400);
     let (setup, held) = mapper_heap(1280, 800);
     const FRAME_GROWTH: i64 = 1280 * 800 - 640 * 400;
+    let pyramid_growth = lk_pyramid_bytes(1280, 800) - lk_pyramid_bytes(640, 400);
     assert!(
         setup - small_setup < FRAME_GROWTH / 2,
         "setup grows {small_setup} -> {setup} bytes with the frame"
     );
     assert!(
-        held - small_held < FRAME_GROWTH / 2,
-        "after 20 frames the heap grows {small_held} -> {held} bytes with the frame"
+        held - small_held - pyramid_growth < FRAME_GROWTH / 2,
+        "after 20 frames the heap grows {small_held} -> {held} bytes with the frame \
+         ({pyramid_growth} of them the Lucas-Kanade pyramid)"
     );
 }
