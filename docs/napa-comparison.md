@@ -1085,6 +1085,62 @@ These scripts give one.
     prints one row per set and detector: AVG and P99 ms, fps, recall, false positives,
     poses, CPU % and peak RSS.
 
+### Results: Raze #2 and SystemCore (2026-12-10)
+
+These are run-kit.sh runs on both boards. HeliOS ran them; this repo scores them (kit_table.py).
+- **Raze #2:** HeliOS dev.1232 (f8e024f4), ondemand governor at a 2.4 GHz maximum, under the board's timing lock. Load across runs: 1.4 to 2.9.
+- **SystemCore:** limelightosr-2027.0.0-alpha18, PREEMPT_RT kernel, with Limelight's stock services running. Load across runs: 3.2 to 5.8.
+
+Settings, the same on both boards:
+- CPU 3, one thread.
+- Two rounds; the second runs the detectors in reverse order.
+- Eidos binary from dev e6c942aa.
+- NAPA v0.6.2 defaults.
+- OpenCV 5.0.0 with KleidiCV.
+- AprilTag 3.4.5, decimate 2.
+
+Checks:
+- All 180 runs exited cleanly.
+- The two boards' detection dumps are byte-identical: 90 of 90.
+- The two rounds agree within a few percent.
+
+The table below gives:
+- AVG and P99: per frame, from round 1.
+- Recall: against the frames' truth. No detector had a false positive.
+- Peak RSS: the whole process.
+
+| Frames | Detector | Raze #2 AVG / P99 ms | SystemCore AVG / P99 ms | Recall | Peak RSS MiB (Raze / SC) |
+|---|---|---:|---:|---:|---:|
+| 1280x800 | Eidos | 1.19 / 2.97 | 1.22 / 3.90 | 371/371 | 6.5 / 7.0 |
+| 1280x800 | Eidos + pose | 1.24 / 3.41 | 1.21 / 3.15 | 371/371 | 6.5 / 6.5 |
+| 1280x800 | NAPA v0.6.2 (no pose) | 1.14 / 4.20 | 1.07 / 3.70 | 371/371 | 2.3 / 2.5 |
+| 1280x800 | OpenCV 5.0.0 + IPPE_SQUARE | 78.43 / 443.89 | 77.50 / 477.54 | 370/371 | 14.8 / 15.0 |
+| 1280x800 | AprilTag 3.4.5 + pose | 48.05 / 75.49 | 46.53 / 73.15 | 371/371 | 43.5 / 43.7 |
+| 640x480 | Eidos | 0.43 / 0.96 | 0.41 / 0.89 | 349/350 | 3.0 / 3.0 |
+| 640x480 | Eidos + pose | 0.46 / 1.06 | 0.44 / 1.03 | 349/350 | 3.0 / 3.0 |
+| 640x480 | NAPA v0.6.2 (no pose) | 0.43 / 1.24 | 0.43 / 1.22 | 350/350 | 1.2 / 1.5 |
+| 640x480 | OpenCV 5.0.0 + IPPE_SQUARE | 51.38 / 316.68 | 49.37 / 321.57 | 345/350 | 7.0 / 7.2 |
+| 640x480 | AprilTag 3.4.5 + pose | 15.84 / 25.05 | 14.28 / 23.56 | 349/350 | 37.9 / 38.0 |
+| 320x240 | Eidos | 0.18 / 0.42 | 0.18 / 0.47 | 332/350 | 2.0 / 2.0 |
+| 320x240 | Eidos + pose | 0.21 / 0.51 | 0.21 / 0.52 | 332/350 | 2.0 / 2.0 |
+| 320x240 | NAPA v0.6.2 (no pose) | 0.26 / 0.79 | 0.26 / 0.74 | 342/350 | 0.8 / 1.0 |
+| 320x240 | OpenCV 5.0.0 + IPPE_SQUARE | 26.81 / 164.04 | 26.41 / 156.42 | 345/350 | 4.4 / 4.1 |
+| 320x240 | AprilTag 3.4.5 + pose | 5.47 / 12.57 | 5.11 / 12.75 | 331/350 | 35.9 / 35.5 |
+| 1920x1080 | Eidos | 2.18 / 6.05 | 2.09 / 5.35 | 177/177 | 10.9 / 11.5 |
+| 1920x1080 | Eidos + pose | 2.20 / 5.83 | 2.08 / 5.54 | 177/177 | 10.9 / 11.5 |
+| 1920x1080 | NAPA v0.6.2 (no pose) | 2.40 / 7.83 | 2.46 / 8.25 | 177/177 | 3.9 / 4.0 |
+| 1920x1080 | OpenCV 5.0.0 + IPPE_SQUARE | 101.10 / 495.53 | 99.36 / 511.92 | 177/177 | 26.4 / 26.3 |
+| 1920x1080 | AprilTag 3.4.5 + pose | 96.91 / 157.46 | 94.29 / 155.15 | 177/177 | 51.3 / 52.1 |
+| 3840x2160 | Eidos | 7.27 / 21.81 | 6.45 / 21.39 | 74/74 | 38.9 / 39.5 |
+| 3840x2160 | Eidos + pose | 7.36 / 23.43 | 6.63 / 22.47 | 74/74 | 38.9 / 39.5 |
+| 3840x2160 | NAPA v0.6.2 (no pose) | 7.95 / 30.18 | 8.50 / 30.25 | 74/74 | 12.7 / 13.0 |
+| 3840x2160 | OpenCV 5.0.0 + IPPE_SQUARE | 219.55 / 846.69 | 208.34 / 801.01 | 73/74 | 94.0 / 94.2 |
+| 3840x2160 | AprilTag 3.4.5 + pose | 386.89 / 649.85 | 350.66 / 591.79 | 74/74 | 96.5 / 99.2 |
+
+- **Limelight's own detector:** it is closed and runs only inside Limelight's services, so there is no row for it. SystemCore's stock AprilTag library is 3.4.5, the version of the AprilTag rows.
+- **Full record:** every detector, both rounds, fps, CPU %, the revs, frame hashes and commands are in RESULTS.md, beside the raw OUT directories in the lab results area (`/mnt/nvme-wd/agy/lab/eidos-kit/`).
+- **Live 120 fps row:** still waits for Raze #2's camera to be aimed at a tag wall.
+
 ## Rounds
 
 Speed rounds against the numbers above. CM5 Raze #1 (dev.931), one A76 core (CPU 3), the
