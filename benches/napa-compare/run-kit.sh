@@ -22,6 +22,8 @@
 #   napa napa_m16                              NAPA v0.6.2 defaults, min_tag_px 22 / 16
 #   ocv ocv_pose                               OpenCV 5.0.0 ArUco, DICT_APRILTAG_36h11, defaults
 #   at_d2 at_d2_pose                           AprilTag 3.4.5, decimate 2 (WPILib's default)
+# Shell built-ins plus grep, date, cat and sha256sum only: the Raze's busybox has no basename,
+# tee, cut, tr, tar or chmod, so the kit ships loose binaries and this script needs none of them.
 set -u
 KIT=$1; FRAMES=$2; OUT=$3; CPU=${4:-3}; ROUNDS=${5:-2}
 DETS=${6:-"eidos_full eidos_tracked eidos_full_pose napa napa_m16 ocv ocv_pose at_d2 at_d2_pose"}
@@ -38,9 +40,12 @@ mkdir -p "$OUT"
     (cd "$KIT" && sha256sum measure tag_compare_bench napa_detect_bench opencv_detect_bench apriltag_detect_bench)
 } > "$OUT/env.txt" 2>&1
 cat "$OUT/env.txt"
+log() { echo "$1"; echo "$1" >> "$OUT/summary.txt"; }
+load1() { read -r l _ < /proc/loadavg; echo "$l"; }
+oneline() { o=""; while IFS= read -r x; do o="$o$x "; done < "$1"; echo "$o"; }
 reverse() { r=""; for x in $1; do r="$x $r"; done; echo "$r"; }
 for set_dir in "$FRAMES"/*/; do
-    set_dir=${set_dir%/}; name=$(basename "$set_dir"); wh=${name##*-}; W=${wh%x*}; H=${wh#*x}
+    set_dir=${set_dir%/}; name=${set_dir##*/}; wh=${name##*-}; W=${wh%x*}; H=${wh#*x}
     RAW=$set_dir/frames.raw; O=$OUT/$name; mkdir -p "$O"
     POSE="$((W * 8 / 10)),$((W * 8 / 10)),$(( (W - 1) / 2 )).$(( (W - 1) % 2 * 5 )),$(( (H - 1) / 2 )).$(( (H - 1) % 2 * 5 )),0.1651"
     r=1
@@ -66,13 +71,13 @@ for set_dir in "$FRAMES"/*/; do
                 at_d2_pose) set -- "$@" "$KIT/apriltag_detect_bench" "$RAW" "$W" "$H" 0 2.0 "$dets" "$ms" "$POSE" ;;
                 *) echo "unknown detector $d" >&2; exit 2 ;;
             esac
-            load0=$(cut -d' ' -f1 /proc/loadavg)
+            load0=$(load1)
             "$@" > "$base.txt" 2> "$base.err"
             rc=$?
-            echo "$name $d r$r rc=$rc load=$load0/$(cut -d' ' -f1 /proc/loadavg) freq_khz=$(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/scaling_cur_freq 2>/dev/null || echo NA) temp_mc=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo NA) | $(tr '\n' ' ' < "$base.txt")" | tee -a "$OUT/summary.txt"
+            log "$name $d r$r rc=$rc load=$load0/$(load1) freq_khz=$(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/scaling_cur_freq 2>/dev/null || echo NA) temp_mc=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo NA) | $(oneline "$base.txt")"
             [ "$rc" = 0 ] || exit "$rc"
         done
         r=$((r + 1))
     done
 done
-echo "done $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$OUT/summary.txt"
+log "done $(date -u +%Y-%m-%dT%H:%M:%SZ)"
