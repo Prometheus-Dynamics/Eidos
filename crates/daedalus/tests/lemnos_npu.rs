@@ -429,6 +429,7 @@ fn a_run_that_never_completes_drops_the_link() {
 #[ignore = "requires mobilenet_v1_0.5_160_quant_edgetpu.tflite in EIDOS_ML_MODELS_DIR"]
 #[allow(clippy::print_stdout)]
 fn a_real_edgetpu_model_frames_into_slots_that_hold_its_tensors() {
+    let _exclusive = exclusive();
     let dir = std::path::PathBuf::from(
         std::env::var("EIDOS_ML_MODELS_DIR").expect("set EIDOS_ML_MODELS_DIR"),
     );

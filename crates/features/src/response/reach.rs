@@ -92,6 +92,8 @@ impl ReachScratch {
     }
 
     /// Computes the derivative products of image row `y` into ring `slot` (`0..3`).
+    /// Under the cfg of its one caller, [`min_eigen_good_features`].
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
     fn compute_cov_row(&mut self, image: &BorrowedLuma<'_>, y: usize, slot: usize, route: Route) {
         self.compute_cov_row_slice(image, y, 0, image.width(), slot, route);
     }

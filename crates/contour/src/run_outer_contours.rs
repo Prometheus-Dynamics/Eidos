@@ -1399,6 +1399,8 @@ fn gather_kept_runs(
                 }
             }
         }
+        // Needed on 64-bit targets, where the pre-sized scan below follows.
+        #[allow(clippy::needless_return)]
         return kept.len();
     }
     // Pre-size once to `span_runs` on 64-bit targets so the inner scan writes
