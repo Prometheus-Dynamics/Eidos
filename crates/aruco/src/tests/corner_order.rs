@@ -316,10 +316,14 @@ fn weak_decode_refinement_reports_marker_order() {
         (detections, refined, decoder.last_report())
     };
     for degrees in ANGLES {
-        // Small cells, so the insets stay within the refiner's search.
+        // Small cells, so the insets stay within the refiner's search. The
+        // marker is turned an extra half turn and the insets with it: the
+        // AprilTag tables became the printed orientation (a half turn from
+        // OpenCV's), and this keeps the frame and the quads this case was
+        // built on.
         let marker = RotatedMarker {
             cell: 4.0,
-            ..RotatedMarker::new(kind, 31, degrees)
+            ..RotatedMarker::new(kind, 31, degrees + 180.0)
         };
         let frame = marker.frame();
         let truth = marker.truth();
@@ -331,7 +335,7 @@ fn weak_decode_refinement_reports_marker_order() {
                 (side - inset - 1.0, side - inset),
                 (inset, side - inset),
             ]
-            .map(|(u, v)| marker.to_image(u, v))
+            .map(|(u, v)| marker.to_image(side - u, side - v))
         };
         // The smallest inset at which the plain decode is weak (no decode,
         // or more corrections than validation allows).

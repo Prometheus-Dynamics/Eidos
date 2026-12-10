@@ -28,10 +28,13 @@
 //!
 //! # Corner order
 //!
-//! Every detection reports its corners in marker order, the ArUco/AprilTag
-//! and OpenCV convention: corner 0 is the marker's own top-left corner,
+//! Every detection reports its corners in marker order: corner 0 is the
+//! marker's top-left corner as printed (OpenCV's marker images for the
+//! ArUco dictionaries, the AprilTag library's for the AprilTag families),
 //! then top-right, bottom-right and bottom-left, clockwise on screen (`y`
-//! down), whatever the marker's rotation in the image. The candidate quads
+//! down), whatever the marker's rotation in the image (`docs/pose.md`,
+//! "Tag frame"; [`apriltag_library_order`] and [`opencv_order`] convert to
+//! those libraries' orders). The candidate quads
 //! of stage 2 start at an arbitrary corner, in either winding; the decoder
 //! makes them clockwise, decodes, and applies the decoded rotation once, to
 //! the integer quad and to the sub-pixel corners alike. The stages after it
@@ -151,7 +154,7 @@ pub use candidate_quads::{
     CandidateQuadFinderConfig, CandidateQuadFinderReport, CandidateQuadFinderRoiArgs,
     CandidateQuadRunsReport, CandidateQuadTiming,
 };
-pub use corner_order::{clockwise_corners, marker_order};
+pub use corner_order::{apriltag_library_order, clockwise_corners, marker_order, opencv_order};
 pub use corner_order::{clockwise_quad, quad_signed_area2};
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,

@@ -1,4 +1,8 @@
-// Generated from OpenCV predefined ArUco dictionaries via cv2.aruco.
+// The ArUco dictionaries are generated from OpenCV's predefined dictionaries
+// via cv2.aruco; the AprilTag families from the AprilTag library's own code
+// tables, as printed (tools/apriltag_dictionaries.py), so corner 0 is the
+// printed top-left corner of every family (OpenCV's AprilTag dictionaries
+// are a half turn from the print).
 // Marker bits are stored as packed canonical (rotation 0) MSB-first row-major
 // bytes (`(marker_size^2 + 7) / 8` bytes/marker); smaller 50/100/250 ArUco
 // dictionaries share exact prefixes of their 1000-marker parent tables.

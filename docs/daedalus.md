@@ -322,10 +322,11 @@ and refinement start from; without them small markers found on the
 half-size level are sampled about 1.5 px off.
 
 **Corner order.** Every detection the graph outputs lists its corners in
-marker order, the ArUco/AprilTag and OpenCV convention: corner 0 is the
-marker's own top-left corner, then top-right, bottom-right and
-bottom-left, clockwise on screen (`y` down), whatever the marker's
-rotation in the image. The quads from `aruco.quads*` start at whichever
+marker order: corner 0 is the tag's top-left corner as printed, then
+top-right, bottom-right and bottom-left, clockwise on screen (`y` down),
+whatever the tag's rotation in the image (`docs/pose.md`, "Tag (object)
+frame and corner order", with the mappings to the AprilTag library and
+OpenCV). The quads from `aruco.quads*` start at whichever
 corner the contour reached first and may run either way; `aruco.decode`
 (and `aruco.decode_bit_grids`) makes each one clockwise, decodes it and
 applies the decoded rotation to the integer and sub-pixel corners alike,

@@ -54,22 +54,55 @@ reads right to left: `a_from_c = a_from_b * b_from_c`.
   the optical axis. A camera-frame point `(x, y, z)` with `z > 0` projects
   to `u = fx x/z + skew y/z + cx`, `v = fy y/z + cy` before distortion
   (`project_camera_point_with_jacobian`).
-- **Tag (object) frame** (`square_object_corners(side)`): origin at the
-  centre of the marker's black square; `+X` along the marker's top edge,
-  from corner 0 to corner 1 (to the right as the marker is printed);
-  `+Y` down the marker's left edge, from corner 0 to corner 3; `+Z = X × Y`
-  into the marker, away from its printed face. The marker faces `-Z`: a
-  camera sees the face when the camera lies on the tag's `-Z` side.
-- **Corner order**: corner 0 is the marker's top-left as printed, then
-  clockwise as seen from the front: 0 `(-s/2, -s/2, 0)` top-left, 1
-  `(+s/2, -s/2, 0)` top-right, 2 `(+s/2, +s/2, 0)` bottom-right, 3
-  `(-s/2, +s/2, 0)` bottom-left, with `s` the side
-  (`crates/aruco/src/corner_order.rs`; detections report this order).
+- **Tag (object) frame and corner order.** This is the one statement of
+  the convention; everything else in Eidos follows it.
+  - **The print.** A tag "as printed" is OpenCV's marker image for the
+    ArUco dictionaries and the AprilTag library's `apriltag_to_image` for
+    the AprilTag families (16h5, 25h9, 36h10, 36h11): the official tag
+    images, and WPILib's, which are the same bitmaps.
+    `tools/apriltag_dictionaries.py` writes Eidos's AprilTag tables from
+    the AprilTag library's code tables.
+  - **Corner order.** Corner 0 is the black square's top-left corner as
+    printed, then clockwise as seen from the front: 0 `(-s/2, -s/2, 0)`
+    top-left, 1 `(+s/2, -s/2, 0)` top-right, 2 `(+s/2, +s/2, 0)`
+    bottom-right, 3 `(-s/2, +s/2, 0)` bottom-left, with `s` the side of
+    the black square (`square_object_corners(side)`). Detections report
+    this order, whatever the tag's rotation in the image.
+  - **Axes.** Origin at the centre of the black square; `+X` along the top
+    edge, from corner 0 to corner 1 (right as printed); `+Y` down the left
+    edge, from corner 0 to corner 3; `+Z = X x Y` into the tag, away from
+    its printed face. A camera sees the face from the tag's `-Z` side.
+  - **The AprilTag library.** Its `p[0..4]` are bottom-left, bottom-right,
+    top-right, top-left as printed: `p[i]` is Eidos's corner
+    `[3, 2, 1, 0][i]` (`apriltag_library_order`). Its tag frame
+    (`estimate_tag_pose`) is Eidos's.
+  - **OpenCV.** For the ArUco dictionaries OpenCV's corners and
+    `SOLVEPNP_IPPE_SQUARE` square are Eidos's corners. For the AprilTag
+    families OpenCV's dictionaries are a half turn from the print: its
+    corner `i` is Eidos's corner `[2, 3, 0, 1][i]` (`opencv_order`), and
+    its tag frame is turned half a turn about the face normal.
+  - **A field layout with `+X` out of the face.** A layout that gives each
+    tag a centre and a rotation of a frame with `+X` out of the printed
+    face, `+Z` up the print and `+Y` to the right of a viewer facing it
+    (WPILib's) is turned into Eidos's tag frame by one fixed rotation:
+    `reference_from_tag = reference_from_layout_tag * R` with `R`'s columns
+    `(+Y, -Z, -X)` of the layout tag frame (Eidos `+X` is layout `+Y`, `+Y`
+    is `-Z`, `+Z` is `-X`).
+  - **The check.** `crates/detectors/tests/tag_orientation_truth.rs`
+    renders the AprilTag library's own images (and OpenCV's for one ArUco
+    dictionary) at field-layout poses through a known pinhole and checks
+    each detection's corners, each tag's pose and the multi-tag camera pose
+    against the truth; a tag printed upside down fails it.
+  - **Before 2026-12-10** (Eidos dev before the rev that adds the check),
+    Eidos's AprilTag tables were OpenCV's, so for the AprilTag families
+    corner 0 was the printed bottom-right and the tag frame was turned half
+    a turn about the face normal.
 - A tag pose is `camera_from_tag`. Seen head-on with the marker upright,
   its rotation is the identity: the tag's `+X`, `+Y`, `+Z` are the
   camera's.
 - OpenCV's `SOLVEPNP_IPPE_SQUARE` object frame has `y` up and `z` out of
-  the marker: `R_eidos = R_opencv * diag(1, -1, -1)`, same translation.
+  the marker: `R_eidos = R_opencv * diag(1, -1, -1)`, same translation
+  (for the AprilTag families, after `opencv_order` on its corners).
 
 ### Uncalibrated
 
