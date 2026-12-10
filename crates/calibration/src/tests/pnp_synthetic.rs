@@ -1205,3 +1205,261 @@ fn f32_ippe_square_pnp_matches_f64_across_pinhole_and_fisheye_poses() {
         );
     }
 }
+
+/// Largest element difference of two rotation matrices (the angle's acos
+/// cannot resolve rounding-level differences).
+fn rotation_difference(a: &RotationMatrix3, b: &RotationMatrix3) -> f64 {
+    let mut largest = 0.0f64;
+    for r in 0..3 {
+        for c in 0..3 {
+            largest = largest.max((a.m[r][c] - b.m[r][c]).abs());
+        }
+    }
+    largest
+}
+
+/// `rotation` turned by `yaw` about the reference z axis (a heading error).
+fn yawed(rotation: &RotationMatrix3, yaw: f64) -> RotationMatrix3 {
+    compose_rotation(rotation_about([0.0, 0.0, 1.0], yaw), *rotation)
+}
+
+#[test]
+fn translation_for_rotation_and_its_refinement_recover_the_truth() {
+    let known = room_tags();
+    let mut rng = Rng(0x5eed_0101);
+    for calibration in [fisheye_camera(), pinhole_camera()] {
+        let truth = camera_in_room([2.0, 2.0, 0.8], 0.25, 0.05);
+        let camera_from_reference = se3_inverse(truth);
+        let observations = observe(&known, &truth, &calibration, &mut rng, 0.0);
+        assert!(observations.len() >= 2);
+        let object: Vec<Point3> = observations
+            .iter()
+            .flat_map(|o| known.tag(o.id).expect("tag").reference_corners())
+            .collect();
+        let image: Vec<PixelCoordinate> = observations.iter().flat_map(|o| o.corners).collect();
+        // Closed form, noise-free: the truth to rounding.
+        let translation = translation_for_rotation(
+            &object,
+            &image,
+            &calibration,
+            &camera_from_reference.rotation,
+        )
+        .expect("translation");
+        let start = Se3Transform {
+            rotation: camera_from_reference.rotation,
+            translation,
+        };
+        assert!(translation_error(&start, &camera_from_reference) < 1e-6);
+        // From 20 cm off, the refinement returns to it and keeps the rotation.
+        let off = Se3Transform {
+            rotation: camera_from_reference.rotation,
+            translation: Translation3 {
+                x: translation.x + 0.2,
+                y: translation.y - 0.1,
+                z: translation.z + 0.15,
+            },
+        };
+        let refined = refine_translation_lm(
+            &object,
+            &image,
+            &calibration,
+            off,
+            PnpRefineConfig::default(),
+        )
+        .expect("refine");
+        assert_eq!(
+            refined.camera_from_object.rotation,
+            camera_from_reference.rotation
+        );
+        assert!(
+            translation_error(&refined.camera_from_object, &camera_from_reference) < 1e-6,
+            "{refined:?}"
+        );
+        assert!(refined.rms_px < 1e-6 && refined.initial_rms_px > 1.0);
+    }
+    // Too few points, or mismatched lengths.
+    let calibration = pinhole_camera();
+    let one = [Point3 {
+        x: 0.0,
+        y: 0.0,
+        z: 1.0,
+    }];
+    let pixel = [PixelCoordinate { u: 1.0, v: 2.0 }];
+    let identity = se3_identity();
+    assert!(translation_for_rotation(&one, &pixel, &calibration, &identity.rotation).is_none());
+    assert!(
+        refine_translation_lm(&one, &pixel, &calibration, identity, Default::default()).is_none()
+    );
+}
+
+#[test]
+fn multi_tag_pose_with_the_solved_rotation_given_equals_the_tags_only_pose() {
+    let known = room_tags();
+    let mut solver = MultiTagPoseSolver::new(known.clone(), MultiTagPoseConfig::default());
+    let mut rng = Rng(0x5eed_0102);
+    for calibration in [fisheye_camera(), pinhole_camera()] {
+        let mut checked = 0;
+        for _ in 0..40 {
+            let truth = camera_in_room(
+                [
+                    rng.range(0.5, 3.0),
+                    rng.range(0.8, 3.2),
+                    rng.range(0.3, 1.2),
+                ],
+                rng.range(-0.6, 0.9),
+                rng.range(-0.2, 0.2),
+            );
+            let observations = observe(&known, &truth, &calibration, &mut rng, 0.3);
+            if observations.is_empty() {
+                continue;
+            }
+            let mut free = MultiTagPose::default();
+            if !solver.solve_into(&observations, &calibration, None, &mut free) {
+                continue;
+            }
+            let mut given = MultiTagPose::default();
+            assert!(solver.solve_with_rotation_into(
+                &observations,
+                &calibration,
+                None,
+                &free.reference_from_camera.rotation,
+                &mut given,
+            ));
+            // The free pose is a minimum over all six parameters, so with
+            // its rotation held the translation's minimum is the same.
+            let position =
+                translation_error(&given.reference_from_camera, &free.reference_from_camera);
+            assert!(
+                position < 1e-5,
+                "{:?}: {} tags, {position} m",
+                calibration.lens_model,
+                observations.len()
+            );
+            assert!(
+                rotation_difference(
+                    &given.reference_from_camera.rotation,
+                    &free.reference_from_camera.rotation
+                ) < 1e-12
+            );
+            assert_eq!(given.inlier_tags, free.inlier_tags);
+            assert!((given.rms_px - free.rms_px).abs() < 1e-6);
+            assert_eq!(given.ambiguity, 0.0);
+            checked += 1;
+        }
+        assert!(checked > 20, "{:?}: {checked}", calibration.lens_model);
+    }
+}
+
+#[test]
+fn multi_tag_pose_with_a_given_rotation_places_a_distant_lone_tag_better() {
+    let known = room_tags();
+    let mut solver = MultiTagPoseSolver::new(known.clone(), MultiTagPoseConfig::default());
+    let mut rng = Rng(0x5eed_0103);
+    for calibration in [fisheye_camera(), pinhole_camera()] {
+        let mut free_errors = Vec::new();
+        let mut given_errors = Vec::new();
+        for _ in 0..80 {
+            // 5 to 5.7 m from the far wall, one tag in view, 0.5 px noise,
+            // the heading known to 0.5 degrees.
+            let truth = camera_in_room(
+                [
+                    rng.range(0.3, 1.0),
+                    rng.range(1.8, 2.6),
+                    rng.range(0.6, 1.4),
+                ],
+                rng.range(-0.15, 0.15),
+                rng.range(-0.1, 0.1),
+            );
+            let observations: Vec<TagCorners> =
+                observe(&known, &truth, &calibration, &mut rng, 0.5)
+                    .into_iter()
+                    .filter(|o| o.id == 2)
+                    .collect();
+            if observations.len() != 1 {
+                continue;
+            }
+            let mut free = MultiTagPose::default();
+            let mut given = MultiTagPose::default();
+            let heading = yawed(&truth.rotation, 0.5f64.to_radians() * rng.normal());
+            assert!(solver.solve_with_rotation_into(
+                &observations,
+                &calibration,
+                None,
+                &heading,
+                &mut given,
+            ));
+            assert_eq!(given.reference_from_camera.rotation, heading);
+            given_errors.push(translation_error(&given.reference_from_camera, &truth));
+            free_errors.push(
+                if solver.solve_into(&observations, &calibration, None, &mut free) {
+                    translation_error(&free.reference_from_camera, &truth)
+                } else {
+                    f64::INFINITY
+                },
+            );
+        }
+        assert!(free_errors.len() > 50, "{}", free_errors.len());
+        let median = |errors: &mut Vec<f64>| {
+            errors.sort_by(f64::total_cmp);
+            errors[errors.len() / 2]
+        };
+        let p90 = |errors: &Vec<f64>| errors[errors.len() * 9 / 10];
+        let (free_median, given_median) = (median(&mut free_errors), median(&mut given_errors));
+        let (free_p90, given_p90) = (p90(&free_errors), p90(&given_errors));
+        assert!(
+            given_median < 0.5 * free_median && given_p90 < 0.5 * free_p90,
+            "{:?}: given median {given_median} p90 {given_p90}, free median {free_median} p90 {free_p90}",
+            calibration.lens_model
+        );
+    }
+}
+
+#[test]
+fn multi_tag_pose_with_a_given_rotation_uses_the_rig_and_rejects_a_misplaced_tag() {
+    let mut known = room_tags();
+    let calibration = fisheye_camera();
+    let rig_from_camera_flu = Se3Transform {
+        rotation: rotation_about([0.0, 1.0, 0.0], -10f64.to_radians()),
+        translation: Translation3 {
+            x: 0.3,
+            y: 0.1,
+            z: 0.5,
+        },
+    };
+    let extrinsics = CameraExtrinsics::from_flu_pose(rig_from_camera_flu);
+    let reference_from_rig = Se3Transform {
+        rotation: rotation_about([0.0, 0.0, 1.0], 0.25),
+        translation: Translation3 {
+            x: 2.0,
+            y: 2.0,
+            z: 0.3,
+        },
+    };
+    let truth = se3_compose(reference_from_rig, extrinsics.rig_from_camera);
+    let mut rng = Rng(0x5eed_0104);
+    let observations = observe(&known, &truth, &calibration, &mut rng, 0.0);
+    assert!(observations.len() >= 3, "{}", observations.len());
+    if let Some(tag) = known.tags.iter_mut().find(|tag| tag.id == 2) {
+        tag.reference_from_tag.translation.y += 0.5;
+    }
+    assert!(observations.iter().any(|o| o.id == 2));
+    let mut solver = MultiTagPoseSolver::new(known, MultiTagPoseConfig::default());
+    let mut out = MultiTagPose::default();
+    assert!(solver.solve_with_rotation_into(
+        &observations,
+        &calibration,
+        Some(&extrinsics),
+        &reference_from_rig.rotation,
+        &mut out,
+    ));
+    let tag2 = out.tags.iter().find(|tag| tag.id == 2).expect("tag 2");
+    assert!(!tag2.inlier, "{tag2:?}");
+    assert_eq!(out.inlier_tags as usize, observations.len() - 1);
+    let rig = out.reference_from_rig.expect("rig pose");
+    assert!(
+        translation_error(&rig, &reference_from_rig) < 1e-6,
+        "{rig:?}"
+    );
+    assert!(rotation_difference(&rig.rotation, &reference_from_rig.rotation) < 1e-12);
+    assert!(translation_error(&out.reference_from_camera, &truth) < 1e-6);
+}

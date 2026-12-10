@@ -37,12 +37,15 @@
 //! [`optical_from_flu`], [`flu_pose_from_optical`] and
 //! [`optical_pose_from_flu`] convert between them.
 
+use crate::lie::transpose3;
+use crate::types::mat3_mul;
 use crate::{
     CalibrationStatus, CameraCalibration, PixelCoordinate, PnpRefineConfig, Point3, Quaternion,
     RobustLoss, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
     project_camera_point_checked, quaternion_from_rotation_matrix, refine_pose_lm,
-    rotation_angle_between, se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse,
-    solve_square_pnp, square_object_corners, transform_point,
+    refine_translation_lm, rotation_angle_between, se3_adjoint_covariance, se3_compose,
+    se3_identity, se3_inverse, solve_square_pnp, square_object_corners, transform_point,
+    translation_for_rotation,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -363,6 +366,16 @@ pub struct MultiTagPoseSolver {
     refined: Vec<(Se3Transform, f64, Se3Transform)>,
 }
 
+/// What a joint refinement may move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JointMode {
+    /// Rotation and translation ([`MultiTagPoseSolver::solve_into`]).
+    Full,
+    /// Translation only, the rotation given
+    /// ([`MultiTagPoseSolver::solve_with_rotation_into`]).
+    TranslationOnly,
+}
+
 /// Distinct camera hypotheses refined jointly before choosing one.
 const REFINED_HYPOTHESES: usize = 4;
 
@@ -439,52 +452,7 @@ impl MultiTagPoseSolver {
         extrinsics: Option<&CameraExtrinsics>,
         out: &mut MultiTagPose,
     ) -> bool {
-        out.status = calibration.status();
-        out.valid = false;
-        out.camera_from_reference = se3_identity();
-        out.reference_from_camera = se3_identity();
-        out.reference_from_rig = None;
-        out.rms_px = 0.0;
-        out.inlier_tags = 0;
-        out.ambiguity = 0.0;
-        out.unknown_tags = 0;
-        out.unsolved_tags = 0;
-        out.tags.clear();
-        self.solved.clear();
-        if out.status == CalibrationStatus::Uncalibrated {
-            return false;
-        }
-
-        // 1. Each known tag on its own.
-        for observation in observations {
-            let Some(tag) = self.known_tags.tag(observation.id) else {
-                out.unknown_tags += 1;
-                continue;
-            };
-            let Some(single) = solve_square_pnp(
-                &observation.corners,
-                tag.side,
-                calibration,
-                self.config.tag_refine,
-            ) else {
-                out.unsolved_tags += 1;
-                continue;
-            };
-            out.tags.push(MultiTagTagPose {
-                id: observation.id,
-                single,
-                camera_from_tag: single.best.camera_from_object,
-                rms_px: f64::INFINITY,
-                inlier: false,
-            });
-            self.solved.push(SolvedTag {
-                reference_from_tag: tag.reference_from_tag,
-                tag_from_reference: se3_inverse(tag.reference_from_tag),
-                reference_corners: tag.reference_corners(),
-                pixels: observation.corners,
-            });
-        }
-        if out.tags.is_empty() {
+        if !self.begin(observations, calibration, out) {
             return false;
         }
 
@@ -550,7 +518,7 @@ impl MultiTagPoseSolver {
                 }
             }
         }
-        let Some(&(mut camera_from_reference, best_score, _)) =
+        let Some(&(camera_from_reference, best_score, _)) =
             self.refined.iter().min_by(|a, b| a.1.total_cmp(&b.1))
         else {
             return false;
@@ -573,7 +541,203 @@ impl MultiTagPoseSolver {
                     .map(|(_, score)| *score),
             )
             .fold(f64::INFINITY, f64::min);
+        let ambiguity = (best_score, rival_score);
+        self.finish(
+            camera_from_reference,
+            JointMode::Full,
+            single_tag,
+            Some(ambiguity),
+            calibration,
+            extrinsics,
+            out,
+        )
+    }
 
+    /// [`Self::solve_into`] with the rotation given: the rig's rotation in
+    /// the reference frame (`reference_from_rig`'s rotation; the camera's own
+    /// when `extrinsics` is `None`), known from outside the image, e.g. a
+    /// rig's inertial heading with its pitch and roll. The image then only
+    /// places the camera: three parameters instead of six, so no tag has a
+    /// planar flip and a lone distant tag, whose rotation the corners barely
+    /// fix, still gives a well-placed camera.
+    ///
+    /// 1. every known tag is solved on its own, as in [`Self::solve_into`]
+    ///    (its own pose and error are still reported per tag);
+    /// 2. each tag gives a camera translation in closed form for the given
+    ///    rotation ([`translation_for_rotation`]), scored on the corners of
+    ///    all tags; the best few distinct ones are refined on all corners
+    ///    (translation only, Cauchy loss);
+    /// 3. the best is refined on the tags it explains (Huber), until the
+    ///    inlier set settles, as in [`Self::solve_into`].
+    ///
+    /// The pose's rotation is the given one exactly. `ambiguity` is 0: with
+    /// the rotation given there is no second solution to choose between.
+    /// How well the given rotation suits the corners shows in `rms_px` and
+    /// in each tag's error against its own pose.
+    pub fn solve_with_rotation_into(
+        &mut self,
+        observations: &[TagCorners],
+        calibration: &CameraCalibration,
+        extrinsics: Option<&CameraExtrinsics>,
+        reference_from_rig: &RotationMatrix3,
+        out: &mut MultiTagPose,
+    ) -> bool {
+        if !self.begin(observations, calibration, out) {
+            return false;
+        }
+        let reference_from_camera = match extrinsics {
+            Some(extrinsics) => {
+                mat3_mul(reference_from_rig.m, extrinsics.rig_from_camera.rotation.m)
+            }
+            None => reference_from_rig.m,
+        };
+        let rotation = RotationMatrix3 {
+            m: transpose3(reference_from_camera),
+        };
+
+        // 2. One camera translation per tag for the given rotation, scored
+        // on all tags; the best few distinct ones refined on all tags.
+        let threshold = self.config.inlier_threshold_px.max(1e-6);
+        let truncation = threshold * threshold;
+        self.object.clear();
+        self.image.clear();
+        for solved in &self.solved {
+            self.object.extend_from_slice(&solved.reference_corners);
+            self.image.extend_from_slice(&solved.pixels);
+        }
+        self.hypotheses.clear();
+        for solved in &self.solved {
+            let Some(translation) = translation_for_rotation(
+                &solved.reference_corners,
+                &solved.pixels,
+                calibration,
+                &rotation,
+            ) else {
+                continue;
+            };
+            let hypothesis = Se3Transform {
+                rotation,
+                translation,
+            };
+            let score = self.hypothesis_score(&hypothesis, calibration, truncation);
+            self.hypotheses.push((hypothesis, score));
+        }
+        self.hypotheses.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+        let screen = PnpRefineConfig {
+            max_iterations: self.config.max_iterations.min(SCREEN_ITERATIONS),
+            loss: RobustLoss::Cauchy { c: threshold },
+        };
+        self.refined.clear();
+        for index in 0..self.hypotheses.len() {
+            if self.refined.len() >= REFINED_HYPOTHESES {
+                break;
+            }
+            let (hypothesis, _) = self.hypotheses[index];
+            if self.refined.iter().any(|(other, _, start)| {
+                near_pose(start, &hypothesis) || near_pose(other, &hypothesis)
+            }) {
+                continue;
+            }
+            let pose =
+                refine_translation_lm(&self.object, &self.image, calibration, hypothesis, screen)
+                    .map_or(hypothesis, |refined| refined.camera_from_object);
+            let score = self.hypothesis_score(&pose, calibration, truncation);
+            self.refined.push((pose, score, hypothesis));
+            self.update_tag_errors(&pose, calibration, out);
+            if out.tags.iter().all(|tag| tag.rms_px <= threshold) {
+                break;
+            }
+        }
+        let Some(&(camera_from_reference, _, _)) =
+            self.refined.iter().min_by(|a, b| a.1.total_cmp(&b.1))
+        else {
+            return false;
+        };
+        self.finish(
+            camera_from_reference,
+            JointMode::TranslationOnly,
+            false,
+            None,
+            calibration,
+            extrinsics,
+            out,
+        )
+    }
+
+    /// Resets `out` and solves every known tag on its own (step 1 of both
+    /// solves). `false` when nothing can be solved.
+    fn begin(
+        &mut self,
+        observations: &[TagCorners],
+        calibration: &CameraCalibration,
+        out: &mut MultiTagPose,
+    ) -> bool {
+        out.status = calibration.status();
+        out.valid = false;
+        out.camera_from_reference = se3_identity();
+        out.reference_from_camera = se3_identity();
+        out.reference_from_rig = None;
+        out.rms_px = 0.0;
+        out.inlier_tags = 0;
+        out.ambiguity = 0.0;
+        out.unknown_tags = 0;
+        out.unsolved_tags = 0;
+        out.tags.clear();
+        self.solved.clear();
+        if out.status == CalibrationStatus::Uncalibrated {
+            return false;
+        }
+
+        // 1. Each known tag on its own.
+        for observation in observations {
+            let Some(tag) = self.known_tags.tag(observation.id) else {
+                out.unknown_tags += 1;
+                continue;
+            };
+            let Some(single) = solve_square_pnp(
+                &observation.corners,
+                tag.side,
+                calibration,
+                self.config.tag_refine,
+            ) else {
+                out.unsolved_tags += 1;
+                continue;
+            };
+            out.tags.push(MultiTagTagPose {
+                id: observation.id,
+                single,
+                camera_from_tag: single.best.camera_from_object,
+                rms_px: f64::INFINITY,
+                inlier: false,
+            });
+            self.solved.push(SolvedTag {
+                reference_from_tag: tag.reference_from_tag,
+                tag_from_reference: se3_inverse(tag.reference_from_tag),
+                reference_corners: tag.reference_corners(),
+                pixels: observation.corners,
+            });
+        }
+        !out.tags.is_empty()
+    }
+
+    /// Steps 3 and 4 of both solves: refines `camera_from_reference` on the
+    /// tags it explains (Huber; `mode` says what moves) until the inlier set
+    /// settles, and writes the poses. `lone_tag_refined`: one tag whose own
+    /// refinement this pose already is. `ambiguity`: the chosen and the best
+    /// rival hypothesis's scores (`None`: no rival, ambiguity 0).
+    #[allow(clippy::too_many_arguments)]
+    fn finish(
+        &mut self,
+        mut camera_from_reference: Se3Transform,
+        mode: JointMode,
+        lone_tag_refined: bool,
+        ambiguity: Option<(f64, f64)>,
+        calibration: &CameraCalibration,
+        extrinsics: Option<&CameraExtrinsics>,
+        out: &mut MultiTagPose,
+    ) -> bool {
+        let threshold = self.config.inlier_threshold_px.max(1e-6);
+        let single_tag = lone_tag_refined;
         // 3. Refine on the tags that pose explains (Huber), until the
         // inlier set settles.
         let joint = PnpRefineConfig {
@@ -604,13 +768,23 @@ impl MultiTagPoseSolver {
             if (round > 0 && !changed) || single_tag {
                 break;
             }
-            if let Some(refined) = refine_pose_lm(
-                &self.object,
-                &self.image,
-                calibration,
-                camera_from_reference,
-                joint,
-            ) {
+            let refined = match mode {
+                JointMode::Full => refine_pose_lm(
+                    &self.object,
+                    &self.image,
+                    calibration,
+                    camera_from_reference,
+                    joint,
+                ),
+                JointMode::TranslationOnly => refine_translation_lm(
+                    &self.object,
+                    &self.image,
+                    calibration,
+                    camera_from_reference,
+                    joint,
+                ),
+            };
+            if let Some(refined) = refined {
                 camera_from_reference = refined.camera_from_object;
             }
         }
@@ -632,17 +806,18 @@ impl MultiTagPoseSolver {
         out.valid = true;
         out.inlier_tags = inliers;
         out.rms_px = (sum / f64::from(inliers)).sqrt();
-        out.ambiguity = if inliers == 1 {
-            out.tags
+        out.ambiguity = match ambiguity {
+            None => 0.0,
+            Some(_) if inliers == 1 => out
+                .tags
                 .iter()
                 .find(|tag| tag.inlier)
-                .map_or(0.0, |tag| tag.single.ambiguity)
-        } else if rival_score.is_finite() {
-            ((best_score + 1e-12) / (rival_score + 1e-12))
+                .map_or(0.0, |tag| tag.single.ambiguity),
+            Some((best_score, rival_score)) if rival_score.is_finite() => ((best_score + 1e-12)
+                / (rival_score + 1e-12))
                 .sqrt()
-                .min(1.0)
-        } else {
-            0.0
+                .min(1.0),
+            Some(_) => 0.0,
         };
         out.camera_from_reference = camera_from_reference;
         out.reference_from_camera = se3_inverse(camera_from_reference);

@@ -136,6 +136,53 @@ reference_from_tag }`:
   its pose implied by the joint solve (`camera_from_reference *
   reference_from_tag`), its error under it and whether it was an inlier.
 
+### Rotation given
+
+`MultiTagPoseSolver::solve_with_rotation_into` takes the rotation from
+outside the image (the rig's rotation in the reference frame, e.g. a
+rig's inertial heading with its pitch and roll; the camera's own rotation
+when there are no extrinsics) and solves only where the camera is: three
+parameters instead of six.
+
+1. every known tag is solved on its own, as above (per-tag results are
+   still reported);
+2. each tag gives the camera translation for the given rotation in closed
+   form (`translation_for_rotation`: linear least squares on the
+   undistorted normalized corners), scored on all tags; the best few
+   distinct ones are refined on all corners (`refine_translation_lm`,
+   Cauchy loss);
+3. the best is refined on the tags it explains (Huber), until the inlier
+   set settles, as above.
+
+The pose's rotation is the given one exactly, and `ambiguity` is 0: with
+the rotation fixed there is no planar flip to choose between. A heading
+that disagrees with the corners shows as a higher `rms_px`, fewer inlier
+tags, or no solution (`valid` false); the tags-only pose is the fallback.
+`solve_into` is unchanged by the mode (bit-identical results).
+
+**Accuracy** (`yaw_given_replay`, the default detector on rendered
+`synth_scene` video against its true poses; the given rotation is the
+true one turned about the vertical by N(0, sigma)). Camera position error,
+median, in metres:
+
+| Scene, distance | Tags | Tags only | Given, exact | Given, 0.5 deg | Given, 1 deg |
+|---|---:|---:|---:|---:|---:|
+| backoff, 1-2 m | 1 | 0.039 | 0.003 | 0.010 | 0.017 |
+| backoff, 3-4 m | 1 | 0.47 | 0.024 | 0.042 | 0.066 |
+| backoff, 5-6 m | 1 | 1.04 | 0.049 | 0.068 | 0.087 |
+| backoff, 3 tags, 5-6 m | 2+ | 0.81 | 0.044 | 0.063 | 0.098 |
+| room 3840x2160, 2-3 m | 2+ | 0.0008 | 0.0005 | 0.016 | 0.033 |
+
+Far tags, whose corners barely fix the rotation, gain the most. Close,
+sharp tags fix it better than a 0.5 degree heading does, and there the
+tags-only pose is the better one. Given the tags-only pose's own rotation,
+the solve returns that pose (to 2e-6 m).
+
+```text
+synth_scene --scene backoff --fps 120 --seed 11 --out DIR   # BACKOFF_START=1.5 BACKOFF_FAR=5.5 [BACKOFF_TAGS=3]
+yaw_given_replay DIR --yaw-sigma-deg 0.5 [--csv OUT.csv]
+```
+
 ## Pose from general correspondences
 
 For arbitrary (non-planar) 3D-2D correspondences, as visual odometry and

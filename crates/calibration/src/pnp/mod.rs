@@ -437,6 +437,145 @@ pub fn reprojection_rms(
     Some((sum / object.len() as f64).sqrt())
 }
 
+/// The translation that, with the given `rotation` (camera from object),
+/// best maps `object` onto `image`: the linear least-squares solution on
+/// the undistorted normalized points, so it needs no starting pose and has
+/// no second solution. Each point gives `t_x - x t_z = x (R X)_z - (R X)_x`
+/// and `t_y - y t_z = y (R X)_z - (R X)_y`, `(x, y)` its undistorted
+/// normalized point. The start of [`refine_translation_lm`]. `None` with
+/// fewer than two points, when a pixel has no unprojection, or when the
+/// points do not fix the translation.
+pub fn translation_for_rotation(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    rotation: &RotationMatrix3,
+) -> Option<Translation3> {
+    if object.len() < 2 || object.len() != image.len() {
+        return None;
+    }
+    let mut ata = [[0.0f64; 3]; 3];
+    let mut atb = [0.0f64; 3];
+    for (o, pixel) in object.iter().zip(image) {
+        let i = unproject_pixel(*pixel, calibration)?;
+        let rx = mat_vec(rotation.m, [o.x, o.y, o.z]);
+        for (row, rhs) in [
+            ([1.0, 0.0, -i.x], i.x * rx[2] - rx[0]),
+            ([0.0, 1.0, -i.y], i.y * rx[2] - rx[1]),
+        ] {
+            for r in 0..3 {
+                for c in 0..3 {
+                    ata[r][c] += row[r] * row[c];
+                }
+                atb[r] += row[r] * rhs;
+            }
+        }
+    }
+    let t = solve_3x3(ata, atb)?;
+    let translation = Translation3 {
+        x: t[0],
+        y: t[1],
+        z: t[2],
+    };
+    (translation.x.is_finite() && translation.y.is_finite() && translation.z.is_finite())
+        .then_some(translation)
+}
+
+/// [`refine_pose_lm`] with the rotation held: Levenberg-Marquardt over the
+/// translation alone (three parameters), minimising the same pixel
+/// residuals through the lens model with the same loss. For a rotation
+/// known from outside the image (an inertial heading composed with the
+/// camera's mounting), where the image only has to place the camera. The
+/// result's rotation is `initial`'s, unchanged. `None` when the initial
+/// pose puts a point behind the camera or there are fewer than two points.
+pub fn refine_translation_lm(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    initial: Se3Transform,
+    config: PnpRefineConfig,
+) -> Option<PnpRefineResult> {
+    if object.len() < 2 || object.len() != image.len() {
+        return None;
+    }
+    let mut pose = initial;
+    let (mut cost, mut sum_sq) = robust_cost(object, image, calibration, &pose, config.loss, None)?;
+    let initial_rms_px = (sum_sq / object.len() as f64).sqrt();
+    let mut lambda = 1e-3;
+    let mut iterations = 0u32;
+    'outer: for _ in 0..config.max_iterations {
+        // The translation block of the pose's normal equations: a
+        // left-multiplied increment with no rotation moves every camera
+        // point by the translation step, so its rows are the translation
+        // columns of the full Jacobian.
+        let (normal, gradient) =
+            normal_equations(object, image, calibration, &pose, config.loss, None)?;
+        loop {
+            let mut damped = [[0.0f64; 3]; 3];
+            let mut rhs = [0.0f64; 3];
+            for r in 0..3 {
+                for c in 0..3 {
+                    damped[r][c] = normal[r + 3][c + 3];
+                }
+                damped[r][r] += lambda * normal[r + 3][r + 3].max(1e-12);
+                rhs[r] = gradient[r + 3];
+            }
+            let Some(step) = solve_3x3(damped, rhs) else {
+                lambda *= 10.0;
+                if lambda > MAX_LAMBDA {
+                    break 'outer;
+                }
+                continue;
+            };
+            let candidate = Se3Transform {
+                rotation: pose.rotation,
+                translation: Translation3 {
+                    x: pose.translation.x + step[0],
+                    y: pose.translation.y + step[1],
+                    z: pose.translation.z + step[2],
+                },
+            };
+            match robust_cost(object, image, calibration, &candidate, config.loss, None) {
+                Some((candidate_cost, candidate_sq)) if candidate_cost < cost => {
+                    let improvement = cost - candidate_cost;
+                    pose = candidate;
+                    cost = candidate_cost;
+                    sum_sq = candidate_sq;
+                    iterations += 1;
+                    lambda = (lambda * 0.1).max(1e-12);
+                    let t = &pose.translation;
+                    let scale = 1.0 + (t.x * t.x + t.y * t.y + t.z * t.z).sqrt();
+                    let step_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
+                    if step_sq < (1e-10 * scale) * (1e-10 * scale)
+                        || improvement <= CONVERGED_IMPROVEMENT * cost
+                        || cost <= 1e-20 * object.len() as f64
+                    {
+                        break 'outer;
+                    }
+                    break;
+                }
+                _ => {
+                    lambda *= 10.0;
+                    if lambda > MAX_LAMBDA {
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+    let rms_px = if iterations == 0 {
+        initial_rms_px
+    } else {
+        (sum_sq / object.len() as f64).sqrt()
+    };
+    Some(PnpRefineResult {
+        camera_from_object: pose,
+        rms_px,
+        initial_rms_px,
+        iterations,
+    })
+}
+
 /// Refines `initial` by Levenberg-Marquardt, minimising the pixel
 /// residuals of `object` (in the object frame) against `image` (pixels of
 /// the distorted image) through the calibration's lens model, weighted by

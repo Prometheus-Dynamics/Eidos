@@ -52,6 +52,10 @@ name = "pose_nees"
 path = "src/bin/pose_nees.rs"
 
 [[bin]]
+name = "yaw_given_replay"
+path = "src/bin/yaw_given_replay.rs"
+
+[[bin]]
 name = "tag_map_replay"
 path = "src/bin/tag_map_replay.rs"
 
