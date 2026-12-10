@@ -23,7 +23,10 @@ pub(crate) use runs::ReservedRowRuns;
 pub(crate) use runs::append_bit_runs;
 #[cfg(any(
     all(feature = "x86", target_arch = "x86_64"),
-    all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
 ))]
 pub(crate) use runs::append_bit_runs_reserved_u64;
 pub(crate) use runs::append_mask_row_compact_runs;

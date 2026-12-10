@@ -5,7 +5,10 @@
 //! [`CompactRunImage`] runs in a single streaming pass with `O(W)` ring scratch
 //! and zero steady-state heap allocations.
 
-#[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 mod pipeline;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -640,7 +643,10 @@ impl TileExtremaThreshold {
 /// vector loop stops at column `x` / tile `tx`.
 #[cfg(any(
     all(feature = "x86", target_arch = "x86_64"),
-    all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
 ))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn box2_tile_row_stats_tail<const TILE: usize>(

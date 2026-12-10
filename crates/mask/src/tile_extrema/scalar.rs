@@ -88,7 +88,10 @@ pub(super) fn h3_filter(
             );
         }
     }
-    #[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::available() && tw >= 18 {
         #[allow(unsafe_code)]
         unsafe {
@@ -194,7 +197,10 @@ pub(super) fn v3_cutoffs(
             any_active = active;
         }
     }
-    #[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::available() && tw >= 16 {
         #[allow(unsafe_code)]
         unsafe {
@@ -378,7 +384,10 @@ pub(super) fn reduce_rows_stats<const TILE: usize>(
             row_max = rmax;
         }
     }
-    #[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::available() && rows.len() == TILE && width >= 16 {
         #[allow(unsafe_code)]
         unsafe {
@@ -481,7 +490,10 @@ pub(super) fn produce_tile_row_downscaled<const TILE: usize>(
             );
         }
     }
-    #[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::available()
         && shift == 1
         && fmt == DirectLumaFormat::Plane1Bpp
@@ -629,7 +641,10 @@ pub(super) fn threshold_row_with_cutoffs<const TILE: usize>(
             }
         }
 
-        #[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         if x == 0 && invert && super::neon::available() && width >= 16 {
             #[allow(unsafe_code)]
             unsafe {

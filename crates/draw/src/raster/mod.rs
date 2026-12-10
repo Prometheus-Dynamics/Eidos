@@ -10,5 +10,8 @@ pub(crate) mod neon;
 pub(crate) mod rvv;
 mod stroke;
 pub(crate) use stroke::*;
+// Tag-id labels are its only callers so far (the `aruco` feature).
+#[cfg(feature = "aruco")]
 mod text;
+#[cfg(feature = "aruco")]
 pub(crate) use text::*;

@@ -1,4 +1,6 @@
 use crate::pixels::{DrawRows, DrawTarget, measure_draw};
+#[cfg(feature = "aruco")]
+use crate::raster::{draw_text_luma, draw_text_packed, format_id_stack};
 use crate::{
     ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle, ContourDrawArgs,
     ContourDrawer, DrawConfig, DrawPrimitive, EidosResult, FlowVectorDrawArgs, FlowVectorDrawer,
@@ -11,14 +13,15 @@ use crate::{
 };
 use crate::{
     primitive::{RasterTarget, draw_arrow, draw_luma_line},
-    raster::{draw_line, draw_rect, draw_text_luma, draw_text_packed, format_id_stack},
+    raster::{draw_line, draw_rect},
 };
 #[cfg(feature = "aruco")]
 use eidos_aruco::{ArucoDetection2d, TagPose};
 use eidos_calibration::{
-    CameraCalibration, DevicePose, Point3, Quaternion, Rotation3, Translation3,
-    project_camera_point, rotation_matrix_from_quaternion,
+    CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
 };
+#[cfg(feature = "aruco")]
+use eidos_calibration::{Quaternion, rotation_matrix_from_quaternion};
 use eidos_core::FrameLeaseCompat as _;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;

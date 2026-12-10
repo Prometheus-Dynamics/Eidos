@@ -1494,6 +1494,8 @@ impl<'a> StridedLuma<'a> {
                 let s = j as f32;
                 *value = self.bilinear(step.0 * s + start.0, step.1 * s + start.1);
             }
+            // Needed on 64-bit targets, where the block below follows.
+            #[allow(clippy::needless_return)]
             return;
         }
         #[cfg(not(target_pointer_width = "32"))]
