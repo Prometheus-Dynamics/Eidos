@@ -33,7 +33,7 @@ for d in $DETS; do
             --frames "$FRAMES" --warmup 1 --jsonl "$dets" --ms-csv "$ms" ;;
         eidos_tracked_p[0-9]*) $PIN "$BIN/tag_compare_bench" --raw "$RAW" --width "$W" --height "$H" --mode tracked \
             --frames "$FRAMES" --warmup 1 --fine-start "${d#eidos_tracked_p}" --jsonl "$dets" --ms-csv "$ms" ;;
-        napa) $PIN "$BIN/napa_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 32 "$dets" "$ms" ;;
+        napa) $PIN "$BIN/napa_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 22 "$dets" "$ms" ;;
         napa_m16) $PIN "$BIN/napa_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 16 "$dets" "$ms" ;;
         at_d2) $PIN "$BIN/apriltag_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 2.0 "$dets" "$ms" ;;
         at_d1) $PIN "$BIN/apriltag_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 1.0 "$dets" "$ms" ;;

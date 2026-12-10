@@ -45,7 +45,7 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
-SHIFT = {"at_c300": -0.5, "at_d2": -0.5, "at_d1": -0.5}
+SHIFT = {"at_c300": -0.5, "at_d2": -0.5, "at_d1": -0.5, "at_d2_pose": -0.5}
 ORDERS = [[(s + k) % 4 for k in range(4)] for s in range(4)] + [[(s - k) % 4 for k in range(4)] for s in range(4)]
 
 

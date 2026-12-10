@@ -2,7 +2,8 @@
 // (benches/napa-compare: v3, corners printed to 4 decimals, one untimed warm-up call, ids read from a
 // std::vector<int>: v2 read a cv::Mat with at<int>(i, 0), which OpenCV 5 fills as one row, so every
 // marker of a frame was written with one id).
-// (v2: the raw is mmapped, not preloaded; the v1 preload ran out of memory on the CM5.)
+// (v3: each frame is pread from the raw, never mapped or preloaded, so peak RSS is the detector's own;
+// the v1 preload ran out of memory on the CM5.)
 // Derived from tools/opencv_aruco_detector_timing.cpp (Eidos dev c38f5075): same detector
 // call and default parameters, plus: all frames preloaded in memory before timing, a
 // --refine switch, per-frame millisecond CSV (for p99/max), and a per-frame JSON-lines dump
@@ -10,10 +11,14 @@
 //
 // usage: opencv_detect_bench --raw FILE --width W --height H [--frames N]
 //        [--refine none|subpix|contour|apriltag] [--threads N] [--dict 36h11]
-//        --jsonl OUT.jsonl --ms-csv OUT.csv
+//        [--pose FX,FY,CX,CY,SIZE_M] --jsonl OUT.jsonl --ms-csv OUT.csv
+// --pose also solves each marker's 6-DOF pose inside the timed region: cv::solvePnP with
+// SOLVEPNP_IPPE_SQUARE (OpenCV's marker-pose method, the one Eidos's square IPPE matches), a
+// pinhole camera of those intrinsics, no distortion, markers SIZE_M metres wide.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -27,12 +32,24 @@
 #include <vector>
 #include <opencv2/core.hpp>
 #include <opencv2/objdetect/aruco_detector.hpp>
+#include <opencv2/geometry/3d.hpp>
 #include <opencv2/objdetect/aruco_dictionary.hpp>
 
 static std::string arg(int argc, char** argv, const std::string& name, const std::string& def = "") {
     for (int i = 1; i + 1 < argc; ++i)
         if (name == argv[i]) return argv[i + 1];
     return def;
+}
+
+// One frame into the reused Mat (pread: the input is never mapped, so peak RSS is the detector's own).
+static bool read_frame(int fd, uint8_t* dst, size_t bytes, long index) {
+    size_t done = 0;
+    while (done < bytes) {
+        ssize_t n = pread(fd, dst + done, bytes - done, static_cast<off_t>(index * static_cast<long>(bytes) + static_cast<long>(done)));
+        if (n <= 0) { std::cerr << "pread failed\n"; return false; }
+        done += static_cast<size_t>(n);
+    }
+    return true;
 }
 
 int main(int argc, char** argv) {
@@ -47,6 +64,20 @@ int main(int argc, char** argv) {
 
     cv::setNumThreads(threads);
 
+    const std::string pose_arg = arg(argc, argv, "--pose", "");
+    const bool with_pose = !pose_arg.empty();
+    double pk[5] = {0, 0, 0, 0, 0};
+    if (with_pose && std::sscanf(pose_arg.c_str(), "%lf,%lf,%lf,%lf,%lf", &pk[0], &pk[1], &pk[2], &pk[3], &pk[4]) != 5) {
+        std::cerr << "--pose takes FX,FY,CX,CY,SIZE_M\n";
+        return 2;
+    }
+    const cv::Matx33d camera(pk[0], 0, pk[2], 0, pk[1], pk[3], 0, 0, 1);
+    const float half = static_cast<float>(pk[4] / 2);
+    // IPPE_SQUARE's object points, in the marker's corner order.
+    const std::vector<cv::Point3f> square = {{-half, half, 0}, {half, half, 0}, {half, -half, 0}, {-half, -half, 0}};
+    cv::Vec3d rvec, tvec;
+    size_t posed = 0;
+
     cv::aruco::DetectorParameters params;  // OpenCV defaults; the only change is the refinement method
     if (refine == "none") params.cornerRefinementMethod = cv::aruco::CORNER_REFINE_NONE;
     else if (refine == "subpix") params.cornerRefinementMethod = cv::aruco::CORNER_REFINE_SUBPIX;
@@ -59,8 +90,7 @@ int main(int argc, char** argv) {
     cv::aruco::ArucoDetector detector(
         cv::aruco::getPredefinedDictionary(cv::aruco::DICT_APRILTAG_36h11), params);
 
-    // The raw is mmapped read-only (tmpfs pages are shared, so no second copy in RAM).
-    // Each frame is copied into one reused buffer before the timer starts, so the timed
+    // Each frame is read into one reused buffer before the timer starts, so the timed
     // call runs on a frame already in memory, as in aruco_video_staged.
     const size_t frame_bytes = static_cast<size_t>(width) * height;
     int fd = open(raw_path.c_str(), O_RDONLY);
@@ -69,8 +99,6 @@ int main(int argc, char** argv) {
     fstat(fd, &st);
     size_t n = static_cast<size_t>(st.st_size) / frame_bytes;
     if (max_frames && n > max_frames) n = max_frames;
-    const uint8_t* map = static_cast<const uint8_t*>(mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_SHARED, fd, 0));
-    if (map == MAP_FAILED) { std::cerr << "mmap failed\n"; return 1; }
 
     std::ofstream jsonl;
     if (!jsonl_path.empty()) jsonl.open(jsonl_path);
@@ -84,14 +112,17 @@ int main(int argc, char** argv) {
     std::vector<int> ids;
     cv::Mat gray(height, width, CV_8UC1);
     if (n > 0) {  // one untimed warm-up call on frame 0
-        std::memcpy(gray.data, map, frame_bytes);
+        if (!read_frame(fd, gray.data, frame_bytes, 0)) return 1;
         detector.detectMarkers(gray, corners, ids, rejected);
     }
     for (size_t f = 0; f < n; ++f) {
-        std::memcpy(gray.data, map + f * frame_bytes, frame_bytes);  // untimed: frame is in memory
+        if (!read_frame(fd, gray.data, frame_bytes, f)) return 1;  // untimed
         corners.clear(); rejected.clear(); ids.clear();
         auto t0 = std::chrono::steady_clock::now();
         detector.detectMarkers(gray, corners, ids, rejected);
+        if (with_pose)
+            for (const auto& c : corners)
+                posed += cv::solvePnP(square, c, camera, cv::noArray(), rvec, tvec, false, cv::SOLVEPNP_IPPE_SQUARE);
         auto t1 = std::chrono::steady_clock::now();
         const double m = std::chrono::duration<double, std::milli>(t1 - t0).count();
         ms.push_back(m);
@@ -119,6 +150,8 @@ int main(int argc, char** argv) {
               << "frames " << n << " refine " << refine << " threads " << cv::getNumThreads()
               << " p50 " << pct(0.50) << " p99 " << pct(0.99) << " max " << (s.empty() ? 0.0 : s.back())
               << " mean " << (s.empty() ? 0.0 : std::accumulate(s.begin(), s.end(), 0.0) / s.size())
-              << " detections " << total << "\n";
+              << " detections " << total;
+    if (with_pose) std::cout << " poses " << posed;
+    std::cout << "\n";
     return 0;
 }

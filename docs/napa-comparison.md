@@ -1052,6 +1052,39 @@ So the desktop accuracy tables hold for the board.
   - The 2026-11-07 rerun (Raze #2) also lost a first pass to a deploy, from dev.936 to
     dev.993. Its Summary is entirely from dev.993 (Rounds, "Full rerun 2026-11-07").
 
+## Board kit: the three detectors with pose, on named frames (2026-12-09)
+
+The docs page's board rows need a run that anyone can repeat, on frames that are kept.
+These scripts give one.
+
+- **Frames.** `prep_subset.py` takes the first N frames of every scenario of a NAPA corpus
+  group, so a board-sized set keeps all 20 scenarios. It writes the truth and `SHA256SUMS`
+  with each set. `--halve` also makes the 320x240 set and its truth.
+  - The 1280x800 set is new frames from NAPA's renderer
+    (`export_napa_corpus.py --resolutions 1280x800 --frames 10`).
+  - The sets are 320x240, 640x480 and 1280x800 (200 frames each), 1920x1080 (100) and
+    3840x2160 (40).
+- **Runners.**
+  - All runners read each frame with `pread` before the timer starts, so peak RSS is the
+    detector's own.
+  - `runners/measure.c` runs each one pinned to one core and reports wall time, CPU % and
+    peak RSS (`wait4`).
+  - The pose rows solve every tag's 6-DOF pose inside the timed region, with one pinhole
+    camera for all (fx = fy = 0.8 W, tags 0.1651 m):
+    - Eidos uses `estimate_tag_pose_from_corners`, its square IPPE.
+    - OpenCV uses `solvePnP` with `SOLVEPNP_IPPE_SQUARE`.
+    - AprilTag uses `estimate_tag_pose`, as WPILib calls it.
+    - NAPA has no pose.
+- **Build.**
+  - `build-opencv-a76.sh` builds OpenCV 5.0.0 static for aarch64 with zig (KleidiCV NEON and
+    carotene on, no host packages). The runners and `measure` build with `zig cc`.
+- **Run.**
+  - `run-kit.sh KIT FRAMES OUT [CPU] [ROUNDS]` runs every detector on every set, alternating
+    the order by round. It logs load, clock and temperature beside each run.
+  - `kit_table.py OUT FRAMES` scores the runs against the truth with `score.py`'s rules. It
+    prints one row per set and detector: AVG and P99 ms, fps, recall, false positives,
+    poses, CPU % and peak RSS.
+
 ## Rounds
 
 Speed rounds against the numbers above. CM5 Raze #1 (dev.931), one A76 core (CPU 3), the

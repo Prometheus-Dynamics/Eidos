@@ -16,7 +16,7 @@
  *
  * usage: napa_detect_bench RAW W H FRAMES MIN_TAG_PX OUT.jsonl OUT_ms.csv
  */
-#define _POSIX_C_SOURCE 199309L
+#define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +40,18 @@ static int cmp_d(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
+/* One frame into the reused buffer (pread: the input file is never mapped, so peak RSS is the
+ * detector's own, not the frames file's). */
+static int read_frame(int fd, uint8_t *dst, size_t fb, long index) {
+    size_t done = 0;
+    while (done < fb) {
+        ssize_t n = pread(fd, dst + done, fb - done, (off_t)(index * (long)fb + (long)done));
+        if (n <= 0) { perror("pread"); return 1; }
+        done += (size_t)n;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 8) {
         fprintf(stderr, "usage: %s RAW W H FRAMES MIN_TAG_PX OUT.jsonl OUT_ms.csv\n", argv[0]);
@@ -58,8 +70,6 @@ int main(int argc, char **argv) {
     if (fstat(fd, &st) != 0) { perror("fstat"); return 1; }
     long n = (long)(st.st_size / fb);
     if (max_frames > 0 && n > max_frames) n = max_frames;
-    const uint8_t *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
-    if (map == MAP_FAILED) { perror("mmap"); return 1; }
     uint8_t *work = malloc(fb);
 
     napa_family_layout layout;
@@ -75,7 +85,7 @@ int main(int argc, char **argv) {
     napa_detection out[MAX_OUT];
 
     if (n > 0) {
-        memcpy(work, map, fb);
+        if (read_frame(fd, work, fb, 0) != 0) return 1;
         if (napa_detect(det, work, w, h, w, &params, out, MAX_OUT) < 0) {
             fprintf(stderr, "napa_detect failed\n");
             return 1;
@@ -85,7 +95,7 @@ int main(int argc, char **argv) {
     long total = 0, saturated = 0;
     fprintf(msf, "frame,ms,detections\n");
     for (long f = 0; f < n; ++f) {
-        memcpy(work, map + f * fb, fb); /* untimed */
+        if (read_frame(fd, work, fb, f) != 0) return 1; /* untimed */
         const double t0 = now_ms();
         const int k = napa_detect(det, work, w, h, w, &params, out, MAX_OUT);
         const double t1 = now_ms();
@@ -110,7 +120,6 @@ int main(int argc, char **argv) {
     napa_destroy(det);
     fclose(jsonl);
     fclose(msf);
-    munmap((void *)map, (size_t)st.st_size);
     close(fd);
     free(work);
     free(ms);
