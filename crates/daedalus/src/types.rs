@@ -229,6 +229,13 @@ pub struct Detections {
     /// `detections.items[i]`, or empty when only the integer corners are
     /// known. Validation and refinement read these when present.
     pub subpixel: eidos_aruco::RefinedCorners,
+    /// The detector's best corners: the refined corners, `refined.items[i]`
+    /// for `detections.items[i]` (the same values as the detector's
+    /// `refined_corners` output), or empty when the producer did not refine.
+    /// Pose and mapping nodes read these when no `refined_corners` input is
+    /// connected, so a graph that wires only `detections` still solves from
+    /// the refined corners.
+    pub refined: eidos_aruco::RefinedCorners,
     pub frame_width: u32,
     pub frame_height: u32,
     /// Cells across the markers' black square, border included, for the
@@ -250,6 +257,83 @@ impl Detections {
         (!self.subpixel.items.is_empty()
             && self.subpixel.items.len() == self.detections.items.len())
         .then_some(&self.subpixel)
+    }
+
+    /// Copies `src` into `self`, reusing `self`'s buffers (a pooled output
+    /// allocates nothing once it has held a frame's worth).
+    pub fn copy_from(&mut self, src: &Self) {
+        self.stamp = src.stamp;
+        self.detections.items.clear();
+        self.detections
+            .items
+            .extend_from_slice(&src.detections.items);
+        self.subpixel.items.clear();
+        self.subpixel.items.extend_from_slice(&src.subpixel.items);
+        self.refined.items.clear();
+        self.refined.items.extend_from_slice(&src.refined.items);
+        self.frame_width = src.frame_width;
+        self.frame_height = src.frame_height;
+        self.marker_cells = src.marker_cells;
+        self.family.clear();
+        self.family.push_str(&src.family);
+        self.decision_margins.clear();
+        self.decision_margins
+            .extend_from_slice(&src.decision_margins);
+    }
+
+    /// The refined corners, when there is one set per detection.
+    pub fn refined_corners(&self) -> Option<&eidos_aruco::RefinedCorners> {
+        (!self.refined.items.is_empty() && self.refined.items.len() == self.detections.items.len())
+            .then_some(&self.refined)
+    }
+
+    /// The best corners a pose or map can solve from, and which they are:
+    /// `connected` (a `refined_corners` input) when given, else the
+    /// detector's refined corners, else its sub-pixel corners, else `None`
+    /// (the integer corners).
+    pub fn best_corners<'a>(
+        &'a self,
+        connected: Option<&'a eidos_aruco::RefinedCorners>,
+    ) -> (Option<&'a eidos_aruco::RefinedCorners>, CornerSource) {
+        if let Some(corners) = connected {
+            (Some(corners), CornerSource::Connected)
+        } else if let Some(corners) = self.refined_corners() {
+            (Some(corners), CornerSource::Refined)
+        } else if let Some(corners) = self.subpixel_corners() {
+            (Some(corners), CornerSource::Subpixel)
+        } else {
+            (None, CornerSource::Integer)
+        }
+    }
+}
+
+/// Which corners a pose or map solved from (see [`Detections::best_corners`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CornerSource {
+    /// A connected `refined_corners` input.
+    Connected,
+    /// The detections' own refined corners.
+    Refined,
+    /// The detections' sub-pixel quad corners (not refined).
+    Subpixel,
+    /// The integer corners.
+    Integer,
+    /// No corners of this frame: the pose was not solved from tags here
+    /// (coasted, fused from other poses, or not solved).
+    #[default]
+    None,
+}
+
+impl CornerSource {
+    /// The name in inspected values and logs.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connected => "connected",
+            Self::Refined => "refined",
+            Self::Subpixel => "subpixel",
+            Self::Integer => "integer",
+            Self::None => "none",
+        }
     }
 }
 
@@ -492,6 +576,7 @@ impl Detections {
                 ),
             ),
             field("subpixel", float_corner_list(&self.subpixel)),
+            field("refined", float_corner_list(&self.refined)),
         ])
     }
 }
@@ -1452,6 +1537,10 @@ pub struct MultiTagPose {
     pub stamp: FrameStamp,
     pub pose: eidos_calibration::MultiTagPose,
     pub covariance: Option<eidos_aruco::PoseCovarianceMatrix>,
+    /// Which corners the pose was solved from: `refined` or `connected` for
+    /// a refined solve; `subpixel` or `integer` mean no refined corners
+    /// reached the node (see [`Detections::best_corners`]).
+    pub corners: CornerSource,
 }
 
 const VEC3_TYPE: TypeExpr = TypeExpr::Struct(&[
@@ -1804,6 +1893,7 @@ impl MultiTagPose {
                 ),
             ),
             field("covariance", covariance_value(self.covariance.as_ref())),
+            field("corners", HostValue::Text(self.corners.as_str().to_owned())),
         ])
     }
 }

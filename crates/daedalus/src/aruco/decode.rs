@@ -580,16 +580,19 @@ impl RefineConfig {
 pub struct RefineState {
     stage: CachedStage<RefineConfig, CornerRefiner>,
     outputs: OutputPool<RefinedCorners>,
+    detections: OutputPool<Detections>,
 }
 
 /// Fits sub-pixel corners to the detections on the full frame
 /// (`eidos:detections` to `eidos:refined_corners`, parallel to them),
-/// starting from their sub-pixel corners when they carry them.
+/// starting from their sub-pixel corners when they carry them. `detections`
+/// out is the input with those corners in [`Detections::refined`], so a pose
+/// or map wired to it solves from them without a `refined_corners` wire.
 #[node(
     id = "eidos:aruco.refine",
     summary = "ArUco/AprilTag sub-pixel corner refinement",
     inputs("frame", "detections", config = RefineConfig),
-    outputs("refined_corners"),
+    outputs("refined_corners", "detections"),
     state(RefineState),
     metrics(refine_ns = "ns", refined = "count"),
     shareable
@@ -600,12 +603,16 @@ pub fn refine(
     config: RefineConfig,
     state: &mut RefineState,
     ctx: &Ctx,
-) -> Result<Arc<RefinedCorners>, Fault> {
+) -> Result<(Arc<RefinedCorners>, Arc<Detections>), Fault> {
     let stamp = FrameStamp::of(frame);
     let read = read_frame(frame).map_err(node_error)?;
     let frame = read.frame_ref();
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
-    let RefineState { stage, outputs } = state;
+    let RefineState {
+        stage,
+        outputs,
+        detections: detections_pool,
+    } = state;
     let refiner = stage.get(config, |config| CornerRefiner::new(config.stage_config()));
     refiner.set_marker_cells(detections.marker_cells);
     let out = ctx
@@ -632,5 +639,14 @@ pub fn refine(
         })
         .map_err(node_error)?;
     ctx.metric(RefineMetric::Refined, out.corners.items.len() as u64);
-    Ok(out)
+    let with_refined = detections_pool.fill::<Fault>(
+        || Ok(Detections::default()),
+        |dst| {
+            dst.copy_from(detections);
+            dst.refined.items.clear();
+            dst.refined.items.extend_from_slice(&out.corners.items);
+            Ok(())
+        },
+    )?;
+    Ok((out, with_refined))
 }

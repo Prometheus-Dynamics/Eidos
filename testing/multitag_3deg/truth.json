@@ -1,0 +1,72 @@
+{
+  "camera_position": [
+    14.1,
+    3.95,
+    0.92
+  ],
+  "camera_rpy_deg": [
+    4.0,
+    -6.0,
+    172.0
+  ],
+  "errors": {
+    "order": "per-tag m, per-tag deg, field m, field deg",
+    "turned": [
+      0.00006388289798237427,
+      0.1382598424619973,
+      0.0003642795904256735,
+      0.0
+    ],
+    "upright": [
+      0.00006388289798237427,
+      180.0,
+      0.44698475171666663,
+      179.99106484022744
+    ]
+  },
+  "frame": "WPILib field (blue origin), metres; rotations as roll, pitch, yaw in degrees, R = Rz(yaw) Ry(pitch) Rx(roll)",
+  "intrinsics": {
+    "cx": 320.0,
+    "cy": 200.0,
+    "distortion": "none",
+    "fx": 580.0,
+    "fy": 580.0,
+    "pixel_centres": "whole coordinates"
+  },
+  "render": "each tag is the AprilTag library's apriltag_to_image bitmap (10x10, rows top-down), upright and unmirrored seen from the front; turned.gray draws it turned 180 degrees about its normal",
+  "rig": "the robot (FLU) is the camera's position with the camera's rpy; rig_from_camera is FLU from optical, no translation",
+  "tags": [
+    {
+      "code": "0x21f51213c",
+      "family": "tag36h11",
+      "id": 9,
+      "position": [
+        12.519177,
+        3.679038,
+        1.12395
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "side_m": 0.1651
+    },
+    {
+      "code": "0x33eb19ca6",
+      "family": "tag36h11",
+      "id": 10,
+      "position": [
+        12.519177,
+        4.034638,
+        1.12395
+      ],
+      "rpy_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "side_m": 0.1651
+    }
+  ]
+}

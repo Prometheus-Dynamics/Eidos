@@ -246,6 +246,7 @@ pub(crate) const DETECTIONS_EXPR: TypeExpr = TypeExpr::Struct(&[
     field_def!("marker_cells", U8_TYPE),
     field_def!("detections", TypeExpr::List(&DETECTION)),
     field_def!("subpixel", TypeExpr::List(&REFINED_QUAD)),
+    field_def!("refined", TypeExpr::List(&REFINED_QUAD)),
     field_def!("family", STRING_TYPE),
     field_def!("decision_margins", F32_LIST_TYPE),
 ]);
@@ -437,6 +438,8 @@ impl WireForm for Detections {
             + 4
             + self.subpixel.items.len() * REFINED_QUAD_BYTES
             + 4
+            + self.refined.items.len() * REFINED_QUAD_BYTES
+            + 4
             + self.family.len()
             + 4
             + self.decision_margins.len() * 4
@@ -456,6 +459,10 @@ impl WireForm for Detections {
         for q in &self.subpixel.items {
             write_refined_quad(&mut w, q);
         }
+        w.write_len(self.refined.items.len());
+        for q in &self.refined.items {
+            write_refined_quad(&mut w, q);
+        }
         w.write_len(self.family.len());
         w.write_bytes(self.family.as_bytes());
         w.write_len(self.decision_margins.len());
@@ -473,6 +480,7 @@ impl WireForm for Detections {
         let marker_cells = r.read_u8()?;
         let detections = read_vec_capped(&mut r, DETECTION_BYTES, read_detection)?;
         let subpixel = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
+        let refined = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
         let family_len = r.read_len()?;
         let family_bytes = r.read_bytes(family_len)?;
         let family = std::str::from_utf8(family_bytes).ok()?.to_owned();
@@ -482,6 +490,7 @@ impl WireForm for Detections {
                 stamp,
                 detections: ArucoDetections { items: detections },
                 subpixel: InnerRefinedCorners { items: subpixel },
+                refined: InnerRefinedCorners { items: refined },
                 frame_width,
                 frame_height,
                 marker_cells,
@@ -716,6 +725,9 @@ mod tests {
             stamp,
             detections: ArucoDetections { items: vec![det] },
             subpixel: InnerRefinedCorners {
+                items: vec![refined],
+            },
+            refined: InnerRefinedCorners {
                 items: vec![refined],
             },
             frame_width: 640,

@@ -16,10 +16,10 @@ use super::{Reader, STAMP_BYTES, Writer, read_vec_capped};
 use crate::aruco::Lens;
 use crate::types::{
     BOOL_TYPE, CAMERA_PRIOR_TYPE, CameraCalibration, CameraExtrinsics, CameraPrior,
-    CameraUncertainty, F32_LIST_TYPE, F32_TYPE, FLOAT_TYPE, KnownTagPoses, KnownTagValue,
-    MAX_DISTORTION_SIGMAS, MultiTagPose, Pose3, STAMP_SEQUENCE, STAMP_TIMESTAMP, STRING_TYPE,
-    TagPoseSolutions, TagPoses, U8_TYPE, U32_TYPE, UncertaintyKind, UnitQuaternion, Vector3,
-    field_def,
+    CameraUncertainty, CornerSource, F32_LIST_TYPE, F32_TYPE, FLOAT_TYPE, KnownTagPoses,
+    KnownTagValue, MAX_DISTORTION_SIGMAS, MultiTagPose, Pose3, STAMP_SEQUENCE, STAMP_TIMESTAMP,
+    STRING_TYPE, TagPoseSolutions, TagPoses, U8_TYPE, U32_TYPE, UncertaintyKind, UnitQuaternion,
+    Vector3, field_def,
 };
 
 // The type expressions of the forms below, byte for byte (see the parent
@@ -156,6 +156,15 @@ pub(crate) const MULTI_TAG_POSE_EXPR: TypeExpr = TypeExpr::Struct(&[
     field_def!("unsolved_tags", U32_TYPE),
     field_def!("tags", TypeExpr::List(&MULTI_TAG_TAG)),
     field_def!("covariance", OPTIONAL_COVARIANCE),
+    field_def!("corners", CORNER_SOURCE),
+]);
+/// Which corners a pose was solved from ([`crate::types::CornerSource`]).
+const CORNER_SOURCE: TypeExpr = TypeExpr::Enum(&[
+    unit("connected"),
+    unit("refined"),
+    unit("subpixel"),
+    unit("integer"),
+    unit("none"),
 ]);
 /// `eidos:camera_calibration`.
 pub(crate) const CAMERA_CALIBRATION_EXPR: TypeExpr = TypeExpr::Struct(&[
@@ -550,6 +559,7 @@ impl WireForm for MultiTagPose {
                 .map(|t| 4 + square_sol_len(&t.single) + SE3_BYTES + 8 + 1)
                 .sum::<usize>()
             + opt_cov_len(&self.covariance)
+            + 4
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
@@ -580,6 +590,7 @@ impl WireForm for MultiTagPose {
             w.write_bool(t.inlier);
         }
         write_opt_cov(&mut w, &self.covariance);
+        w.write_u32(corner_source_index(self.corners));
         w.finish()
     }
 
@@ -615,6 +626,7 @@ impl WireForm for MultiTagPose {
             })
         })?;
         let covariance = read_opt_cov(&mut r)?;
+        let corners = corner_source_from_index(r.read_u32()?)?;
         Some((
             Self {
                 stamp,
@@ -632,6 +644,7 @@ impl WireForm for MultiTagPose {
                     tags,
                 },
                 covariance,
+                corners,
             },
             r.consumed(),
         ))
@@ -913,6 +926,27 @@ impl WireForm for KnownTagPoses {
         })?;
         Some((Self { tags }, r.consumed()))
     }
+}
+
+fn corner_source_index(source: CornerSource) -> u32 {
+    match source {
+        CornerSource::Connected => 0,
+        CornerSource::Refined => 1,
+        CornerSource::Subpixel => 2,
+        CornerSource::Integer => 3,
+        CornerSource::None => 4,
+    }
+}
+
+fn corner_source_from_index(index: u32) -> Option<CornerSource> {
+    Some(match index {
+        0 => CornerSource::Connected,
+        1 => CornerSource::Refined,
+        2 => CornerSource::Subpixel,
+        3 => CornerSource::Integer,
+        4 => CornerSource::None,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

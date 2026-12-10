@@ -52,11 +52,12 @@ use crate::mapping::{
     MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming, MapTrajectory,
 };
 use crate::types::{
-    CameraCalibration, CameraExtrinsics, CameraPrior, CameraUncertainty, Detections, FeatureTrack,
-    FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, FrameStamp, ImagePoint, ImagePoints,
-    ImageSize, KnownTagPoses, KnownTagValue, MultiTagPose, ObjectPoint, ObjectPoints, PnpPose,
-    Pose3, Quads, RefinedCorners, RejectedMarkers, Sigma3, Sim3Anchor, Sim3Edge, Sim3Graph,
-    Sim3Pose, Sim3Solution, TagPoseSolutions, TagPoses, UncertaintyKind, UnitQuaternion, Vector3,
+    CameraCalibration, CameraExtrinsics, CameraPrior, CameraUncertainty, CornerSource, Detections,
+    FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, FrameStamp, ImagePoint,
+    ImagePoints, ImageSize, KnownTagPoses, KnownTagValue, MultiTagPose, ObjectPoint, ObjectPoints,
+    PnpPose, Pose3, Quads, RefinedCorners, RejectedMarkers, Sigma3, Sim3Anchor, Sim3Edge,
+    Sim3Graph, Sim3Pose, Sim3Solution, TagPoseSolutions, TagPoses, UncertaintyKind, UnitQuaternion,
+    Vector3,
 };
 
 /// One sample through the three steps; the first one that fails, in words.
@@ -277,6 +278,9 @@ fn checked() -> Checked {
             subpixel: InnerRefinedCorners {
                 items: vec![refined(10.5, 20.25, true)],
             },
+            refined: InnerRefinedCorners {
+                items: vec![refined(10.75, 20.5, false), refined(3.0, 4.0, true)],
+            },
             frame_width: 640,
             frame_height: 400,
             marker_cells: 8,
@@ -401,6 +405,7 @@ fn checked() -> Checked {
                 ],
             },
             covariance: Some(covariance(4.0)),
+            corners: CornerSource::Subpixel,
         },
     ]);
     let mut uncertainty = CameraUncertainty {

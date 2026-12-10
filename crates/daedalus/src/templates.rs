@@ -686,9 +686,13 @@ pub fn detector_graph(template: &DetectorTemplate) -> Result<GraphBody, Template
         );
     }
     let refined = template.refine.then_some(("refine", "refined_corners"));
+    // The pose tails read the refine node's detections (the validation's,
+    // carrying the refined corners), so they hold the refined corners even
+    // without the `refined_corners` wire.
+    let pose_detections = if template.refine { "refine" } else { det_alias };
     pose_tails(
         &mut b,
-        det_alias,
+        pose_detections,
         "detections",
         refined,
         template.pose.as_ref(),
@@ -971,10 +975,12 @@ pub fn tracked_detector_graph(
         b.from_host(ports::FRAME, &fine, "frame");
         b.connect("plan", "track", &fine, "track");
         b.connect_per_tick(win_alias, win_port, &fine, "windows");
+        // The refine node's detections: the validation's, carrying the
+        // refined corners (`Detections::refined`).
         if prefix.is_empty() {
-            b.connect(&validate, "detections", &fine, "detections");
+            b.connect(&refine, "detections", &fine, "detections");
         } else {
-            b.connect_per_tick(&validate, "detections", &fine, "detections");
+            b.connect_per_tick(&refine, "detections", &fine, "detections");
         }
         b.connect(&validate, "rejected", &fine, "rejected");
         b.connect(&refine, "refined_corners", &fine, "refined_corners");

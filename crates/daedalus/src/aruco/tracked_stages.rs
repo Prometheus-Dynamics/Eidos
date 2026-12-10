@@ -1014,6 +1014,8 @@ pub fn track_coarse(
                 .extend_from_slice(&out.validated.kept.items);
             dst.subpixel.items.clear();
             dst.subpixel.items.extend_from_slice(&out.corners.items);
+            dst.refined.items.clear();
+            dst.refined.items.extend_from_slice(&out.refined.items);
             Ok(())
         },
     )?;
@@ -1089,6 +1091,8 @@ impl PassOutputs {
                     .extend_from_slice(&out.validated.kept.items);
                 dst.subpixel.items.clear();
                 dst.subpixel.items.extend_from_slice(&out.corners.items);
+                dst.refined.items.clear();
+                dst.refined.items.extend_from_slice(&out.refined.items);
                 Ok(())
             },
         )?;
@@ -1560,6 +1564,8 @@ pub fn track_update(
                     out.detections.items.extend_from_slice(kept);
                     out.subpixel.items.clear();
                     out.subpixel.items.extend_from_slice(corners);
+                    out.refined.items.clear();
+                    out.refined.items.extend_from_slice(refined);
                     out.decision_margins.clear();
                     if detections.decision_margins.len() == detections.detections.items.len()
                         && kept.len() == detections.detections.items.len()

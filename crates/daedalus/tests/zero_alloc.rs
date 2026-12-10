@@ -167,14 +167,23 @@ fn shadow_validate(
     ))
 }
 
-#[node(id = "eidos:aruco.refine", inputs("frame", "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
+#[derive(Default)]
+struct ShadowRefineState {
+    refined: SlotRefinedCorners,
+    detections: Prebuilt<Detections>,
+}
+
+#[node(id = "eidos:aruco.refine", inputs("frame", "detections", config = RefineConfig), outputs("refined_corners", "detections"), state(ShadowRefineState))]
 fn shadow_refine(
     _frame: &StyxFrame,
     _detections: &Detections,
     _config: RefineConfig,
-    state: &mut SlotRefinedCorners,
-) -> Result<Arc<RefinedCorners>, Fault> {
-    Ok(state.get(RefinedCorners::default))
+    state: &mut ShadowRefineState,
+) -> Result<(Arc<RefinedCorners>, Arc<Detections>), Fault> {
+    Ok((
+        state.refined.get(RefinedCorners::default),
+        state.detections.get(Detections::default),
+    ))
 }
 
 #[node(id = "eidos:aruco.pose", inputs("detections", "refined_corners", "camera", config = PoseConfig), outputs("poses", "solutions"), state(ShadowPoseState))]

@@ -324,8 +324,9 @@ pub struct PoseState {
     solutions: OutputPool<TagPoseSolutions>,
 }
 
-/// Estimates each detection's pose from its refined corners when
-/// `refined_corners` is connected, else from the decoded integer corners,
+/// Estimates each detection's pose from its refined corners: the
+/// `refined_corners` input when connected, else the detections' own refined
+/// corners ([`Detections::refined`]), else the decoded integer corners,
 /// through the `camera`'s lens model: `solutions`
 /// (`eidos:tag_pose_solutions`) has both IPPE poses, their reprojection
 /// errors and the ambiguity, `poses` (`eidos:tag_poses`) the better pose of
@@ -370,7 +371,9 @@ pub fn pose(
                     estimator.apply_solutions_into(
                         TagCornersArgs {
                             detections: &detections.detections,
-                            corners: refined_corners.map(|refined| &refined.corners),
+                            corners: refined_corners
+                                .map(|refined| &refined.corners)
+                                .or_else(|| detections.refined_corners()),
                             calibration: &calibration,
                         },
                         &mut out.solutions,
@@ -552,8 +555,8 @@ pub struct MultiTagPoseState {
 
 /// Solves one camera pose in the reference frame of `known_tags`
 /// (`eidos:known_tag_poses`) from every detection of a known tag, through
-/// the `camera`'s lens model, from the refined corners when
-/// `refined_corners` is connected: per-tag poses, outlier tags, the camera
+/// the `camera`'s lens model, from the best corners the detections have
+/// ([`Detections::best_corners`]; `camera_pose.corners` says which): per-tag poses, outlier tags, the camera
 /// in the reference frame and, with `extrinsics`, the rig in the reference
 /// frame (`camera_pose`, `eidos:multi_tag_pose`). The stage is rebuilt
 /// only when the known tags or the config change. Without a `camera`
@@ -620,11 +623,9 @@ pub fn multi_tag_pose(
             || Ok(MultiTagPose::default()),
             |out| {
                 out.stamp = stamp;
-                let corners = refined_corners.map(|refined| &refined.corners).or_else(|| {
-                    (!detections.subpixel.items.is_empty()
-                        && detections.subpixel.items.len() == detections.detections.items.len())
-                    .then_some(&detections.subpixel)
-                });
+                let (corners, source) =
+                    detections.best_corners(refined_corners.map(|refined| &refined.corners));
+                out.corners = source;
                 built.estimator.apply_into(
                     MultiTagPoseArgs {
                         tags: TagCornersArgs {

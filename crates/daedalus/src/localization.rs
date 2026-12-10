@@ -37,7 +37,7 @@ use eidos_calibration::{
 };
 
 use crate::support::OutputPool;
-use crate::types::{FrameStamp, MultiTagPose};
+use crate::types::{CornerSource, FrameStamp, MultiTagPose};
 
 /// Status string emitted when visual localization is fused with live IMU/AHRS.
 pub const STATUS_VISION_IMU: &str = "vision+imu";
@@ -646,6 +646,7 @@ pub fn imu_fuse(
                 |out| {
                     out.stamp = vis.stamp;
                     out.covariance = vis.covariance;
+                    out.corners = vis.corners;
                     out.pose.status = vis.pose.status;
                     out.pose.valid = true;
                     write_se3_into_multi_tag(&mut out.pose, q_fused, t_fused, rig_from_camera);
@@ -701,6 +702,7 @@ pub fn imu_fuse(
                 |out| {
                     out.stamp = stamp;
                     out.covariance = None;
+                    out.corners = CornerSource::None;
                     out.pose.status = cal_status;
                     out.pose.valid = true;
                     write_se3_into_multi_tag(&mut out.pose, q_coast, t_coast, rig_from_camera);
@@ -739,6 +741,7 @@ pub fn imu_fuse(
             |out| {
                 out.stamp = stamp;
                 out.covariance = None;
+                out.corners = CornerSource::None;
                 out.pose.status = fallback_status;
                 out.pose.valid = false;
                 out.pose.camera_from_reference = se3_identity();
@@ -1380,6 +1383,7 @@ pub fn multi_pose_fuse(
                 |out| {
                     out.stamp = newest_stamp;
                     out.covariance = None;
+                    out.corners = CornerSource::None;
                     out.pose.status = cal_status;
                     out.pose.valid = true;
                     write_se3_into_multi_tag(&mut out.pose, q_fused, t_fused, any_rig);
@@ -1466,6 +1470,7 @@ pub fn multi_pose_fuse(
                         sequence: 0,
                     };
                     out.covariance = None;
+                    out.corners = CornerSource::None;
                     out.pose.status = cal_status;
                     out.pose.valid = true;
                     write_se3_into_multi_tag(&mut out.pose, q_coast, t_coast, rig_from_camera);
@@ -1508,6 +1513,7 @@ pub fn multi_pose_fuse(
                     sequence: 0,
                 };
                 out.covariance = None;
+                out.corners = CornerSource::None;
                 out.pose.status = CalibrationStatus::Uncalibrated;
                 out.pose.valid = false;
                 out.pose.camera_from_reference = se3_identity();

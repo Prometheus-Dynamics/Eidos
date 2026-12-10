@@ -199,9 +199,9 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.quads_from_runs` | `runs` | `quads` | `CandidateQuadFinder::apply_runs_into` |
 | `eidos:aruco.decode` | `frame`, `quads` | `detections` | `QuadDetectionDecoder` with a `QuadDecodePolicy` |
 | `eidos:aruco.validate` | `frame`, `detections` | `detections`, `rejected` | `MarkerValidator` |
-| `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` | `CornerRefiner` |
-| `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners, or on the decoded corners when `refined_corners` is unconnected |
-| `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags`, `camera` (optional), `extrinsics` (optional) | `camera_pose` | `MultiTagPoseEstimator::apply_into`, corners as for pose |
+| `eidos:aruco.refine` | `frame`, `detections` | `refined_corners`, `detections` | `CornerRefiner`; `detections` out is the input with the refined corners in its `refined` |
+| `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners: `refined_corners` when connected, else the detections' own `refined`; on the decoded corners when there are neither |
+| `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags`, `camera` (optional), `extrinsics` (optional) | `camera_pose` | `MultiTagPoseEstimator::apply_into` on the best corners there are (`Detections::best_corners`: `refined_corners` when connected, else the detections' `refined`, else their sub-pixel, else the decoded corners); `camera_pose.corners` says which (`connected`, `refined`, `subpixel`, `integer`; `none` for a pose not solved from this frame's tags) |
 | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame` (conditional), `windows` (conditional, `eidos:track_windows`), `probation`, `search_frame`, `sliced_quads` (inactive on next until Styx row progress, B2; never written), `coarse_windows`, `band_windows` (conditional) | Tracked stage 1: the change cue and `TagTracker::plan_frame`; holds the tracker |
 | `eidos:detectors.track_windows` | `frame`, `windows` (optional), `full_quads` (optional) | `quads` (conditional) | `TrackWindowSearch::apply_windows_into`: candidate quads inside the track windows; without windows it passes `full_quads` on |
 | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` (all conditional) | A missed track: recovery windows (`recover`) or a full search of the same frame (`same_frame`) |
@@ -976,7 +976,7 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | --- | --- | --- |
 | `frame` | `styx:frame` | GREY luma, read in place |
 | `calibration` | `eidos:camera_calibration` (optional) | absent: the node self-calibrates (the window closes on the views' diversity, see below) and reports no pose meanwhile |
-| `detections`, `rejected`, `refined_corners` | `eidos:detections`, `eidos:rejected_markers`, `eidos:refined_corners` (optional) | the outputs of a tracked detector group (or the detector group), taken together; `detections` is required when either of the others is connected |
+| `detections`, `rejected`, `refined_corners` | `eidos:detections`, `eidos:rejected_markers`, `eidos:refined_corners` (optional) | the outputs of a tracked detector group (or the detector group), taken together; `detections` is required when either of the others is connected; without `refined_corners` the mapper reads the detections' own `refined` (else their sub-pixel corners) |
 | `extrinsics` | `eidos:camera_extrinsics` (optional) | `rig_from_camera`; adds `rig` to the pose |
 | `layout` | `eidos:known_tag_poses` (optional) | known tag poses; the map aligns to them once two placed tags match |
 | `map` | `eidos:bytes` (optional) | a saved map (`docs/map-format.md`): the mapper starts from it, with the map's camera, and no self-calibration runs. A new buffer (not an equal one) is a new run |
@@ -1714,7 +1714,7 @@ to a PnP pose, a mask's placement to quads). The stamped types:
 | `eidos:mask` | `types::Mask` | opaque, inspected | A `MaskFrame` (255 foreground) and its `PyramidPlacement` |
 | `eidos:runs` | `types::Runs` | opaque, inspected | A `CompactRunImage` of the same foreground and its placement |
 | `eidos:quads` | `types::Quads` | structured | `ArucoQuads` in full-frame pixels, their sub-pixel corners (or none), and the frame size |
-| `eidos:detections` | `types::Detections` | structured | `ArucoDetections` (id, rotation, Hamming distance, corners in marker order), their sub-pixel corners (or none) in the same order, and the frame size |
+| `eidos:detections` | `types::Detections` | structured | `ArucoDetections` (id, rotation, Hamming distance, corners in marker order), their sub-pixel corners (or none) and the detector's refined corners (`refined`, or none) in the same order, and the frame size. Every refining detector node (the detector groups, the tracked stages, `apriltag_pose`, `aruco.refine`'s `detections` out) fills `refined`, so a pose or map wired to `detections` alone solves from the refined corners |
 | `eidos:rejected_markers` | `types::RejectedMarkers` | structured | Each rejected detection, its input index and gate |
 | `eidos:refined_corners` | `types::RefinedCorners` | structured | `RefinedCorners`, parallel to the detections |
 | `eidos:tag_poses` | `types::TagPoses` | structured | Per tag: id, translation `[x, y, z]` and rotation quaternion `[x, y, z, w]` (`f32`), the optional 6x6 covariance, corners, reprojection error, ambiguity and decision margin; the family |
@@ -1728,7 +1728,7 @@ to a PnP pose, a mask's placement to quads). The stamped types:
 | `eidos:calibration_coverage` | `calibration::CalibrationCoverage` | structured | The kept views' corners on the 8 by 8 grid (`counts[row][column]`), and the cells touched |
 | `eidos:calibration_report` | `calibration::CalibrationReport` | structured | A solve's checks (`pass`, `reasons`), the fit's errors and sigmas, per-view errors and target poses (`camera_from_target`), the coverage and tilt, or `error` |
 | `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}` with the optional `placement_covariance` (36 values) or `placement_sigma_m` and `placement_sigma_rad`; graph constants deserialize into it |
-| `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status` (enum), whether a pose was found, `camera_from_reference`, `reference_from_camera`, the optional `reference_from_rig`, inlier error and count, ambiguity, each seen tag's own and joint pose, and the optional covariance |
+| `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status` (enum), whether a pose was found, `camera_from_reference`, `reference_from_camera`, the optional `reference_from_rig`, inlier error and count, ambiguity, each seen tag's own and joint pose, the optional covariance, and `corners` (which corners it was solved from) |
 | `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), the `summary` counts (`count`, `tracked`, `new`, `lost`) and the frame's `image` size |
 | `eidos:image_points` | `types::ImagePoints` | structured | `points` (`{x, y}`) and `image` (`{width, height}`, optional on input; a plain list constant still parses) |
 | `eidos:feature_detector` | `feature_tracks::FeatureDetector` | enum | `shi_tomasi`, `harris` or `fast` |

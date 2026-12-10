@@ -554,6 +554,8 @@ impl DirectUntrackedEngine {
                 out.subpixel
                     .items
                     .extend_from_slice(&self.kept_subpixel.items);
+                out.refined.items.clear();
+                out.refined.items.extend_from_slice(&self.refined.items);
                 compute_decision_margins(
                     frame,
                     &out.detections,
@@ -736,6 +738,8 @@ impl OwnedStep for DetectorGroupStep {
                             .extend_from_slice(&out.validated.kept.items);
                         dst.subpixel.items.clear();
                         dst.subpixel.items.extend_from_slice(&out.corners.items);
+                        dst.refined.items.clear();
+                        dst.refined.items.extend_from_slice(&out.refined.items);
                         compute_decision_margins(
                             frame_ref,
                             &dst.detections,

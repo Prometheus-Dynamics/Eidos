@@ -930,6 +930,111 @@ fn tracked_template_takes_the_pose_tails() {
     assert!(solved > 0, "the scene's tags should give a camera pose");
 }
 
+/// `graph` without its `refined_corners` wires into the pose and multi-tag
+/// pose nodes: the pose nodes then see `detections` alone.
+fn without_refined_wires(mut graph: GraphBody) -> GraphBody {
+    let pose_nodes: Vec<u32> = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| {
+            let id = node.id.as_str();
+            id == eidos_daedalus::ids::POSE || id == eidos_daedalus::ids::MULTI_TAG_POSE
+        })
+        .map(|(index, _)| index as u32)
+        .collect();
+    assert_eq!(pose_nodes.len(), 2, "the graph has both pose tails");
+    let before = graph.edges.len();
+    graph
+        .edges
+        .retain(|edge| !(pose_nodes.contains(&edge.to.node) && edge.to.port == "refined_corners"));
+    assert_eq!(graph.edges.len(), before - 2, "both refined wires removed");
+    graph
+}
+
+/// The wiring trap of 2026-12-09 (a tracked detector's `detections` wired
+/// to `multi_tag_pose` without its `refined_corners`, which then solved
+/// from the unrefined sub-pixel quads, 3 degrees off on a two-tag frame):
+/// the detections now carry the detector's refined corners, so a graph
+/// wired with `detections` alone gives exactly the poses of the fully wired
+/// graph, and `camera_pose.corners` says which corners were read (the
+/// staged detector's pose tails read the refine node's detections, so the
+/// same holds there).
+#[test]
+fn pose_tails_wired_with_detections_alone_read_the_refined_corners() {
+    use eidos_daedalus::types::CornerSource;
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let pose = PoseConfig::default();
+    let multi_tag_pose = MultiTagPoseTemplate {
+        config: MultiTagPoseConfig::default(),
+        known_tags: scene_known_tags(),
+        extrinsics: StructuredInput::None,
+    };
+    let tracked_template = TrackedDetectorTemplate {
+        pose: Some(pose),
+        multi_tag_pose: Some(multi_tag_pose.clone()),
+        camera: CameraInput::Constant(scene_camera()),
+        ..mask_offset_tracked(Dictionary::Aruco4x4_50, 4)
+    };
+    let registry = registry();
+    let tracked = tracked_detector_graph(&tracked_template).expect("tracked graph");
+    let mut wired = compile(&registry, tracked.clone());
+    let mut unwired = compile(&registry, without_refined_wires(tracked));
+    let mut staged = compile(
+        &registry,
+        without_refined_wires(
+            detector_graph(&DetectorTemplate {
+                pose: Some(pose),
+                multi_tag_pose: Some(multi_tag_pose),
+                camera: CameraInput::Constant(scene_camera()),
+                ..DetectorTemplate::default()
+            })
+            .expect("staged graph"),
+        ),
+    );
+    let outputs_of = |host: &mut LoadedHost| {
+        let poses = host
+            .host()
+            .take::<TagPoses>(ports::POSES)
+            .expect("take poses")
+            .expect("poses output");
+        let camera_pose = host
+            .host()
+            .take::<MultiTagPose>(ports::MULTI_TAG_POSE)
+            .expect("take multi-tag pose")
+            .expect("multi-tag pose output");
+        (poses, camera_pose)
+    };
+    let mut solved = 0;
+    for index in 0..8 {
+        let frame = Arc::new(with_half_level(marker_scene(
+            kind,
+            &[3, 10, 17],
+            640,
+            400,
+            index * 3,
+            500 + index as u64,
+        )));
+        let expected = run_graph(&mut wired, &frame);
+        let (expected_poses, expected_camera_pose) = outputs_of(&mut wired);
+        let actual = run_graph(&mut unwired, &frame);
+        let (poses, camera_pose) = outputs_of(&mut unwired);
+        assert_eq!(actual, expected, "frame {index}");
+        assert_eq!(poses.poses, expected_poses.poses, "frame {index}");
+        assert_eq!(poses.corners, expected_poses.corners, "frame {index}");
+        assert_eq!(camera_pose.pose, expected_camera_pose.pose, "frame {index}");
+        assert_eq!(camera_pose.covariance, expected_camera_pose.covariance);
+        assert_eq!(expected_camera_pose.corners, CornerSource::Connected);
+        assert_eq!(camera_pose.corners, CornerSource::Refined, "frame {index}");
+        solved += usize::from(camera_pose.pose.valid);
+
+        run_graph(&mut staged, &frame);
+        let (_, staged_camera_pose) = outputs_of(&mut staged);
+        assert_eq!(staged_camera_pose.corners, CornerSource::Refined);
+    }
+    assert!(solved > 0, "the scene's tags should give a camera pose");
+}
+
 /// A real frame of 16h5 tags on a wall (`testing/apriltag16h5_wall`): the
 /// tracked template, with example tracking settings, reports
 /// on a full search and the tracked frames after it exactly what the
@@ -1776,8 +1881,8 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
 }
 
 /// End-to-end localization graph: `eidos:detectors.apriltag_pose` ->
-/// `eidos:aruco.multi_tag_pose` (without wiring `refined_corners`, exercising
-/// automatic fallback to `detections.subpixel`) -> `eidos:export.apriltag_json`
+/// `eidos:aruco.multi_tag_pose` (without wiring `refined_corners`: the
+/// detections carry the refined corners) -> `eidos:export.apriltag_json`
 /// (with and without `camera_pose` wired, and with and without rig extrinsics).
 #[test]
 fn apriltag_pose_to_multi_tag_pose_and_apriltag_json_round_trips_robot_pose() {
@@ -1882,6 +1987,11 @@ fn apriltag_pose_to_multi_tag_pose_and_apriltag_json_round_trips_robot_pose() {
         !dets_fb.subpixel.items.is_empty(),
         "apriltag_pose must populate detections.subpixel"
     );
+    assert_eq!(
+        dets_fb.refined.items.len(),
+        dets_fb.detections.items.len(),
+        "apriltag_pose must populate detections.refined"
+    );
     assert!(mp_fb.pose.valid, "multi_tag_pose should solve valid pose");
     assert!(
         mp_fb.pose.inlier_tags >= 1,
@@ -1889,31 +1999,32 @@ fn apriltag_pose_to_multi_tag_pose_and_apriltag_json_round_trips_robot_pose() {
         mp_fb.pose.inlier_tags
     );
 
-    // Verify the unwired multi_tag_pose node solved from `detections.subpixel`
+    // Verify the unwired multi_tag_pose node solved from `detections.refined`
     // (bit-exact match with calling MultiTagPoseEstimator directly with
-    // `Some(&dets_fb.subpixel)`, and distinct from coarse integer corners).
+    // `Some(&dets_fb.refined)`, and distinct from coarse integer corners).
     let mut direct_estimator = eidos_aruco::MultiTagPoseEstimator::new(
         known.to_known_tags(),
         MultiTagPoseConfig::default().solver_config(),
     );
-    let mut expected_subpixel = eidos_calibration::MultiTagPose::default();
+    let mut expected_refined = eidos_calibration::MultiTagPose::default();
     direct_estimator
         .apply_into(
             eidos_aruco::MultiTagPoseArgs {
                 tags: eidos_aruco::TagCornersArgs {
                     detections: &dets_fb.detections,
-                    corners: Some(&dets_fb.subpixel),
+                    corners: Some(&dets_fb.refined),
                     calibration: &camera.calibration(),
                 },
                 extrinsics: None,
             },
-            &mut expected_subpixel,
+            &mut expected_refined,
         )
-        .expect("direct subpixel solve");
+        .expect("direct refined solve");
     assert_eq!(
-        mp_fb.pose, expected_subpixel,
-        "unwired refined_corners must fall back to detections.subpixel"
+        mp_fb.pose, expected_refined,
+        "unwired refined_corners must read detections.refined"
     );
+    assert_eq!(mp_fb.corners, eidos_daedalus::types::CornerSource::Refined);
 
     let mut integer_only = eidos_calibration::MultiTagPose::default();
     direct_estimator
@@ -1931,12 +2042,17 @@ fn apriltag_pose_to_multi_tag_pose_and_apriltag_json_round_trips_robot_pose() {
         .expect("direct integer solve");
     assert_ne!(
         mp_fb.pose.reference_from_camera, integer_only.reference_from_camera,
-        "fallback should use subpixel corners rather than coarse integer corners"
+        "fallback should use refined corners rather than coarse integer corners"
     );
 
-    // Explicit refined_corners wiring also solves cleanly on the same frame.
+    // Explicit refined_corners wiring gives the same pose on the same frame.
     let (_dets_ref, mp_ref, _) = run_localization(true, false, true);
     assert!(mp_ref.pose.valid);
+    assert_eq!(mp_ref.pose, mp_fb.pose, "wired and unwired solve alike");
+    assert_eq!(
+        mp_ref.corners,
+        eidos_daedalus::types::CornerSource::Connected
+    );
     let t_fb = mp_fb.pose.reference_from_camera.translation;
 
     // Verify camera-frame robot_pose JSON fields and unit-quaternion norm.

@@ -476,6 +476,7 @@ fn frame_inputs(
         Detections {
             detections: ArucoDetections { items },
             subpixel: Default::default(),
+            refined: Default::default(),
             frame_width: camera.width,
             frame_height: camera.height,
             marker_cells: 0,

@@ -164,6 +164,7 @@ fn visual_pose(
             tags,
         },
         covariance: None,
+        corners: Default::default(),
     }
 }
 
@@ -179,6 +180,7 @@ fn invalid_pose(timestamp_ns: u64) -> MultiTagPose {
             ..InnerMultiTagPose::default()
         },
         covariance: None,
+        corners: Default::default(),
     }
 }
 
@@ -649,6 +651,7 @@ fn visual_pose_detailed(
             tags,
         },
         covariance: None,
+        corners: Default::default(),
     }
 }
 

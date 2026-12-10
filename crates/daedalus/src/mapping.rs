@@ -14,8 +14,9 @@
 //! `refined_corners` are the outputs of an ArUco detector (a tracked detector
 //! group or the detector group): they are taken together, the mapper's own detector
 //! runs when none is connected, and `detections` is required when either of the
-//! other two is connected (`rejected` and `refined_corners` may be left out
-//! then, and count as none).
+//! other two is connected (`rejected` may be left out and counts as none;
+//! without `refined_corners` the mapper reads the detections' own refined
+//! corners, else their sub-pixel corners).
 //!
 //! Without a `calibration` the node self-calibrates: the frames feed a
 //! `TagCalibrator` and produce no pose (status `bootstrapping`, reason
@@ -1323,9 +1324,12 @@ fn fill_tags(
     if let Some(rejected) = rejected {
         out.validated.rejected.extend_from_slice(&rejected.items);
     }
+    // The mapper reads one refined corner set per detection: the connected
+    // `refined_corners`, else the detections' own refined, else their
+    // sub-pixel corners (without any, a detection is no sighting).
     out.refined.items.clear();
-    if let Some(refined) = refined {
-        out.refined.items.extend_from_slice(&refined.corners.items);
+    if let (Some(best), _) = detections.best_corners(refined.map(|refined| &refined.corners)) {
+        out.refined.items.extend_from_slice(&best.items);
     }
     Ok(true)
 }

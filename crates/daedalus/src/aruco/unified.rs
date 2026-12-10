@@ -44,8 +44,8 @@ use super::{
 use crate::frames::{StyxFrame, read_frame, styx_frame};
 use crate::support::{OutputPool, fast_fmt, frame_size, node_error};
 use crate::types::{
-    CameraCalibration, CameraExtrinsics, Detections, FrameStamp, KnownTagPoses, MultiTagPose,
-    PyramidPlacement, RefinedCorners, TagPoseSolutions, TagPoses,
+    CameraCalibration, CameraExtrinsics, CornerSource, Detections, FrameStamp, KnownTagPoses,
+    MultiTagPose, PyramidPlacement, RefinedCorners, TagPoseSolutions, TagPoses,
 };
 
 fn draw_config_with_thickness(thickness: u32) -> DrawConfig {
@@ -257,7 +257,9 @@ pub fn tag_overlay(
         .apply(TagOverlayArgs {
             frame: &mut dst,
             detections: &detections.detections,
-            refined_corners: refined_corners.map(|r| &r.corners),
+            refined_corners: refined_corners
+                .map(|r| &r.corners)
+                .or_else(|| detections.refined_corners()),
             poses: poses.map(|p| &p.poses),
             calibration: cal,
         })
@@ -833,6 +835,8 @@ pub fn apriltag_pose(
                         .extend_from_slice(&out.validated.kept.items);
                     dst.subpixel.items.clear();
                     dst.subpixel.items.extend_from_slice(&out.corners.items);
+                    dst.refined.items.clear();
+                    dst.refined.items.extend_from_slice(&out.refined.items);
                     compute_decision_margins(
                         frame_ref,
                         &dst.detections,
@@ -876,6 +880,10 @@ pub fn apriltag_pose(
                     dst.subpixel
                         .items
                         .extend_from_slice(&untracked.kept_subpixel.items);
+                    dst.refined.items.clear();
+                    dst.refined
+                        .items
+                        .extend_from_slice(&untracked.refined.items);
                     compute_decision_margins(
                         frame_ref,
                         &dst.detections,
@@ -1163,6 +1171,7 @@ pub fn apriltag_pose(
                         &mut out.pose,
                     )?;
                     out.covariance = None;
+                    out.corners = CornerSource::Refined;
                     Ok::<(), EidosError>(())
                 },
             )
@@ -1176,6 +1185,7 @@ pub fn apriltag_pose(
                 out.pose.status = cam_status;
                 out.pose.tags.clear();
                 out.covariance = None;
+                out.corners = CornerSource::None;
                 Ok(())
             },
         )?
