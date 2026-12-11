@@ -773,11 +773,7 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
         &mut no_swap_state,
     )
     .expect("no-swap depth");
-    let no_swap_valid = no_swap_depth
-        .inverse_depth
-        .iter()
-        .filter(|&&b| b > 0)
-        .count();
+    let no_swap_valid = no_swap_depth.depth_mm.iter().filter(|&&b| b > 0).count();
 
     let mut auto_state = StereoDepthState::default();
     let (auto_depth, _) = depth_stereo(
@@ -789,7 +785,7 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
         &mut auto_state,
     )
     .expect("auto-swap depth");
-    let auto_valid = auto_depth.inverse_depth.iter().filter(|&&b| b > 0).count();
+    let auto_valid = auto_depth.depth_mm.iter().filter(|&&b| b > 0).count();
 
     let mut raw_320_state = StereoDepthState::default();
     let (raw_320_depth, _) = depth_stereo(
@@ -805,11 +801,7 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
         &mut raw_320_state,
     )
     .expect("raw auto-swap depth fx=320");
-    let raw_320_valid = raw_320_depth
-        .inverse_depth
-        .iter()
-        .filter(|&&b| b > 0)
-        .count();
+    let raw_320_valid = raw_320_depth.depth_mm.iter().filter(|&&b| b > 0).count();
 
     let mut auto_320_state = StereoDepthState::default();
     let cfg_320 = StereoDepthConfig {
@@ -818,13 +810,10 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
     };
     let (auto_320_depth, _) = depth_stereo(&ctx, &left, &right, None, cfg_320, &mut auto_320_state)
         .expect("auto-swap depth fx=320");
-    let auto_320_valid = auto_320_depth
-        .inverse_depth
-        .iter()
-        .filter(|&&b| b > 0)
-        .count();
+    let auto_320_valid = auto_320_depth.depth_mm.iter().filter(|&&b| b > 0).count();
 
-    let smoothness = |inv: &[u8], w: usize, h: usize| -> (f64, f64) {
+    // Depths in millimetres; a jump is a neighbour more than 10 % away.
+    let smoothness = |inv: &[u16], w: usize, h: usize| -> (f64, f64) {
         let mut sum_diff = 0u64;
         let mut jumps = 0u64;
         let mut pairs = 0u64;
@@ -836,7 +825,7 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
                 if a > 0 && b > 0 {
                     let d = (i32::from(a) - i32::from(b)).unsigned_abs();
                     sum_diff += u64::from(d);
-                    if d > 8 {
+                    if u64::from(d) * 10 > u64::from(a.max(b)) {
                         jumps += 1;
                     }
                     pairs += 1;
@@ -856,8 +845,8 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
         auto_320_depth.width as usize,
         auto_320_depth.height as usize,
     );
-    let (raw_mad, raw_jumps) = smoothness(&raw_320_depth.inverse_depth, w, h);
-    let (filt_mad, filt_jumps) = smoothness(&auto_320_depth.inverse_depth, w, h);
+    let (raw_mad, raw_jumps) = smoothness(&raw_320_depth.depth_mm, w, h);
+    let (filt_mad, filt_jumps) = smoothness(&auto_320_depth.depth_mm, w, h);
 
     // Measure warm frame latency (AVG / P50 / P95 / P99 / MAX ms) over 25 frames
     // for both raw SGBM and post-filtered SGBM.
@@ -908,12 +897,20 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
     if let Ok(dump_dir) = std::env::var("EIDOS_USB_STEREO_DUMP_DIR") {
         let _ = std::fs::create_dir_all(&dump_dir);
         let _ = std::fs::write(
-            format!("{dump_dir}/raw_inv.bin"),
-            &raw_320_depth.inverse_depth,
+            format!("{dump_dir}/raw_depth_mm.bin"),
+            raw_320_depth
+                .depth_mm
+                .iter()
+                .flat_map(|d| d.to_le_bytes())
+                .collect::<Vec<u8>>(),
         );
         let _ = std::fs::write(
-            format!("{dump_dir}/filtered_inv.bin"),
-            &auto_320_depth.inverse_depth,
+            format!("{dump_dir}/filtered_depth_mm.bin"),
+            auto_320_depth
+                .depth_mm
+                .iter()
+                .flat_map(|d| d.to_le_bytes())
+                .collect::<Vec<u8>>(),
         );
     }
 

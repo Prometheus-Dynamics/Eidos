@@ -14,8 +14,8 @@
 //! Outputs, all per tick unless noted:
 //! - `timing` (`eidos:dense_timing`): the tick's work and the volume's size.
 //! - `depth` (`eidos:dense_depth`, at most `depth_hz` times a second, after a
-//!   keyframe): inverse depth as 8-bit bytes at half the sweep size, for a
-//!   preview.
+//!   keyframe): depth in millimetres as `u16` at half the sweep size, for a
+//!   preview (0 = no depth).
 //! - `mesh_chunk` (`eidos:dense_mesh_chunks`, only on ticks that have one): the
 //!   submap meshes, in submap-local coordinates. A frozen submap's chunk is
 //!   sent once, when it freezes (`kind` `frozen`, revision 0); the volume's
@@ -444,14 +444,15 @@ pub struct DenseTiming {
     pub wait_ms: f64,
 }
 
-/// The inverse depth of a keyframe, 8 bits, half the sweep size
-/// (`eidos:dense_depth`): near is bright, no depth is 0.
+/// The depth of a keyframe at half the sweep size (`eidos:dense_depth`):
+/// `depth_mm` is millimetres per pixel, row-major, 0 = no depth. A depth over
+/// 65.535 m saturates at 65535.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DenseDepth {
     pub frame: u64,
     pub width: u64,
     pub height: u64,
-    pub inverse_depth: Vec<u8>,
+    pub depth_mm: Vec<u16>,
 }
 
 /// One submap's mesh in submap-local coordinates (an item of
@@ -537,6 +538,10 @@ fn entry(name: &str, value: HostValue) -> (String, HostValue) {
 
 fn bytes(v: &[u8]) -> HostValue {
     HostValue::List(v.iter().map(|&b| HostValue::Int(i64::from(b))).collect())
+}
+
+fn depth_list(v: &[u16]) -> HostValue {
+    HostValue::List(v.iter().map(|&d| HostValue::Int(i64::from(d))).collect())
 }
 
 /// The keyed chunk and transform types carry a `u64` as an int: the epoch is
@@ -691,7 +696,7 @@ impl DenseDepth {
             entry("frame", HostValue::Int(self.frame as i64)),
             entry("width", HostValue::Int(self.width as i64)),
             entry("height", HostValue::Int(self.height as i64)),
-            entry("inverse_depth", bytes(&self.inverse_depth)),
+            entry("depth_mm", depth_list(&self.depth_mm)),
         ])
     }
 }
@@ -985,6 +990,12 @@ struct SubmapPose {
 
 /// The fusion weights of a keyframe's depth: `(M / depth)^2` capped at 1,
 /// normalized to a mean of 1 over the valid pixels (`depth_weight_m` 0: none).
+/// A depth in metres as millimetres for `eidos:dense_depth`: rounded, at least
+/// 1 (0 is no depth), saturating at 65535 (65.535 m).
+pub(crate) fn depth_to_mm(depth_m: f32) -> u16 {
+    (depth_m * 1000.0).round().clamp(1.0, 65535.0) as u16
+}
+
 fn fusion_weights(map: &DepthMap, width: usize, height: usize, m: f64, out: &mut Vec<f32>) {
     out.clear();
     out.resize(width * height, 0.0);
@@ -2103,18 +2114,13 @@ impl DenseMapper {
     }
 
     /// The preview of the last keyframe, if one is ready: its frame and its
-    /// inverse depth at half the sweep size, encoded over `[min_depth_m, max_depth_m]`
-    /// to match `eidos:export.depth_json`.
-    pub fn take_preview(&mut self, out: &mut Vec<u8>) -> Option<(u64, usize, usize)> {
+    /// depth in millimetres at half the sweep size (0 = no depth).
+    pub fn take_preview(&mut self, out: &mut Vec<u16>) -> Option<(u64, usize, usize)> {
         let map = self.preview.take()?;
         let mw = map.width();
         let (w, h) = (mw / 2, map.height() / 2);
         out.clear();
         out.resize(w * h, 0);
-        let min_depth = (self.config.min_depth_m as f32).max(0.05);
-        let max_depth = (self.config.max_depth_m as f32).max(min_depth + 0.05);
-        let (far, near) = (1.0 / max_depth, 1.0 / min_depth);
-        let inv_span = 1.0 / (near - far);
         for y in 0..h {
             let row0 = (2 * y) * mw;
             let row1 = row0 + mw;
@@ -2135,9 +2141,7 @@ impl DenseMapper {
                     }
                 }
                 if count > 0 {
-                    let mean_d = sum / count as f32;
-                    let t = ((1.0 / mean_d - far) * inv_span).clamp(0.0, 1.0);
-                    out[y * w + x] = (1.0 + 254.0 * t).round() as u8;
+                    out[y * w + x] = depth_to_mm(sum / count as f32);
                 }
             }
         }
@@ -2271,7 +2275,7 @@ pub struct DenseState {
     depths: OutputPool<DenseDepth>,
     timings: OutputPool<DenseTiming>,
     statuses: OutputPool<DenseStatus>,
-    preview: Vec<u8>,
+    preview: Vec<u16>,
 }
 
 /// The epoch's first value: the start time, masked to 63 bits.
@@ -2488,8 +2492,8 @@ fn dense_map_tick_with_level1<'a>(
                 out.frame = preview_frame;
                 out.width = w as u64;
                 out.height = h as u64;
-                out.inverse_depth.clear();
-                out.inverse_depth.extend_from_slice(&state.preview);
+                out.depth_mm.clear();
+                out.depth_mm.extend_from_slice(&state.preview);
                 Ok::<(), Fault>(())
             },
         )?;

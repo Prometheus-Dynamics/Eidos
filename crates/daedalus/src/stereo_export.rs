@@ -4,7 +4,7 @@
 //!
 //! - [`depth_stereo`] (`eidos:depth.stereo`): wraps [`eidos_depth::StereoBm`]
 //!   and [`eidos_depth::StereoSgbm`] over a rectified stereo pair (`left`,
-//!   `right` `styx:frame`s), writing inverse depth into a pooled
+//!   `right` `styx:frame`s), writing depth in millimetres into a pooled
 //!   [`DenseDepth`] (`eidos:dense_depth`, the same hand-off type as
 //!   `eidos:dense.map`) and an optional colorized RG24 depth preview frame
 //!   from a pooled [`FramePool`]. Zero per-frame heap allocations once warm.
@@ -33,7 +33,7 @@ use eidos_frame::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::dense::DenseDepth;
+use crate::dense::{DenseDepth, depth_to_mm};
 use crate::frames::{StyxFrame, read_frame, styx_frame};
 use crate::mapping::{MapDelta, MapPose, MapSnapshot};
 use crate::support::{OutputPool, fast_fmt, node_error};
@@ -180,11 +180,40 @@ const DEPTH_COLORMAP_LUT: [[u8; 3]; 256] = {
     lut
 };
 
-/// Maps normalized inverse depth `t` in `[0, 1]` (`0` = far, `1` = near) to an
-/// RGB8 color (blue far -> cyan -> green -> yellow -> red near).
+/// Maps a colour index (`0` = no depth, `1..=255` = far..near) to an RGB8
+/// color (blue far -> cyan -> green -> yellow -> red near).
 #[inline]
-fn depth_colormap_rgb(byte: u8) -> [u8; 3] {
-    DEPTH_COLORMAP_LUT[usize::from(byte)]
+fn depth_colormap_rgb(index: u8) -> [u8; 3] {
+    DEPTH_COLORMAP_LUT[usize::from(index)]
+}
+
+/// The colour scale of a depth map over `[min_m, max_m]`: inverse depth is
+/// normalized between the bounds, so the near end is bright.
+#[derive(Clone, Copy, Debug)]
+struct DepthScale {
+    far: f64,
+    span: f64,
+}
+
+impl DepthScale {
+    fn new(min_m: f64, max_m: f64) -> Self {
+        let (far, near) = (1.0 / max_m, 1.0 / min_m);
+        Self {
+            far,
+            span: near - far,
+        }
+    }
+
+    /// The colour index (`1..=255`) of a depth in millimetres, `0` for no depth.
+    #[inline]
+    fn index(self, depth_mm: u16) -> u8 {
+        if depth_mm == 0 {
+            return 0;
+        }
+        let inv_z = 1000.0 / f64::from(depth_mm);
+        let t = ((inv_z - self.far) / self.span).clamp(0.0, 1.0);
+        (1.0 + 254.0 * t).round() as u8
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -338,7 +367,7 @@ pub struct StereoDepthConfig {
         min = 0.05,
         max = 50.0,
         step = 0.05,
-        description = "Near depth bound in metres encoded as 255 in inverse depth.",
+        description = "Near depth bound in metres: the near limit of the valid depth range.",
         label = "Min depth",
         unit = "m",
         group = "Range",
@@ -350,7 +379,7 @@ pub struct StereoDepthConfig {
         min = 0.2,
         max = 100.0,
         step = 0.1,
-        description = "Far depth bound in metres encoded as 1 in inverse depth.",
+        description = "Far depth bound in metres: the far limit of the valid depth range.",
         label = "Max depth",
         unit = "m",
         group = "Range",
@@ -1077,11 +1106,11 @@ impl StereoDepthState {
 }
 
 /// Computes dense stereo depth from a rectified stereo pair (`left`, `right`)
-/// using [`StereoSgbm`] or [`StereoBm`], outputting inverse depth as
+/// using [`StereoSgbm`] or [`StereoBm`], outputting depth in millimetres as
 /// `eidos:dense_depth` and an optional colorized RGB24 depth preview frame.
 #[node(
     id = "eidos:depth.stereo",
-    summary = "Rectified stereo depth estimation (StereoSGBM / StereoBM) producing inverse depth and optional colorized preview",
+    summary = "Rectified stereo depth estimation (StereoSGBM / StereoBM) producing depth in millimetres and optional colorized preview",
     inputs("left", "right", "camera", config = StereoDepthConfig),
     outputs("depth", "preview"),
     metrics(stereo_ns = "ns", valid_pixels = "count", eyes_swapped = "count"),
@@ -1237,7 +1266,6 @@ pub fn depth_stereo(
     let min_d = config.min_depth_m.max(0.05) as f32;
     let max_d = (config.max_depth_m as f32).max(min_d + 0.05);
     let (near, far) = (1.0f32 / min_d, 1.0f32 / max_d);
-    let inv_span = 254.0f32 / (near - far);
     // `z = fx * baseline / (d16 / 16) => 1/z = d16 / (16 * fx * baseline)`
     let inv_fx_b_scale = 1.0f32 / ((DISP_SCALE as f64) * fx * baseline) as f32;
 
@@ -1256,13 +1284,13 @@ pub fn depth_stereo(
             out.frame = frame_id;
             out.width = w as u64;
             out.height = h as u64;
-            out.inverse_depth.clear();
-            out.inverse_depth.resize(w * h, 0);
-            for (dst, &d16) in out.inverse_depth.iter_mut().zip(disp.iter()) {
+            out.depth_mm.clear();
+            out.depth_mm.resize(w * h, 0);
+            for (dst, &d16) in out.depth_mm.iter_mut().zip(disp.iter()) {
                 if i32::from(d16) > invalid_thresh {
                     let inv_z = f32::from(d16) * inv_fx_b_scale;
                     if inv_z >= far && inv_z <= near {
-                        *dst = (1.0 + (inv_z - far) * inv_span).clamp(1.0, 255.0) as u8;
+                        *dst = depth_to_mm(1.0 / inv_z);
                         valid_pixels += 1;
                     }
                 }
@@ -1307,11 +1335,12 @@ pub fn depth_stereo(
                 reason: "stereo depth preview missing plane 0",
             })?;
             let stride = plane.stride;
+            let scale = DepthScale::new(f64::from(min_d), f64::from(max_d));
             for y in 0..h {
-                let src_row = &depth.inverse_depth[y * w..(y + 1) * w];
+                let src_row = &depth.depth_mm[y * w..(y + 1) * w];
                 let dst_row = &mut plane.data[y * stride..y * stride + w * 3];
-                for (x, &byte) in src_row.iter().enumerate() {
-                    let rgb = depth_colormap_rgb(byte);
+                for (x, &mm) in src_row.iter().enumerate() {
+                    let rgb = depth_colormap_rgb(scale.index(mm));
                     let off = x * 3;
                     dst_row[off] = rgb[0];
                     dst_row[off + 1] = rgb[1];
@@ -1575,7 +1604,7 @@ pub struct DepthJsonConfig {
         min = 0.05,
         max = 50.0,
         step = 0.05,
-        description = "Near depth bound in metres matching the inverse_depth encoding (0.8 m for dense.map, min_depth_m for depth.stereo).",
+        description = "Near colour bound in metres: depths at or nearer than this take the near end of the colour map (0.8 m for dense.map, min_depth_m for depth.stereo).",
         label = "Min depth",
         unit = "m",
         group = "Range",
@@ -1587,7 +1616,7 @@ pub struct DepthJsonConfig {
         min = 0.2,
         max = 100.0,
         step = 0.1,
-        description = "Far depth bound in metres matching the inverse_depth encoding.",
+        description = "Far colour bound in metres: depths at or beyond this take the far end of the colour map.",
         label = "Max depth",
         unit = "m",
         group = "Range",
@@ -1629,36 +1658,45 @@ impl Default for DepthJsonConfig {
     }
 }
 
-/// Target maximum dimension of the compact 2D inverse-depth overlay grid in
-/// `eidos:export.depth_json` (e.g. `200×150` = 30,000 u8 bytes -> 40,000 base64
-/// chars, comfortably under Orion's 64 KiB IPC frame limit while leaving ~20 KiB
-/// for backward-compatible `points`).
-const DEPTH_GRID_MAX_DIM: usize = 200;
+/// Target maximum dimension of the compact 2D depth overlay grid in
+/// `eidos:export.depth_json`. Each cell is a `u16` (millimetres, 2 bytes), so a
+/// `144×108` grid is 31,104 bytes -> 41,472 base64 chars, the same budget as the
+/// former 200×150 8-bit grid (40,000 chars) under Orion's 64 KiB IPC limit. A
+/// 200×150 `u16` grid would be 80,000 base64 chars on its own.
+const DEPTH_GRID_MAX_DIM: usize = 144;
 
 /// Hard JSON byte ceiling so `eidos:export.depth_json` stays comfortably under
-/// Orion's 64 KiB IPC frame limit even when the `200×150` `grid_b64` is included.
+/// Orion's 64 KiB IPC frame limit even when the `grid_b64` is included.
 const DEPTH_JSON_MAX_BYTES: usize = 60 * 1024;
 
-/// Maximum inverse-depth deviation from a cell's median allowed into the
-/// downsampled cell average; wider jumps are depth discontinuities whose
-/// arithmetic average would create mid-air "flying pixels" when unprojected.
-const DEPTH_GRID_INLIER_DELTA: u8 = 12;
+/// Largest deviation, in percent of the reference depth, a sample may have from
+/// its cell's nearer surface and still be averaged with it. A wider jump is a
+/// depth discontinuity, whose arithmetic average would create mid-air "flying
+/// pixels" when unprojected. Relative, so a far surface tolerates the same
+/// relative spread as a near one.
+const DEPTH_GRID_INLIER_PERCENT: u32 = 10;
 
-/// Combines valid (`1..=255`) inverse-depth samples inside one downsampling cell
-/// without averaging across foreground/background depth discontinuities.
+/// Whether `value` lies within the inlier tolerance of `reference` (millimetres).
 #[inline]
-fn reduce_depth_cell(vals: &mut [u8], n: usize) -> u8 {
+fn depth_inlier(value: u16, reference: u16) -> bool {
+    u32::from(value.abs_diff(reference)) * 100 <= u32::from(reference) * DEPTH_GRID_INLIER_PERCENT
+}
+
+/// Combines valid (`1..`, millimetres) depth samples inside one downsampling
+/// cell without averaging across foreground/background depth discontinuities.
+#[inline]
+fn reduce_depth_cell(vals: &mut [u16], n: usize) -> u16 {
     match n {
         0 => 0,
         1 => vals[0],
         2 => {
-            let (a, b) = (vals[0], vals[1]);
-            if a.abs_diff(b) <= DEPTH_GRID_INLIER_DELTA {
-                (u16::from(a) + u16::from(b)).div_ceil(2) as u8
+            let (near, far) = (vals[0].min(vals[1]), vals[0].max(vals[1]));
+            if depth_inlier(far, near) {
+                (u32::from(near) + u32::from(far)).div_ceil(2) as u16
             } else {
                 // Depth discontinuity: keep the nearer (foreground) surface to
                 // avoid generating a mid-air flying pixel.
-                a.max(b)
+                near
             }
         }
         _ => {
@@ -1672,34 +1710,34 @@ fn reduce_depth_cell(vals: &mut [u8], n: usize) -> u8 {
                 }
                 vals[j] = key;
             }
-            // Upper median (`n / 2`) picks the foreground cluster on an even
+            // Lower median (`(n - 1) / 2`) picks the nearer cluster on an even
             // 50/50 split instead of blending across the discontinuity.
-            let median = vals[n / 2];
+            let median = vals[(n - 1) / 2];
             let mut sum = 0u32;
             let mut count = 0u32;
             for &v in &vals[..n] {
-                if v.abs_diff(median) <= DEPTH_GRID_INLIER_DELTA {
+                if depth_inlier(v, median) {
                     sum += u32::from(v);
                     count += 1;
                 }
             }
-            ((sum + count / 2) / count).clamp(1, 255) as u8
+            ((sum + count / 2) / count).clamp(1, 65535) as u16
         }
     }
 }
 
-/// Downsamples `inverse_depth` (`w × h`, `0` = invalid, `1..=255` = far..near)
-/// into a compact aspect-preserving grid (`<= 200×200`) stored in `grid_buf`,
-/// using bilateral-safe median-consistent averaging to prevent flying pixels
-/// across depth discontinuities.
+/// Downsamples `depth_mm` (`w × h`, `0` = no depth, else millimetres) into a
+/// compact aspect-preserving grid (`<= DEPTH_GRID_MAX_DIM` on each side) stored
+/// in `grid_buf`, using bilateral-safe median-consistent averaging to prevent
+/// flying pixels across depth discontinuities.
 /// Returns `(grid_w, grid_h, total_valid_pixels)`.
 fn downsample_depth_grid(
-    inverse_depth: &[u8],
+    depth_mm: &[u16],
     w: usize,
     h: usize,
-    grid_buf: &mut [u8; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM],
+    grid_buf: &mut [u16; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM],
 ) -> (usize, usize, usize) {
-    if w == 0 || h == 0 || inverse_depth.len() < w * h {
+    if w == 0 || h == 0 || depth_mm.len() < w * h {
         return (0, 0, 0);
     }
     let (grid_w, grid_h) = if w >= h {
@@ -1714,13 +1752,13 @@ fn downsample_depth_grid(
 
     if grid_w == w && grid_h == h {
         let len = w * h;
-        grid_buf[..len].copy_from_slice(&inverse_depth[..len]);
-        let total_valid = inverse_depth[..len].iter().filter(|&&v| v > 0).count();
+        grid_buf[..len].copy_from_slice(&depth_mm[..len]);
+        let total_valid = depth_mm[..len].iter().filter(|&&v| v > 0).count();
         return (grid_w, grid_h, total_valid);
     }
 
     let mut total_valid = 0usize;
-    let mut samples = [0u8; 64];
+    let mut samples = [0u16; 64];
     for gy in 0..grid_h {
         let sy0 = gy * h / grid_h;
         let sy1 = ((gy + 1) * h / grid_h).max(sy0 + 1).min(h);
@@ -1732,7 +1770,7 @@ fn downsample_depth_grid(
             let mut n = 0usize;
             if step_x == 1 && step_y == 1 {
                 for sy in sy0..sy1 {
-                    let row = &inverse_depth[sy * w..sy * w + w];
+                    let row = &depth_mm[sy * w..sy * w + w];
                     for &v in &row[sx0..sx1] {
                         if v > 0 {
                             samples[n] = v;
@@ -1743,7 +1781,7 @@ fn downsample_depth_grid(
                 total_valid += n;
             } else {
                 for sy in sy0..sy1 {
-                    let row = &inverse_depth[sy * w..sy * w + w];
+                    let row = &depth_mm[sy * w..sy * w + w];
                     let sample_row = (sy - sy0).is_multiple_of(step_y);
                     for (dx, &v) in row[sx0..sx1].iter().enumerate() {
                         if v > 0 {
@@ -1835,8 +1873,9 @@ fn resolve_depth_intrinsics(
 }
 
 /// Unprojects a [`DenseDepth`] (`eidos:dense_depth`) into a compact colored 3D
-/// point cloud + 2D inverse-depth overlay grid JSON string for stock `daedalusd`
-/// IPC streaming.
+/// point cloud + 2D depth overlay grid JSON string for stock `daedalusd` IPC
+/// streaming. `grid_b64` is the grid's `u16` little-endian millimetres (0 = no
+/// depth), base64 encoded; `points` are `[x, y, z, r, g, b]`-style rows in metres.
 pub fn format_depth_json(
     depth: &DenseDepth,
     camera: Option<&CameraCalibration>,
@@ -1858,9 +1897,9 @@ pub fn format_depth_json(
         None
     };
 
-    let mut grid_buf = [0u8; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM];
-    let (grid_w, grid_h, total_valid) =
-        downsample_depth_grid(&depth.inverse_depth, w, h, &mut grid_buf);
+    let scale = DepthScale::new(min_m, max_m);
+    let mut grid_buf = [0u16; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM];
+    let (grid_w, grid_h, total_valid) = downsample_depth_grid(&depth.depth_mm, w, h, &mut grid_buf);
     let grid_len = grid_w * grid_h;
     let grid_b64_len = grid_len.div_ceil(3) * 4;
 
@@ -1920,16 +1959,17 @@ pub fn format_depth_json(
     push_u64(&mut out, grid_h as u64);
     out.push_str(",\"grid_b64\":\"");
     if grid_len > 0 {
-        encode_base64_into(&grid_buf[..grid_len], &mut out);
+        let mut grid_bytes = Vec::with_capacity(grid_len * 2);
+        for mm in &grid_buf[..grid_len] {
+            grid_bytes.extend_from_slice(&mm.to_le_bytes());
+        }
+        encode_base64_into(&grid_bytes, &mut out);
     }
     out.push_str("\",\"points\":[");
 
-    if w > 0 && h > 0 && depth.inverse_depth.len() >= w * h && total_valid > 0 {
+    if w > 0 && h > 0 && depth.depth_mm.len() >= w * h && total_valid > 0 {
         let inv_fx = 1.0 / fx;
         let inv_fy = 1.0 / fy;
-        let far = 1.0 / max_m;
-        let near = 1.0 / min_m;
-        let span = near - far;
 
         // Dynamically bound emitted 3D points so `grid_b64` + `points` always
         // span the full frame evenly and stay strictly under `DEPTH_JSON_MAX_BYTES`.
@@ -1946,22 +1986,17 @@ pub fn format_depth_json(
 
         let mut emitted = 0usize;
         'rows: for y in (0..h).step_by(stride) {
-            let row = &depth.inverse_depth[y * w..(y + 1) * w];
+            let row = &depth.depth_mm[y * w..(y + 1) * w];
             let yn = (y as f64 - cy) * inv_fy;
             for x in (0..w).step_by(stride) {
-                let byte = row[x];
-                if byte == 0 {
+                let mm = row[x];
+                if mm == 0 {
                     continue;
                 }
                 if out.len() + 64 >= DEPTH_JSON_MAX_BYTES {
                     break 'rows;
                 }
-                let t = (f64::from(byte) - 1.0) / 254.0;
-                let inv_z = far + t * span;
-                if inv_z <= 0.0 {
-                    continue;
-                }
-                let zc = 1.0 / inv_z;
+                let zc = f64::from(mm) / 1000.0;
                 let xc = (x as f64 - cx) * inv_fx * zc;
                 let yc = yn * zc;
                 let p = match world_xform {
@@ -1979,7 +2014,7 @@ pub fn format_depth_json(
                         z: zc,
                     },
                 };
-                let [r, g, b] = depth_colormap_rgb(byte);
+                let [r, g, b] = depth_colormap_rgb(scale.index(mm));
                 if emitted > 0 {
                     out.push(',');
                 }
@@ -2427,8 +2462,8 @@ mod tests {
         let (depth, preview) =
             depth_stereo(&ctx, &left, &right, None, cfg, &mut state).expect("stereo");
         assert_eq!((depth.width, depth.height), (160, 120));
-        assert_eq!(depth.inverse_depth.len(), 160 * 120);
-        let valid = depth.inverse_depth.iter().filter(|&&b| b > 0).count();
+        assert_eq!(depth.depth_mm.len(), 160 * 120);
+        let valid = depth.depth_mm.iter().filter(|&&b| b > 0).count();
         assert!(valid > 1000, "expected valid stereo pixels, got {valid}");
         assert!(preview.is_some(), "expected RG24 depth preview frame");
 
@@ -2449,10 +2484,10 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&dj).expect("valid depth json");
         assert_eq!(parsed["width"], 160);
         assert_eq!(parsed["height"], 120);
-        assert_eq!(parsed["grid_w"], 160);
-        assert_eq!(parsed["grid_h"], 120);
+        assert_eq!(parsed["grid_w"], 144);
+        assert_eq!(parsed["grid_h"], 108);
         let grid_b64 = parsed["grid_b64"].as_str().expect("grid_b64 string");
-        assert_eq!(grid_b64.len(), 25600);
+        assert_eq!(grid_b64.len(), 41472);
         let pts = parsed["points"].as_array().expect("points array");
         assert!(!pts.is_empty() && pts.len() <= 512);
         let zs: Vec<f64> = pts.iter().map(|p| p[2].as_f64().unwrap()).collect();
@@ -2493,7 +2528,7 @@ mod tests {
             &mut no_swap_state,
         )
         .expect("no-swap stereo");
-        let bad_valid = bad_depth.inverse_depth.iter().filter(|&&b| b > 0).count();
+        let bad_valid = bad_depth.depth_mm.iter().filter(|&&b| b > 0).count();
 
         // With default auto_swap_eyes = true, eye order is automatically flipped.
         let mut auto_state = StereoDepthState::default();
@@ -2506,7 +2541,7 @@ mod tests {
             &mut auto_state,
         )
         .expect("auto-swap stereo");
-        let good_valid = good_depth.inverse_depth.iter().filter(|&&b| b > 0).count();
+        let good_valid = good_depth.depth_mm.iter().filter(|&&b| b > 0).count();
         assert_eq!(auto_state.eye_order_locked, Some(true));
         assert!(
             good_valid > 10_000 && good_valid > bad_valid * 5,
@@ -2532,30 +2567,30 @@ mod tests {
         }
 
         // Dense 640x480 depth map stays strictly under Orion's 60 KiB JSON budget
-        // even with full 200x150 base64 grid (40,000 chars) and max_points = 4096.
-        let mut inv = vec![128u8; 640 * 480];
+        // even with the full 144x108 base64 grid (41,472 chars) and max_points = 4096.
+        let mut mm = vec![2000u16; 640 * 480];
         // Mark top-left 10x10 corner invalid (0) to verify zero preservation.
         for y in 0..10 {
             for x in 0..10 {
-                inv[y * 640 + x] = 0;
+                mm[y * 640 + x] = 0;
             }
         }
         let dense = DenseDepth {
             frame: 7,
             width: 640,
             height: 480,
-            inverse_depth: inv,
+            depth_mm: mm,
         };
         let default_json = format_depth_json(&dense, None, None, DepthJsonConfig::default());
         assert!(
             default_json.len() <= DEPTH_JSON_MAX_BYTES,
-            "default 200x150 depth_json must stay <= 60 KiB, got {} bytes",
+            "default 144x108 depth_json must stay <= 60 KiB, got {} bytes",
             default_json.len()
         );
         let parsed: serde_json::Value =
             serde_json::from_str(&default_json).expect("valid default depth json");
-        assert_eq!(parsed["grid_w"], 200);
-        assert_eq!(parsed["grid_h"], 150);
+        assert_eq!(parsed["grid_w"], 144);
+        assert_eq!(parsed["grid_h"], 108);
         assert_eq!(parsed["fx"].as_f64(), Some(600.0));
         assert_eq!(parsed["fy"].as_f64(), Some(600.0));
         assert_eq!(parsed["cx"].as_f64(), Some(320.0));
@@ -2565,7 +2600,7 @@ mod tests {
             "world_from_cam should be omitted when pose is None"
         );
         let b64 = parsed["grid_b64"].as_str().expect("grid_b64");
-        assert_eq!(b64.len(), 40000);
+        assert_eq!(b64.len(), 41472);
         // Cell (0,0) covers x=0..3, y=0..3 which is all 0 -> first byte is 0 -> starts with 'A'.
         assert!(
             b64.starts_with('A'),
@@ -2588,7 +2623,7 @@ mod tests {
         let capped_json = format_depth_json(&dense, None, None, huge_cfg);
         assert!(
             capped_json.len() <= DEPTH_JSON_MAX_BYTES,
-            "capped 200x150 depth_json exceeded 60 KiB: {} bytes",
+            "capped 144x108 depth_json exceeded 60 KiB: {} bytes",
             capped_json.len()
         );
         let _: serde_json::Value =
@@ -2601,7 +2636,7 @@ mod tests {
             frame: 9,
             width: 320,
             height: 240,
-            inverse_depth: vec![128u8; 320 * 240],
+            depth_mm: vec![2000u16; 320 * 240],
         };
         // Calibration authored at 640x480 must scale by 0.5x to match 320x240 depth.
         let cam = CameraCalibration {
@@ -2668,8 +2703,8 @@ mod tests {
             },
         );
         let parsed: serde_json::Value = serde_json::from_str(&js).expect("valid depth json");
-        assert_eq!(parsed["grid_w"], 200);
-        assert_eq!(parsed["grid_h"], 150);
+        assert_eq!(parsed["grid_w"], 144);
+        assert_eq!(parsed["grid_h"], 108);
         assert_eq!(parsed["fx"].as_f64(), Some(320.0));
         assert_eq!(parsed["fy"].as_f64(), Some(310.0));
         assert_eq!(parsed["cx"].as_f64(), Some(155.0));
@@ -2696,8 +2731,8 @@ mod tests {
         let fy = parsed["fy"].as_f64().unwrap();
         let cx = parsed["cx"].as_f64().unwrap();
         let cy = parsed["cy"].as_f64().unwrap();
-        let inv_z = (1.0 / 6.0) + ((128.0 - 1.0) / 254.0) * (1.0 / 0.2 - 1.0 / 6.0);
-        let zc = 1.0 / inv_z;
+        // Every pixel is 2000 mm deep.
+        let zc = 2.0;
         let xc = (0.0 - cx) / fx * zc;
         let yc = (0.0 - cy) / fy * zc;
         let wx = mat[0] * xc + mat[1] * yc + mat[2] * zc + mat[3];
@@ -2725,37 +2760,37 @@ mod tests {
     #[test]
     fn downsample_depth_grid_prevents_flying_pixels_and_smooths_continuous_surfaces() {
         let (w, h) = (320usize, 240usize);
-        let mut inv = vec![40u8; w * h];
+        let mut mm = vec![8000u16; w * h];
         // Sharp vertical foreground/background boundary at x = 159 (straddles a 2-pixel cell
-        // when downsampling 320 -> 200) and sharp horizontal boundary at y = 119.
+        // when downsampling 320 -> 144) and sharp horizontal boundary at y = 119.
         for y in 0..119 {
             for x in 0..159 {
-                inv[y * w + x] = 200;
+                mm[y * w + x] = 2000;
             }
         }
-        let mut grid_buf = [0u8; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM];
-        let (gw, gh, valid) = downsample_depth_grid(&inv, w, h, &mut grid_buf);
-        assert_eq!((gw, gh), (200, 150));
+        let mut grid_buf = [0u16; DEPTH_GRID_MAX_DIM * DEPTH_GRID_MAX_DIM];
+        let (gw, gh, valid) = downsample_depth_grid(&mm, w, h, &mut grid_buf);
+        assert_eq!((gw, gh), (144, 108));
         assert_eq!(valid, w * h);
         for &v in &grid_buf[..gw * gh] {
             assert!(
-                v == 40 || v == 200,
-                "flying pixel detected across sharp depth edge: got {v} (expected 40 or 200)"
+                v == 2000 || v == 8000,
+                "flying pixel detected across sharp depth edge: got {v} (expected 2000 or 8000)"
             );
         }
 
-        // On a smooth continuous surface within +-12, samples average cleanly.
-        let mut smooth = vec![120u8; w * h];
+        // On a smooth continuous surface within the 10 % tolerance, samples average cleanly.
+        let mut smooth = vec![5000u16; w * h];
         for y in 0..h {
             for x in 0..w {
-                smooth[y * w + x] = 120 + ((x + y) % 5) as u8; // 120..=124
+                smooth[y * w + x] = 5000 + ((x + y) % 5) as u16; // 5000..=5004
             }
         }
         let (gw2, gh2, _) = downsample_depth_grid(&smooth, w, h, &mut grid_buf);
-        assert_eq!((gw2, gh2), (200, 150));
+        assert_eq!((gw2, gh2), (144, 108));
         for &v in &grid_buf[..gw2 * gh2] {
             assert!(
-                (120..=124).contains(&v),
+                (5000..=5004).contains(&v),
                 "smooth surface value out of range: {v}"
             );
         }

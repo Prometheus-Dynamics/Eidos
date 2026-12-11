@@ -1031,7 +1031,7 @@ fn add_dense(checked: &mut Checked) {
             frame: 3,
             width: 4,
             height: 2,
-            inverse_depth: vec![0, 1, 2, 3, 250, 251, 252, 255],
+            depth_mm: vec![0, 1, 2, 3, 2000, 2001, 65535, 1200],
         },
     ]);
     checked.add(&[

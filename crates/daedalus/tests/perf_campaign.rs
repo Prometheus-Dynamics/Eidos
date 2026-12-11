@@ -242,7 +242,7 @@ fn bench_perf_campaign_all() {
             let t2 = Instant::now();
             let js = format_depth_json(&d, None, None, dj_cfg);
             let t3 = Instant::now();
-            valid_px = d.inverse_depth.iter().filter(|&&b| b > 0).count();
+            valid_px = d.depth_mm.iter().filter(|&&b| b > 0).count();
             json_bytes = js.len();
             split_ms.push((t1 - t0).as_secs_f64() * 1e3);
             depth_ms.push((t2 - t1).as_secs_f64() * 1e3);

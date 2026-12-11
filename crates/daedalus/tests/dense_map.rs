@@ -264,7 +264,7 @@ fn node_graph_run(steps: Option<u32>) {
             meshes += 1;
         }
         if let Some(depth) = host.host().take::<DenseDepth>("depth").expect("take depth") {
-            assert_eq!(depth.inverse_depth.len() as u64, depth.width * depth.height);
+            assert_eq!(depth.depth_mm.len() as u64, depth.width * depth.height);
             depths += 1;
         }
         index += 1;

@@ -960,20 +960,20 @@ impl Part for DenseTiming {
 
 impl Part for DenseDepth {
     fn size(&self) -> usize {
-        3 * 8 + self.inverse_depth.wire_len()
+        3 * 8 + self.depth_mm.wire_len()
     }
     fn put(&self, w: &mut Writer<'_>) {
         w.write(&self.frame);
         w.write(&self.width);
         w.write(&self.height);
-        w.write(&self.inverse_depth);
+        w.write(&self.depth_mm);
     }
     fn take(r: &mut Reader<'_>) -> Option<Self> {
         Some(Self {
             frame: r.read()?,
             width: r.read()?,
             height: r.read()?,
-            inverse_depth: r.read()?,
+            depth_mm: r.read()?,
         })
     }
 }
@@ -1289,7 +1289,7 @@ pub(crate) const DENSE_DEPTH_EXPR: TypeExpr = TypeExpr::Struct(&[
     field_def!("frame", U64_TYPE),
     field_def!("width", U64_TYPE),
     field_def!("height", U64_TYPE),
-    field_def!("inverse_depth", BYTES),
+    field_def!("depth_mm", TypeExpr::List(&U16_TYPE)),
 ]);
 const DENSE_CHUNK: TypeExpr = TypeExpr::Struct(&[
     field_def!("submap", U64_TYPE),
