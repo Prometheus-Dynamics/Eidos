@@ -47,6 +47,7 @@ pub mod ids;
 pub mod lemnos_npu;
 pub mod localization;
 pub mod mapping;
+pub mod mesh_export;
 pub mod ml;
 pub mod palette;
 #[cfg(feature = "dylib")]
@@ -105,6 +106,7 @@ pub const STATIC_NODES: &[&NodeRecord] = &[
     &calibration::CALIBRATION_CAMERA_NODE,
     &stereo_export::DEPTH_STEREO_NODE,
     &stereo_export::MAP_JSON_NODE,
+    &mesh_export::MESH_JSON_NODE,
     &stereo_export::DEPTH_JSON_NODE,
     &stereo_export::SPLIT_SBS_NODE,
     &localization::IMU_FUSE_NODE,
@@ -236,6 +238,7 @@ impl_config_typed! {
     sim3::Sim3SolveConfig => "eidos:sim3.solve_config",
     stereo_export::StereoDepthConfig => "eidos:depth.stereo_config",
     stereo_export::MapJsonConfig => "eidos:export.map_json_config",
+    mesh_export::MeshJsonConfig => "eidos:export.mesh_json_config",
     stereo_export::DepthJsonConfig => "eidos:export.depth_json_config",
     stereo_export::SplitSbsConfig => "eidos:stereo.split_sbs_config",
     localization::ImuFuseConfig => "eidos:localization.imu_fuse_config",

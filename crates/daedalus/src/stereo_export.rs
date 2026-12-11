@@ -1371,7 +1371,7 @@ impl Default for MapJsonConfig {
     }
 }
 
-fn write_se3_fields(out: &mut String, se3: &Se3Transform) {
+pub(crate) fn write_se3_fields(out: &mut String, se3: &Se3Transform) {
     let q = se3_quaternion(se3);
     out.push_str("\"translation\":[");
     fast_fmt::push_f64_fixed(out, se3.translation.x, 4);

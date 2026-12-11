@@ -953,3 +953,54 @@ fn real_usb_stereo_auto_swap_and_sgbm_quality() {
     );
     assert!(dj.len() <= 60 * 1024);
 }
+
+/// `eidos:export.mesh_json` in a graph with no config set: a chunk fed to
+/// `mesh_chunk` comes out as one JSON part on the defaults.
+#[test]
+fn mesh_json_runs_in_a_graph_with_no_config_set() {
+    use eidos_daedalus::dense::{DenseChunk, DenseMeshChunks};
+    let _exclusive = exclusive();
+    let registry = registry();
+    let mut b = TestGraph::new();
+    b.host_input_typed::<DenseMeshChunks>("mesh", false);
+    b.add_node(ids::MESH_JSON, "node");
+    b.from_host("mesh", "node", "mesh_chunk");
+    b.to_host("node", "json", "json");
+    let mut host = compile(&registry, b.build());
+    let triangle = DenseChunk {
+        submap: 4,
+        revision: 0,
+        kind: "frozen",
+        vertices: 3,
+        triangles: 1,
+        positions: [[0.0f32, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]]
+            .iter()
+            .flatten()
+            .flat_map(|c| c.to_le_bytes())
+            .collect(),
+        indices: [0u32, 1, 2].iter().flat_map(|i| i.to_le_bytes()).collect(),
+        ..DenseChunk::default()
+    };
+    host.host()
+        .feed_typed(
+            "mesh",
+            Arc::new(DenseMeshChunks {
+                frame: 1,
+                t_ns: 0,
+                epoch: 3,
+                chunks: vec![triangle],
+            }),
+        )
+        .expect("feed mesh");
+    let report = host.step().expect("step");
+    assert_eq!(report.faults, 0, "mesh_json graph faulted: {report:?}");
+    let json = host
+        .host()
+        .take::<String>("json")
+        .expect("take json")
+        .expect("json");
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid mesh_json");
+    assert_eq!(parsed["epoch"], 3);
+    assert_eq!(parsed["chunk"]["submap"], 4);
+    assert_eq!(parsed["chunk"]["indices"].as_array().unwrap().len(), 3);
+}

@@ -50,6 +50,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (ids::SIM3_POSE_GRAPH, &["max_iterations"]),
+    (ids::MESH_JSON, &["max_bytes"]),
     (ids::DETECT_POINTS, &[]),
     (
         ids::FEATURE_TRACK,

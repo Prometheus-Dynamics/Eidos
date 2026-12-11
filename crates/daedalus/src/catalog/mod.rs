@@ -149,6 +149,7 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "stereo.split_sbs",
     "export.map_json",
     "export.depth_json",
+    "export.mesh_json",
     "localization.imu_fuse",
     "localization.multi_pose_fuse",
     "ml.yolo_detect",

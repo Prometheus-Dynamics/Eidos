@@ -238,6 +238,7 @@ const ENTRIES: &[Entry] = &[
     node("stereo.split_sbs", "Split side-by-side stereo", "mapping"),
     node("export.map_json", "Export map JSON", "mapping"),
     node("export.depth_json", "Export depth JSON", "mapping"),
+    node("export.mesh_json", "Export mesh JSON", "mapping"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),

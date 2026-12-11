@@ -40,6 +40,7 @@ pub const DENSE_MAP: &str = "eidos:dense.map";
 pub const DEPTH_STEREO: &str = "eidos:depth.stereo";
 pub const MAP_JSON: &str = "eidos:export.map_json";
 pub const DEPTH_JSON: &str = "eidos:export.depth_json";
+pub const MESH_JSON: &str = "eidos:export.mesh_json";
 pub const STEREO_SPLIT_SBS: &str = "eidos:stereo.split_sbs";
 pub const LOCALIZATION_IMU_FUSE: &str = "eidos:localization.imu_fuse";
 pub const LOCALIZATION_MULTI_POSE_FUSE: &str = "eidos:localization.multi_pose_fuse";
@@ -84,6 +85,7 @@ pub const ALL: &[&str] = &[
     DEPTH_STEREO,
     MAP_JSON,
     DEPTH_JSON,
+    MESH_JSON,
     STEREO_SPLIT_SBS,
     LOCALIZATION_IMU_FUSE,
     LOCALIZATION_MULTI_POSE_FUSE,
