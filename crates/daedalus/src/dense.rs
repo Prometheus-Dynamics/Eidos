@@ -97,8 +97,8 @@ use eidos_reconstruction::{
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
 use crate::frames::{IntoFrameRef, StyxFrame, read_frame};
 use crate::mapping::{MapPose, pose_value};
-use crate::support::{OutputPool, node_error};
-use crate::types::CameraCalibration;
+use crate::support::{OutputPool, node_error, pass_advanced, pass_of};
+use crate::types::{CameraCalibration, FrameStamp};
 
 pub const DENSE_TIMING_TYPE_KEY: &str = "eidos:dense_timing";
 pub const DENSE_DEPTH_TYPE_KEY: &str = "eidos:dense_depth";
@@ -357,6 +357,17 @@ pub struct DenseConfig {
         advanced = true
     )]
     pub gpu_auto_off: bool,
+    #[port(
+        default = 0,
+        min = 0,
+        max = 1000000000,
+        description = "Start the volume over at each new pass of a looping replay camera: a frame whose sequence divided by this is a higher pass than the last one drops the mapper (a new epoch, so the consumer clears). A pass is N consecutive sequence numbers. 0: never restart.",
+        label = "Restart every",
+        unit = "frames",
+        group = "Volume",
+        advanced = true
+    )]
+    pub restart_every_frames: u64,
 }
 
 impl Default for DenseConfig {
@@ -376,6 +387,7 @@ impl Default for DenseConfig {
             end_frame: 0,
             backend: ComputeBackend::Auto,
             gpu_auto_off: false,
+            restart_every_frames: 0,
         }
     }
 }
@@ -2276,6 +2288,8 @@ pub struct DenseState {
     timings: OutputPool<DenseTiming>,
     statuses: OutputPool<DenseStatus>,
     preview: Vec<u16>,
+    /// The last pass of a looping replay seen (`restart_every_frames`).
+    pass: Option<u64>,
 }
 
 /// The epoch's first value: the start time, masked to 63 bits.
@@ -2327,6 +2341,15 @@ pub fn dense_map(
     // attached a hardware ISP half-size companion (`second()`), pass it
     // directly; otherwise `DenseMapper::push_with_level1` halves lazily only
     // when a pose is present.
+    // A looping replay's new pass starts the volume over: the mapper is
+    // dropped, and the next tick's build starts a new epoch.
+    if pass_advanced(
+        &mut state.pass,
+        pass_of(FrameStamp::of(frame).sequence, config.restart_every_frames),
+    ) {
+        state.built = None;
+        state.mapper = None;
+    }
     ctx.timed(DenseMapMetric::DenseNs, || {
         let frame_read = read_frame(frame).map_err(node_error)?;
         let second = frame.second();
@@ -2430,6 +2453,7 @@ fn dense_map_tick_with_level1<'a>(
         mapper.set_chunked(true);
         state.mapper = Some(Box::new(mapper));
         state.built = Some(key);
+        state.pass = None;
         state.calibration = Some(camera);
         bump_epoch(state);
     } else if state.calibration.as_ref() != Some(&camera) {

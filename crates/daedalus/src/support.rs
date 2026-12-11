@@ -141,6 +141,33 @@ pub(crate) fn frame_size(frame: &impl FrameFormat) -> (u32, u32) {
     (resolution.width.get(), resolution.height.get())
 }
 
+/// The pass of a looping replay camera a frame belongs to: `sequence / every`,
+/// counting from frame 0. `None` when `every` is 0 (restarts are off).
+pub(crate) fn pass_of(sequence: u64, every: u64) -> Option<u64> {
+    (every > 0).then(|| sequence / every)
+}
+
+/// Records a frame's pass in `last` and says whether the run starts over: the
+/// pass is higher than the last one seen. The first pass only sets `last`, so
+/// a replay that starts mid-loop (a skipped first frame) restarts at its first
+/// new pass, and a pass number is never seen twice.
+pub(crate) fn pass_advanced(last: &mut Option<u64>, pass: Option<u64>) -> bool {
+    let Some(pass) = pass else {
+        return false;
+    };
+    match *last {
+        Some(seen) if pass > seen => {
+            *last = Some(pass);
+            true
+        }
+        Some(_) => false,
+        None => {
+            *last = Some(pass);
+            false
+        }
+    }
+}
+
 /// Zero-allocation stack-buffer JSON/scalar formatters backed by Rust 1.100
 /// `core::fmt::NumBuffer`, eliminating `core::fmt::Write` dispatch on hot
 /// per-frame IPC JSON exporters (`apriltag_json`, `depth_json`, `map_json`,

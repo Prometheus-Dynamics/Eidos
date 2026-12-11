@@ -84,7 +84,7 @@ use crate::aruco::Dictionary;
 use crate::frames::{StyxFrame, foreign_entry, read_frame};
 use crate::pyramid::PyramidBuilderState;
 use crate::retry::Retry;
-use crate::support::{OutputPool, frame_size, node_error};
+use crate::support::{OutputPool, frame_size, node_error, pass_advanced, pass_of};
 use crate::types::{
     Bytes, CameraCalibration, CameraExtrinsics, Detections, FrameStamp, KnownTagPoses,
     RefinedCorners, RejectedMarkers,
@@ -228,6 +228,17 @@ pub struct MappingConfig {
         advanced = false
     )]
     pub online_calibration: bool,
+    #[port(
+        default = 0,
+        min = 0,
+        max = 1000000000,
+        description = "Start the map over at each new pass of a looping replay camera: a frame whose sequence divided by this is a higher pass than the last one restarts the mapper (a new epoch, bootstrapping). A pass is N consecutive sequence numbers. 0: never restart.",
+        label = "Restart every",
+        unit = "frames",
+        group = "Calibration",
+        advanced = true
+    )]
+    pub restart_every_frames: u64,
 }
 
 /// Fixed settings of `mapping.live_map` (not ports): the tracker's LK window
@@ -254,6 +265,7 @@ impl Default for MappingConfig {
             delta_log_max_count: mapping::DEFAULT_DELTA_LOG_DELTAS as u32,
             delta_log_max_bytes: mapping::DEFAULT_DELTA_LOG_BYTES as u32,
             online_calibration: false,
+            restart_every_frames: 0,
         }
     }
 }
@@ -1006,6 +1018,20 @@ fn load_mapper(key: &BuildKey, map: &Bytes) -> Result<mapping::LiveMapper, Fault
     mapping::LiveMapper::with_map(mapper_config(key), &mut map.bytes.as_slice()).map_err(map_error)
 }
 
+/// Starts the run over: the mapper is dropped and the next tick builds a new
+/// one, which starts a new trajectory epoch (as a new build key does).
+fn start_over(state: &mut MappingState, config: MappingConfig) {
+    state.phase = Phase::Idle;
+    // A new build is tried at once.
+    state.rebuild = Retry::new();
+    state.frame = 0;
+    state.last_snapshot_ns = None;
+    state.log = mapping::DeltaLog::new(
+        config.delta_log_max_count as usize,
+        config.delta_log_max_bytes as usize,
+    );
+}
+
 /// Where the node is in its run.
 #[derive(Default)]
 enum Phase {
@@ -1040,6 +1066,8 @@ pub struct MappingState {
     built: Option<BuildKey>,
     /// Frames since the last build.
     frame: u64,
+    /// The last pass of a looping replay seen (`restart_every_frames`).
+    pass: Option<u64>,
     /// The tag outputs rebuilt from the detector ports, reused across ticks.
     tags: TrackedTagOutput,
     /// Timestamp of the last snapshot, nanoseconds.
@@ -1553,16 +1581,16 @@ pub fn mapping_live_map(
             extrinsics,
             map: map.clone(),
         };
-        state.phase = Phase::Idle;
-        // A new build is tried at once.
-        state.rebuild = Retry::new();
+        start_over(state, config);
         state.built = Some(key);
-        state.frame = 0;
-        state.last_snapshot_ns = None;
-        state.log = mapping::DeltaLog::new(
-            config.delta_log_max_count as usize,
-            config.delta_log_max_bytes as usize,
-        );
+        state.pass = None;
+    }
+    // A looping replay's new pass starts the map over (see `restart_every_frames`).
+    if pass_advanced(
+        &mut state.pass,
+        pass_of(stamp.sequence, config.restart_every_frames),
+    ) {
+        start_over(state, config);
     }
     let key = state.built.clone().expect("built above");
     let frame_index = state.frame;
