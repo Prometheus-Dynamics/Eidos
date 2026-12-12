@@ -1030,6 +1030,7 @@ fn build_catalog_made_node(descriptor: &'static OpDescriptor) -> Result<MadeNode
     let decl: &'static NodeDecl = kept(NodeDecl {
         id,
         at: SourceAt(concat!(file!(), ":", line!())),
+        label: "",
         summary: descriptor.summary,
         description: descriptor.summary,
         inputs: leak_slice(input_decls),

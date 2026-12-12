@@ -167,7 +167,7 @@ dependencies = [
 [[package]]
 name = "daedalus"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-derive",
  "daedalus-graph",
@@ -183,7 +183,7 @@ dependencies = [
 [[package]]
 name = "daedalus-abi"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 
 [[package]]
 name = "daedalus-accel"
@@ -195,7 +195,7 @@ dependencies = [
 [[package]]
 name = "daedalus-backend"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-graph",
@@ -206,7 +206,7 @@ dependencies = [
 [[package]]
 name = "daedalus-cpu"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "bumpalo",
  "daedalus-abi",
@@ -222,7 +222,7 @@ dependencies = [
 [[package]]
 name = "daedalus-cpu-author"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-cpu",
  "daedalus-registry",
@@ -231,7 +231,7 @@ dependencies = [
 [[package]]
 name = "daedalus-cpu-plugin"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-cpu",
@@ -243,7 +243,7 @@ dependencies = [
 [[package]]
 name = "daedalus-derive"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -253,7 +253,7 @@ dependencies = [
 [[package]]
 name = "daedalus-dma-sys"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "libc",
@@ -262,7 +262,7 @@ dependencies = [
 [[package]]
 name = "daedalus-dmabuf"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
@@ -274,7 +274,7 @@ dependencies = [
 [[package]]
 name = "daedalus-graph"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-types",
  "serde",
@@ -285,7 +285,7 @@ dependencies = [
 [[package]]
 name = "daedalus-host"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
@@ -304,7 +304,7 @@ dependencies = [
 [[package]]
 name = "daedalus-integrity"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "sha2",
 ]
@@ -312,7 +312,7 @@ dependencies = [
 [[package]]
 name = "daedalus-loader"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
@@ -329,7 +329,7 @@ dependencies = [
 [[package]]
 name = "daedalus-macros"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "daedalus-made"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
@@ -353,7 +353,7 @@ dependencies = [
 [[package]]
 name = "daedalus-plan"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-types",
 ]
@@ -361,7 +361,7 @@ dependencies = [
 [[package]]
 name = "daedalus-planner"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
@@ -379,7 +379,7 @@ dependencies = [
 [[package]]
 name = "daedalus-registry"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-backend",
@@ -392,7 +392,7 @@ dependencies = [
 [[package]]
 name = "daedalus-runner"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-plan",
@@ -405,12 +405,12 @@ dependencies = [
 [[package]]
 name = "daedalus-types"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 
 [[package]]
 name = "daedalus-value"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-types",
@@ -420,7 +420,7 @@ dependencies = [
 [[package]]
 name = "daedalus-wire"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0#d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae#e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"
 dependencies = [
  "daedalus-abi",
  "daedalus-types",
@@ -1199,12 +1199,12 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lemnos-abi"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 
 [[package]]
 name = "lemnos-client"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "lemnos-core",
  "lemnos-wire",
@@ -1217,7 +1217,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-npu"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "lemnos-core",
 ]
@@ -1225,12 +1225,12 @@ dependencies = [
 [[package]]
 name = "lemnos-coral-edgetpu-frame"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=650d0e5fbf5120b2d886dca473ed7ee8d34b3fa8#650d0e5fbf5120b2d886dca473ed7ee8d34b3fa8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 
 [[package]]
 name = "lemnos-core"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "lemnos-abi",
  "lemnos-hal",
@@ -1240,7 +1240,7 @@ dependencies = [
 [[package]]
 name = "lemnos-hal"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "embedded-hal",
  "embedded-hal-async",
@@ -1249,7 +1249,7 @@ dependencies = [
 [[package]]
 name = "lemnos-linux-stream"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "lemnos-client",
  "lemnos-linux-sys",
@@ -1258,7 +1258,7 @@ dependencies = [
 [[package]]
 name = "lemnos-linux-sys"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "libc",
  "shm-ring",
@@ -1269,7 +1269,7 @@ dependencies = [
 [[package]]
 name = "lemnos-macros"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1279,7 +1279,7 @@ dependencies = [
 [[package]]
 name = "lemnos-wire"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "lemnos-core",
  "shm-ring",
@@ -1704,7 +1704,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "shm-ring"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "libc",
  "shm-sample-time",
@@ -1713,7 +1713,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-buffers"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "libc",
  "shm-ring",
@@ -1722,7 +1722,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-doorbell"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "libc",
  "shm-ring",
@@ -1731,7 +1731,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-holds"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "shm-ring",
  "shm-ring-buffers",
@@ -1740,7 +1740,7 @@ dependencies = [
 [[package]]
 name = "shm-sample-time"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479#79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=71efcfbe5d10c758637cf7bc299c05830d40e28f#71efcfbe5d10c758637cf7bc299c05830d40e28f"
 dependencies = [
  "libc",
 ]
@@ -1775,12 +1775,12 @@ dependencies = [
 [[package]]
 name = "styx-controls"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=8b44e97c399b21cfe14827a5b0fe4955c41a853f#8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e50e995500f6f31a31bbd5d494b7aa0601011a88#e50e995500f6f31a31bbd5d494b7aa0601011a88"
 
 [[package]]
 name = "styx-daedalus"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=8b44e97c399b21cfe14827a5b0fe4955c41a853f#8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e50e995500f6f31a31bbd5d494b7aa0601011a88#e50e995500f6f31a31bbd5d494b7aa0601011a88"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -1795,7 +1795,7 @@ dependencies = [
 [[package]]
 name = "styx-daedalus-fixture"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=8b44e97c399b21cfe14827a5b0fe4955c41a853f#8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e50e995500f6f31a31bbd5d494b7aa0601011a88#e50e995500f6f31a31bbd5d494b7aa0601011a88"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -1810,12 +1810,12 @@ dependencies = [
 [[package]]
 name = "styx-format"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=8b44e97c399b21cfe14827a5b0fe4955c41a853f#8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e50e995500f6f31a31bbd5d494b7aa0601011a88#e50e995500f6f31a31bbd5d494b7aa0601011a88"
 
 [[package]]
 name = "styx-frame"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=8b44e97c399b21cfe14827a5b0fe4955c41a853f#8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e50e995500f6f31a31bbd5d494b7aa0601011a88#e50e995500f6f31a31bbd5d494b7aa0601011a88"
 dependencies = [
  "lemnos-linux-sys",
  "portable-atomic",
@@ -1826,7 +1826,7 @@ dependencies = [
 [[package]]
 name = "styx-math"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=8b44e97c399b21cfe14827a5b0fe4955c41a853f#8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e50e995500f6f31a31bbd5d494b7aa0601011a88#e50e995500f6f31a31bbd5d494b7aa0601011a88"
 dependencies = [
  "libm",
 ]
@@ -1834,7 +1834,7 @@ dependencies = [
 [[package]]
 name = "styx-simd"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=8b44e97c399b21cfe14827a5b0fe4955c41a853f#8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e50e995500f6f31a31bbd5d494b7aa0601011a88#e50e995500f6f31a31bbd5d494b7aa0601011a88"
 dependencies = [
  "libc",
  "styx-format",

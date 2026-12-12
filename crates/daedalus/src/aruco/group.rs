@@ -279,6 +279,7 @@ fn build_untracked_group(
     let decl: &'static NodeDecl = Box::leak(Box::new(NodeDecl {
         id,
         at: SourceAt(concat!(file!(), ":", line!())),
+        label: "",
         summary,
         description: summary,
         inputs: GROUP_INPUTS,
@@ -631,6 +632,7 @@ fn build_tracked_group(
     let decl: &'static NodeDecl = Box::leak(Box::new(NodeDecl {
         id,
         at: SourceAt(concat!(file!(), ":", line!())),
+        label: "",
         summary,
         description: summary,
         inputs: GROUP_INPUTS,
