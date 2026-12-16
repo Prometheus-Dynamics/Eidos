@@ -16,17 +16,27 @@ pub(crate) use window_vector::*;
 mod global_histogram;
 mod global_levels;
 pub(crate) use global_histogram::*;
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 #[cfg(all(
     test,
     unix,
     any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )
 ))]
 mod row_bounds_guard_tests;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 pub(crate) use global_levels::*;

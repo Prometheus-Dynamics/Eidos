@@ -19,6 +19,14 @@ pub(crate) fn draw_luma_line(
         };
         return draw_stroke_segment(&mut canvas, start, end, color);
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::raster::rvv::line(rows, None, width, height, start, end, color, config.blend)? {
+        return Ok(());
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::raster::neon::line(rows, None, width, height, start, end, color, config.blend)? {
+        return Ok(());
+    }
     let mut x0 = start.x;
     let mut y0 = start.y;
     let x1 = end.x;
@@ -58,21 +66,15 @@ pub(crate) fn draw_luma_point(
     }
     let row_index = point.y as usize;
     let x = point.x as usize;
-    let mut result = Ok(());
-    rows.for_each_row_mut(|y, mut row| {
-        if y != row_index || result.is_err() {
-            return;
-        }
-        let Some(pixel) = row.data().get_mut(x) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "luma draw pixel is outside row data",
-            });
-            return;
-        };
-        write_luma_pixel(pixel, color, config.blend);
-    });
-    if result.is_ok() {
-        rows.record(eidos_core::CvBackendKind::ScalarSpecialized, 1);
-    }
-    result
+    let Some(row) = rows.row_mut(row_index) else {
+        return Ok(());
+    };
+    let Some(pixel) = row.get_mut(x) else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma draw pixel is outside row data",
+        });
+    };
+    write_luma_pixel(pixel, color, config.blend);
+    rows.record(eidos_core::CvBackendKind::ScalarSpecialized, 1);
+    Ok(())
 }

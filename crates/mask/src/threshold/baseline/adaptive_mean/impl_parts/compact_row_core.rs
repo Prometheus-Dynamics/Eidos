@@ -41,10 +41,10 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
         let count = (full_width as u32).saturating_mul(vertical_count).max(1);
         let half_count = count / 2;
         let interior_end = width - radius;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x = if STRIDE == 1 || STRIDE == 2 {
             match radius {
-                5 => {
+                5 if vertical_count == 11 => {
                     super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<5>(
                         src_data,
                         STRIDE,
@@ -56,7 +56,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
                         runs,
                     )
                 }
-                6 => {
+                6 if vertical_count == 13 => {
                     super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<6>(
                         src_data,
                         STRIDE,
@@ -68,7 +68,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
                         runs,
                     )
                 }
-                7 => {
+                7 if vertical_count == 15 => {
                     super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<7>(
                         src_data,
                         STRIDE,
@@ -449,13 +449,13 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
             radius
         };
         #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
+            not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
         let mut x = if STRIDE == 1 {
             match radius {
-                5 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<5>(
+                5 if vertical_count == 11 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<5>(
                     src_data,
                     STRIDE,
                     column_sums,
@@ -465,7 +465,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
                     &mut run_start,
                     runs,
                 ),
-                6 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<6>(
+                6 if vertical_count == 13 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<6>(
                     src_data,
                     STRIDE,
                     column_sums,
@@ -475,7 +475,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
                     &mut run_start,
                     runs,
                 ),
-                7 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<7>(
+                7 if vertical_count == 15 => super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<7>(
                     src_data,
                     STRIDE,
                     column_sums,
@@ -491,7 +491,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
             radius
         };
         #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )))]
         let mut x = radius;

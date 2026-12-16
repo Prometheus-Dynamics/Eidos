@@ -313,8 +313,8 @@ unsafe fn threshold_luma_native_row_neon(level: u8, src: &[u8], dst: &mut [u8]) 
 }
 
 unsafe fn threshold_luma_strided2_row_neon(level: u8, width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let simd_len = len & !15;
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
+    let simd_len = len.min(src.len() / 2) & !15;
     let threshold = vdupq_n_u8(level);
     let mut x = 0usize;
     while x < simd_len {
@@ -331,8 +331,8 @@ unsafe fn threshold_luma_strided2_row_neon(level: u8, width: usize, src: &[u8], 
 }
 
 unsafe fn luma_strided2_row_neon(width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let simd_len = len & !15;
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
+    let simd_len = len.min(src.len() / 2) & !15;
     let mut x = 0usize;
     while x < simd_len {
         let lo = unsafe { load_u8x16(src, x * 2) };
@@ -346,6 +346,8 @@ unsafe fn luma_strided2_row_neon(width: usize, src: &[u8], dst: &mut [u8]) {
     }
 }
 
+/// The Armv7 kernel; AArch64 takes `neon_sad` (every core class).
+#[cfg(target_arch = "arm")]
 unsafe fn sum_abs_diff_native_row_neon(prev: &[u8], current: &[u8]) -> u64 {
     let len = prev.len().min(current.len());
     let simd_len = len & !15;
@@ -364,6 +366,7 @@ unsafe fn sum_abs_diff_native_row_neon(prev: &[u8], current: &[u8]) -> u64 {
     sum
 }
 
+#[cfg(target_arch = "arm")]
 unsafe fn sum_abs_diff_luma_strided2_row_neon(width: usize, prev: &[u8], current: &[u8]) -> u64 {
     let len = width.min(prev.len() / 2).min(current.len() / 2);
     let simd_len = len & !15;

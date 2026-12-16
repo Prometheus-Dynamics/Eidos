@@ -35,7 +35,7 @@ pub fn sample_grid_cell_centers_into(
 
 pub fn sample_grid_luma_centers_into(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     interpolation: InterpolationKernel,
@@ -49,7 +49,7 @@ pub fn sample_grid_luma_centers_into(
 /// [`sample_bilinear_clamp_luma`] can.
 pub(crate) fn sample_grid_luma_centers_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     interpolation: InterpolationKernel,
@@ -68,14 +68,8 @@ pub(crate) fn sample_grid_luma_centers_routed(
                 let cy = grid.origin.y + (y as f32 + 0.5) * grid.step_y;
                 for x in 0..grid.cells_x {
                     let cx = grid.origin.x + (x as f32 + 0.5) * grid.step_x;
-                    dst[y * grid.cells_x + x] = sample_luma(
-                        border,
-                        src,
-                        source.width,
-                        source.height,
-                        cx.round() as i32,
-                        cy.round() as i32,
-                    )?;
+                    dst[y * grid.cells_x + x] =
+                        sample_luma_nearest(border, src, source, SamplePoint { x: cx, y: cy })?;
                 }
             }
             Ok(CvBackendKind::Scalar)
@@ -116,7 +110,7 @@ pub(crate) fn sample_grid_luma_centers_routed(
 pub fn sample_cell_grid_luma_into(
     mode: CellSamplerMode,
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -133,7 +127,7 @@ pub fn sample_cell_grid_luma_into(
 pub fn sample_cell_grid_luma_with_scratch(
     mode: CellSamplerMode,
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -151,7 +145,7 @@ pub fn sample_cell_grid_luma_with_scratch(
 pub(crate) fn sample_cell_grid_luma_routed(
     mode: CellSamplerMode,
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -202,7 +196,7 @@ pub(crate) fn sample_cell_grid_luma_routed(
 
 pub fn sample_homography_grid_luma_centers_into(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst_to_src: [[f32; 3]; 3],
     grid: GridSampler,
@@ -227,7 +221,7 @@ pub fn sample_homography_grid_luma_centers_into(
 /// exact fixed-point stepper, whose `f64` quotients have no lane form.
 pub(crate) fn sample_homography_grid_luma_centers_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst_to_src: [[f32; 3]; 3],
     grid: GridSampler,
@@ -248,14 +242,7 @@ pub(crate) fn sample_homography_grid_luma_centers_routed(
                 let mut row = stepper.row(y);
                 for x in 0..grid.cells_x {
                     let point = row.next_point()?;
-                    dst[y * grid.cells_x + x] = sample_luma(
-                        border,
-                        src,
-                        source.width,
-                        source.height,
-                        point.x.round() as i32,
-                        point.y.round() as i32,
-                    )?;
+                    dst[y * grid.cells_x + x] = sample_luma_nearest(border, src, source, point)?;
                 }
             }
             Ok(CvBackendKind::Scalar)
@@ -298,7 +285,7 @@ pub(crate) fn sample_homography_grid_luma_centers_routed(
 
 pub fn fill_homography_luma_patch_into(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst_to_src: [[f32; 3]; 3],
     patch: SampleSize,
@@ -338,7 +325,7 @@ pub(crate) fn cell_grid_uses_mean_clamp_native(
 }
 
 fn sample_cell_grid_luma_mean_clamp_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -411,8 +398,17 @@ impl FixedHomographyGridStepper {
                 fixed[y][x] = (value * HOMOGRAPHY_SCALE).round() as i64;
             }
         }
-        let start_x = ((grid.origin.x + 0.5 * grid.step_x) * HOMOGRAPHY_SCALE).round() as i64;
-        let start_y = ((grid.origin.y + 0.5 * grid.step_y) * HOMOGRAPHY_SCALE).round() as i64;
+        let (first_x, first_y) = (
+            grid.origin.x + 0.5 * grid.step_x,
+            grid.origin.y + 0.5 * grid.step_y,
+        );
+        if !first_x.is_finite() || !first_y.is_finite() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "sample coordinates must be finite",
+            });
+        }
+        let start_x = (first_x * HOMOGRAPHY_SCALE).round() as i64;
+        let start_y = (first_y * HOMOGRAPHY_SCALE).round() as i64;
         let step_x = (grid.step_x * HOMOGRAPHY_SCALE).round() as i64;
         let step_y = (grid.step_y * HOMOGRAPHY_SCALE).round() as i64;
         Ok(Self {
@@ -477,6 +473,29 @@ impl FixedHomographyGridRow {
     }
 }
 
+/// The nearest tap of a point, refused like the bilinear sample when the
+/// point is not finite.
+fn sample_luma_nearest(
+    border: BorderMode,
+    src: &LumaRows<'_>,
+    source: SampleSize,
+    point: SamplePoint,
+) -> EidosResult<u8> {
+    if !point.x.is_finite() || !point.y.is_finite() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "sample coordinates must be finite",
+        });
+    }
+    sample_luma(
+        border,
+        src,
+        source.width,
+        source.height,
+        point.x.round() as i32,
+        point.y.round() as i32,
+    )
+}
+
 fn validate_grid_sampler(grid: GridSampler) -> EidosResult<()> {
     if grid.cells_x == 0
         || grid.cells_y == 0
@@ -510,5 +529,12 @@ pub(super) fn validate_patch_size(size: SampleSize) -> EidosResult<()> {
 }
 
 pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a.mul_add(1.0 - t, b * t)
+    #[cfg(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        a.mul_add(1.0 - t, b * t)
+    }
+    #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    {
+        a * (1.0 - t) + b * t
+    }
 }

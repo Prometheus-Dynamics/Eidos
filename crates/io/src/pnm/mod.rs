@@ -1,11 +1,13 @@
 use super::*;
+#[cfg(feature = "json")]
+use eidos_core::FrameRef;
 
 mod codec;
 pub use codec::*;
 
 #[cfg(feature = "json")]
 pub(super) fn write_debug_preview(
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     directory: &Path,
 ) -> EidosResult<Option<String>> {
     match frame.descriptor().fourcc {
@@ -76,7 +78,7 @@ pub fn write_pgm_roi_with_report<P: AsRef<Path>>(
         return Err(EidosError::UnsupportedFormat { fourcc });
     }
     args.frame.validate_plane_layouts()?;
-    let roi = roi_view(args.frame, args.roi)?;
+    let roi = roi_view_ref(args.frame, args.roi)?;
     let rows = roi.luma_rows(LumaPolicy::PreferNative)?;
     let mut file = BufWriter::new(File::create(args.path)?);
     write!(file, "P5\n{} {}\n255\n", args.roi.width, args.roi.height)?;
@@ -160,7 +162,7 @@ pub fn write_ppm_roi_with_report<P: AsRef<Path>>(
         eidos_core::FourCc::BGRA => PackedDebugChannels::Bgra,
         _ => return Err(EidosError::UnsupportedFormat { fourcc }),
     };
-    let roi = roi_view(args.frame, args.roi)?;
+    let roi = roi_view_ref(args.frame, args.roi)?;
     let rows = roi.packed_color_rows()?;
     debug_assert_eq!(
         rows.channels().bytes_per_pixel(),
@@ -208,7 +210,13 @@ pub fn load_pgm_with_report<P: AsRef<Path>>(
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P5", 1)?;
     let mut frame = eidos_frame::from_bytes(FourCc::R8, header.width, header.height, pixels)?;
-    frame.meta_mut().timestamp = args.timestamp;
+    let mut entry = *frame.entry();
+    entry.timestamp_ns = args.timestamp;
+    frame
+        .set_entry(entry)
+        .map_err(|_| EidosError::InvalidFrameDescriptor {
+            reason: "failed to set timestamp on decoded PGM frame",
+        })?;
     let metrics = decode_metrics(
         CvOperationId::IoPgmDecode,
         FourCc::R8,
@@ -244,7 +252,13 @@ pub fn load_ppm_with_report<P: AsRef<Path>>(
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P6", 3)?;
     let mut frame = eidos_frame::from_bytes(FourCc::RGB3, header.width, header.height, pixels)?;
-    frame.meta_mut().timestamp = args.timestamp;
+    let mut entry = *frame.entry();
+    entry.timestamp_ns = args.timestamp;
+    frame
+        .set_entry(entry)
+        .map_err(|_| EidosError::InvalidFrameDescriptor {
+            reason: "failed to set timestamp on decoded PPM frame",
+        })?;
     let metrics = decode_metrics(
         CvOperationId::IoPpmDecode,
         FourCc::RGB3,

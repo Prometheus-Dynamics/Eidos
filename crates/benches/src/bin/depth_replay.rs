@@ -33,6 +33,7 @@
 //! writes the depth (16-bit PGM, millimetres, 0 for none; `raw_` before
 //! the consistency check), the confidence
 //! (16-bit PGM, `65535 * margin`) and the frame itself (8-bit PGM).
+use eidos_frame::BorrowedLuma;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -43,10 +44,12 @@ use eidos_calibration::{
     RotationMatrix3, Se3Transform, Translation3, project_camera_point_checked, se3_inverse,
     transform_point,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig,
-    PosedDepth, SgmPaths, SweepView, downsample_half, half_calibration,
+    ConsistencyConfig, ConsistencyFilter, DepthMap, PlaneSweep, PlaneSweepConfig, PosedDepth,
+    SgmPaths, SweepView, downsample_half, half_calibration,
 };
 use eidos_io::{PnmEncoding, write_pnm};
 
@@ -96,6 +99,7 @@ fn parse_args() -> Result<Args, BoxError> {
             max_reprojection_px: 2.0,
             max_relative_depth: 0.05,
             min_views: 1,
+            ..ConsistencyConfig::default()
         },
         min_baseline: 0.03,
         only: None,
@@ -372,7 +376,7 @@ fn load(
         return Ok(raw.clone());
     }
     let mut half = Vec::new();
-    downsample_half(GreyImage::tight(raw, width, height)?, &mut half)?;
+    downsample_half(BorrowedLuma::tight_grey(raw, width, height)?, &mut half)?;
     Ok(half)
 }
 
@@ -383,16 +387,13 @@ fn write_pgm16(
     samples: &[u16],
 ) -> Result<(), BoxError> {
     let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
-    let pool = BufferPool::with_limits(1, bytes.len(), 1);
-    let mut buffer = pool.lease();
-    buffer.resize(bytes.len());
-    buffer.as_mut_slice().copy_from_slice(&bytes);
     let format = MediaFormat::new(
         FourCc::R16,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    let lease = FrameLease::single_plane(FrameMeta::new(format, 0), buffer, bytes.len(), width * 2);
+    let lease = frame_from_visible_bytes(format, 0, &bytes)?;
     let mut file = BufWriter::new(File::create(path)?);
     write_pnm(&lease, PnmEncoding::Binary, &mut file)?;
     file.flush()?;
@@ -494,14 +495,16 @@ fn main() -> Result<(), BoxError> {
                 .iter()
                 .map(|&i| {
                     Ok(SweepView {
-                        image: GreyImage::tight(image_of(i), w, h)?,
+                        image: BorrowedLuma::tight_grey(image_of(i), w, h)?,
                         reference_from_camera: posed[i].pose,
+                        calibration: None,
                     })
                 })
                 .collect::<Result<_, BoxError>>()?;
             let view = SweepView {
-                image: GreyImage::tight(image_of(reference), w, h)?,
+                image: BorrowedLuma::tight_grey(image_of(reference), w, h)?,
                 reference_from_camera: posed[reference].pose,
+                calibration: None,
             };
             let mut map = DepthMap::new();
             let start = Instant::now();
@@ -518,6 +521,7 @@ fn main() -> Result<(), BoxError> {
             .map(|(map, &i)| PosedDepth {
                 map,
                 reference_from_camera: posed[i].pose,
+                calibration: None,
             })
             .collect();
         let start = Instant::now();

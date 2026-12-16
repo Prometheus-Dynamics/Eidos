@@ -34,8 +34,11 @@ fn run_op(
     height: usize,
 ) -> (Vec<u8>, CvBackendKind) {
     let mut dst = luma_dst(width as u32, height as u32, 3);
-    op.apply(FrameToFrameArgs { src, dst: &mut dst })
-        .expect("f32 cross sharpen");
+    op.apply(FrameToFrameArgs {
+        src: src.into(),
+        dst: &mut dst,
+    })
+    .expect("f32 cross sharpen");
     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
     (
         visible_luma_bytes(dst.as_frame(), width, height),

@@ -88,14 +88,17 @@ pub(crate) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<Mas
 }
 
 /// A source row, or the shared out-of-data error.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn mask_row<'a>(
-    rows: eidos_core::VisibleRows<'a>,
+    rows: &'a eidos_core::VisibleRows<'_>,
     y: usize,
     reason: &'static str,
 ) -> EidosResult<&'a [u8]> {
     rows.row(y)
         .map(|row| row.data())
-        .ok_or(EidosError::InvalidFrameDescriptor { reason })
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor { reason })
 }
 
 /// A task's bounds of the eroded pixels, merged into the call's on drop.
@@ -145,9 +148,9 @@ pub(crate) fn skeleton_erode_rect3x3_full_has_any(
                 dst.fill(0);
                 return Ok(());
             }
-            let prev = mask_row(src_rows, y - 1, REASON)?;
-            let curr = mask_row(src_rows, y, REASON)?;
-            let next = mask_row(src_rows, y + 1, REASON)?;
+            let prev = mask_row(&src_rows, y - 1, REASON)?;
+            let curr = mask_row(&src_rows, y, REASON)?;
+            let next = mask_row(&src_rows, y + 1, REASON)?;
             dst[0] = 0;
             dst[width - 1] = 0;
             eidos_frame::binary_morphology_3x3_inner_row(
@@ -210,9 +213,9 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
             if y < min_y || y > max_y {
                 return Ok(());
             }
-            let prev = mask_row(src_rows, y - 1, REASON)?;
-            let curr = mask_row(src_rows, y, REASON)?;
-            let next = mask_row(src_rows, y + 1, REASON)?;
+            let prev = mask_row(&src_rows, y - 1, REASON)?;
+            let curr = mask_row(&src_rows, y, REASON)?;
+            let next = mask_row(&src_rows, y + 1, REASON)?;
             if min_x == 1 && max_x == width - 2 {
                 dst[0] = 0;
                 dst[width - 1] = 0;
@@ -230,20 +233,25 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
                     shard.bounds.include(last + 1, y);
                 }
             } else {
-                for x in min_x..=max_x {
-                    let eroded = prev[x - 1] != 0
-                        && prev[x] != 0
-                        && prev[x + 1] != 0
-                        && curr[x - 1] != 0
-                        && curr[x] != 0
-                        && curr[x + 1] != 0
-                        && next[x - 1] != 0
-                        && next[x] != 0
-                        && next[x + 1] != 0;
-                    if eroded {
-                        dst[x] = 255;
-                        shard.bounds.include(x, y);
-                    }
+                // The span with its one-column margins: the 3x3 erosion
+                // kernel writes the span (0 or 255) and leaves the margins.
+                // The span is clear (`clear_bounds`), so writing its zeros
+                // changes nothing; its first and last survivors give the
+                // bounds.
+                let margins = min_x - 1..max_x + 2;
+                eidos_frame::binary_morphology_3x3_inner_row(
+                    eidos_frame::BinaryMorphology3x3Mode::Erode,
+                    &prev[margins.clone()],
+                    &curr[margins.clone()],
+                    &next[margins.clone()],
+                    &mut dst[margins],
+                );
+                let span = &dst[min_x..=max_x];
+                if let Some(first) = eidos_frame::first_nonzero_u8(span) {
+                    let last = eidos_frame::last_nonzero_u8(span)
+                        .expect("bounded skeleton erosion span has a first foreground pixel");
+                    shard.bounds.include(min_x + first, y);
+                    shard.bounds.include(min_x + last, y);
                 }
             }
             Ok(())
@@ -339,7 +347,7 @@ fn accumulate_eroded_minus_dilated_rows(
     const DILATED: &str = "skeleton dilation row is outside mask data";
     // Scalar windows for the clipped edge pixels.
     let edge = |dst: &mut [u8], eroded: &[u8], x: usize, y: usize| -> EidosResult<()> {
-        if eroded[x] != 0 && !skeleton_dilate3x3_value(dilate_rows, width, height, x, y)? {
+        if eroded[x] != 0 && !skeleton_dilate3x3_value(&dilate_rows, width, height, x, y)? {
             dst[x] = 255;
         }
         Ok(())
@@ -351,16 +359,16 @@ fn accumulate_eroded_minus_dilated_rows(
             if y < min_y || y > max_y {
                 return Ok(());
             }
-            let eroded = mask_row(eroded_rows, y, ERODED)?;
+            let eroded = mask_row(&eroded_rows, y, ERODED)?;
             if width < 3 || height < 3 || y == 0 || y + 1 == height {
                 for x in min_x..=max_x {
                     edge(dst, eroded, x, y)?;
                 }
                 return Ok(());
             }
-            let prev = mask_row(dilate_rows, y - 1, DILATED)?;
-            let curr = mask_row(dilate_rows, y, DILATED)?;
-            let next = mask_row(dilate_rows, y + 1, DILATED)?;
+            let prev = mask_row(&dilate_rows, y - 1, DILATED)?;
+            let curr = mask_row(&dilate_rows, y, DILATED)?;
+            let next = mask_row(&dilate_rows, y + 1, DILATED)?;
             if min_x == 0 {
                 edge(dst, eroded, 0, y)?;
             }
@@ -438,8 +446,11 @@ fn accumulate_eroded_minus_dilated_interior(
     eidos_frame::backend_tally::note(backend, pixels);
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn skeleton_dilate3x3_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     x: usize,
@@ -450,12 +461,74 @@ pub(crate) fn skeleton_dilate3x3_value(
     let x_min = x.saturating_sub(1);
     let x_max = x.saturating_add(1).min(width.saturating_sub(1));
     for yy in y_min..=y_max {
-        let row = rows.row(yy).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "skeleton dilation row is outside mask data",
-        })?;
+        let row = rows
+            .row(yy)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            })?;
         if row.data()[x_min..=x_max].iter().any(|value| *value != 0) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod vector_tests {
+    use super::accumulate_eroded_minus_dilated_interior;
+
+    /// The eroded-minus-opened accumulation on the dispatched lanes against
+    /// its rule, per pixel, at every column-span tail.
+    #[test]
+    fn eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail() {
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                for width in (3usize..=72).chain([97, 129, 259, 1003]) {
+                    for seed in 0..3 {
+                        let row = |s: usize| -> Vec<u8> {
+                            (0..width)
+                                .map(|x| {
+                                    if (x * 13 + s * 7 + x / 3).is_multiple_of(5) {
+                                        255
+                                    } else {
+                                        0
+                                    }
+                                })
+                                .collect()
+                        };
+                        let (top, mid, bottom) = (row(seed), row(seed + 1), row(seed + 2));
+                        let eroded: Vec<u8> =
+                            (0..width).map(|x| [0, 255, 1][(x + seed) % 3]).collect();
+                        let dst0: Vec<u8> =
+                            (0..width).map(|x| [0, 255][(x / 2 + seed) % 2]).collect();
+                        let columns = 1..width - 1;
+                        let mut dst = dst0.clone();
+                        accumulate_eroded_minus_dilated_interior(
+                            [&top, &mid, &bottom],
+                            &eroded,
+                            &mut dst,
+                            columns.clone(),
+                        );
+                        let mut expected = dst0.clone();
+                        for x in columns {
+                            let clear = [&top, &mid, &bottom]
+                                .iter()
+                                .all(|r| r[x - 1] == 0 && r[x] == 0 && r[x + 1] == 0);
+                            if eroded[x] != 0 && clear {
+                                expected[x] = 255;
+                            }
+                        }
+                        assert_eq!(dst, expected, "width {width} seed {seed}");
+                    }
+                }
+            },
+        );
+    }
 }

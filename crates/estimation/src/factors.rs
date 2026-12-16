@@ -13,8 +13,8 @@
 
 use crate::graph::{Factor, FactorKind, RigCamera, Variable};
 use eidos_calibration::{
-    Matrix6, Point3, Se3Transform, project_camera_point_with_jacobian, se3_adjoint, se3_compose,
-    se3_inverse, se3_log, se3_right_jacobian_inverse, so3_hat,
+    Matrix6, Point2, Point3, Se3Transform, distort_norm, project_camera_point_with_jacobian,
+    se3_adjoint, se3_compose, se3_inverse, se3_log, se3_right_jacobian_inverse, so3_hat,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -30,7 +30,7 @@ pub(crate) struct Linearization {
 }
 
 impl Linearization {
-    fn new(dim: usize) -> Self {
+    pub(crate) fn new(dim: usize) -> Self {
         Self {
             dim,
             residual: [0.0; 6],
@@ -41,6 +41,58 @@ impl Linearization {
     pub(crate) fn squared_norm(&self) -> f64 {
         self.residual[..self.dim].iter().map(|r| r * r).sum()
     }
+}
+
+/// A reprojection's whitened residual and Jacobians, compactly: bundle
+/// adjustment's factors, which the solver linearizes every step, in a
+/// quarter of a `Linearization`'s memory.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Reprojected {
+    pub residual: [f64; 2],
+    /// Camera-frame depth clamped at `1e-6`, matching `Solver::camera_depth`.
+    pub depth: f64,
+    /// The residual's derivative with respect to the pose and the point.
+    pub pose: [[f64; 6]; 2],
+    pub point: [[f64; 3]; 2],
+}
+
+impl Reprojected {
+    pub(crate) fn squared_norm(&self) -> f64 {
+        self.residual.iter().map(|r| r * r).sum()
+    }
+}
+
+/// `linearize` of a reprojection factor into `out`, with the same values:
+/// whether it could be evaluated.
+pub(crate) fn linearize_reprojection(
+    factor: &Factor,
+    poses: &[Se3Transform],
+    landmarks: &[[f64; 3]],
+    cameras: &[RigCamera],
+    jacobians: bool,
+    out: &mut Reprojected,
+) -> bool {
+    let FactorKind::Reprojection {
+        pose,
+        camera,
+        landmark,
+        observation,
+    } = factor.kind
+    else {
+        return false;
+    };
+    if !reprojection_into(
+        &poses[pose],
+        &cameras[camera],
+        landmarks[landmark],
+        [observation.pixel.u, observation.pixel.v],
+        jacobians,
+        out,
+    ) {
+        return false;
+    }
+    whiten_reprojected(out, &factor.sqrt_information, jacobians);
+    out.residual.iter().all(|r| r.is_finite())
 }
 
 /// Evaluates `factor` at the given values, with its Jacobians when
@@ -184,6 +236,41 @@ fn whiten_any(
     }
 }
 
+/// `whiten_fixed` of a reprojection's two rows: the same operations in
+/// the same order, on its compact blocks.
+fn whiten_reprojected(out: &mut Reprojected, w: &[[f64; 6]; 6], jacobians: bool) {
+    let (w00, w01, w11) = (w[0][0], w[0][1], w[1][1]);
+    if w01 == 0.0 {
+        out.residual[0] *= w00;
+        out.residual[1] *= w11;
+        if !jacobians {
+            return;
+        }
+        for c in 0..6 {
+            out.pose[0][c] *= w00;
+            out.pose[1][c] *= w11;
+        }
+        for c in 0..3 {
+            out.point[0][c] *= w00;
+            out.point[1][c] *= w11;
+        }
+        return;
+    }
+    out.residual[0] = w00 * out.residual[0] + w01 * out.residual[1];
+    out.residual[1] *= w11;
+    if !jacobians {
+        return;
+    }
+    for c in 0..6 {
+        out.pose[0][c] = w00 * out.pose[0][c] + w01 * out.pose[1][c];
+        out.pose[1][c] *= w11;
+    }
+    for c in 0..3 {
+        out.point[0][c] = w00 * out.point[0][c] + w01 * out.point[1][c];
+        out.point[1][c] *= w11;
+    }
+}
+
 fn reprojection(
     pose: &Se3Transform,
     camera: &RigCamera,
@@ -191,6 +278,30 @@ fn reprojection(
     pixel: [f64; 2],
     jacobians: bool,
 ) -> Option<Linearization> {
+    let mut r = Reprojected::default();
+    if !reprojection_into(pose, camera, point, pixel, jacobians, &mut r) {
+        return None;
+    }
+    let mut out = Linearization::new(2);
+    out.residual[..2].copy_from_slice(&r.residual);
+    for i in 0..2 {
+        out.jacobians[0][i] = r.pose[i];
+        out.jacobians[1][i][..3].copy_from_slice(&r.point[i]);
+    }
+    Some(out)
+}
+
+/// The reprojection's residual (and Jacobians) into `out`: `false` for a
+/// point the camera cannot see.
+#[inline(always)]
+fn reprojection_into(
+    pose: &Se3Transform,
+    camera: &RigCamera,
+    point: [f64; 3],
+    pixel: [f64; 2],
+    jacobians: bool,
+    out: &mut Reprojected,
+) -> bool {
     let r_wb = pose.rotation.m;
     let t_wb = pose.translation;
     let d = [point[0] - t_wb.x, point[1] - t_wb.y, point[2] - t_wb.z];
@@ -201,44 +312,74 @@ fn reprojection(
     }
     let r_bc = camera.body_from_camera.rotation.m;
     let t_bc = camera.body_from_camera.translation;
-    let e = [p_b[0] - t_bc.x, p_b[1] - t_bc.y, p_b[2] - t_bc.z];
-    let mut p_c = [0.0; 3];
-    for (k, value) in p_c.iter_mut().enumerate() {
-        *value = r_bc[0][k] * e[0] + r_bc[1][k] * e[1] + r_bc[2][k] * e[2];
+    let identity_ext = t_bc.x == 0.0
+        && t_bc.y == 0.0
+        && t_bc.z == 0.0
+        && r_bc == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let p_c = if identity_ext {
+        p_b
+    } else {
+        let e = [p_b[0] - t_bc.x, p_b[1] - t_bc.y, p_b[2] - t_bc.z];
+        [
+            r_bc[0][0] * e[0] + r_bc[1][0] * e[1] + r_bc[2][0] * e[2],
+            r_bc[0][1] * e[0] + r_bc[1][1] * e[1] + r_bc[2][1] * e[2],
+            r_bc[0][2] * e[0] + r_bc[1][2] * e[1] + r_bc[2][2] * e[2],
+        ]
+    };
+    out.depth = p_c[2].max(1e-6);
+    if !jacobians {
+        if p_c[2].is_nan() || p_c[2] <= 1e-9 || !p_c[0].is_finite() || !p_c[1].is_finite() {
+            return false;
+        }
+        let inv_z = 1.0 / p_c[2];
+        let normalized = Point2 {
+            x: p_c[0] * inv_z,
+            y: p_c[1] * inv_z,
+        };
+        let distorted = distort_norm(
+            normalized,
+            camera.calibration.distortion,
+            camera.calibration.lens_model,
+        );
+        let projected = camera.calibration.intrinsics.project_normalized(distorted);
+        out.residual[0] = projected.u - pixel[0];
+        out.residual[1] = projected.v - pixel[1];
+        return true;
     }
-    let (projected, jp) = project_camera_point_with_jacobian(
+    let Some((projected, jp)) = project_camera_point_with_jacobian(
         Point3 {
             x: p_c[0],
             y: p_c[1],
             z: p_c[2],
         },
         &camera.calibration,
-    )?;
-    let mut out = Linearization::new(2);
+    ) else {
+        return false;
+    };
     out.residual[0] = projected.u - pixel[0];
     out.residual[1] = projected.v - pixel[1];
-    if !jacobians {
-        return Some(out);
-    }
     // A = J_pi R_bc^T: the pixel's derivative with respect to p_b.
-    let mut a = [[0.0; 3]; 2];
-    for i in 0..2 {
-        for k in 0..3 {
-            a[i][k] = jp[i][0] * r_bc[k][0] + jp[i][1] * r_bc[k][1] + jp[i][2] * r_bc[k][2];
+    let a = if identity_ext {
+        jp
+    } else {
+        let mut a = [[0.0; 3]; 2];
+        for i in 0..2 {
+            for k in 0..3 {
+                a[i][k] = jp[i][0] * r_bc[k][0] + jp[i][1] * r_bc[k][1] + jp[i][2] * r_bc[k][2];
+            }
         }
-    }
+        a
+    };
     // Under T_wb exp(d), p_b moves by -rho + hat(p_b) phi.
     let hat = so3_hat(p_b);
     for i in 0..2 {
         for k in 0..3 {
-            out.jacobians[0][i][k] = -a[i][k];
-            out.jacobians[0][i][k + 3] =
-                a[i][0] * hat[0][k] + a[i][1] * hat[1][k] + a[i][2] * hat[2][k];
-            out.jacobians[1][i][k] =
-                a[i][0] * r_wb[k][0] + a[i][1] * r_wb[k][1] + a[i][2] * r_wb[k][2];
+            out.pose[i][k] = -a[i][k];
+            out.pose[i][k + 3] = a[i][0] * hat[0][k] + a[i][1] * hat[1][k] + a[i][2] * hat[2][k];
+            out.point[i][k] = a[i][0] * r_wb[k][0] + a[i][1] * r_wb[k][1] + a[i][2] * r_wb[k][2];
         }
     }
-    Some(out)
+    true
 }
 
 fn relative_pose(

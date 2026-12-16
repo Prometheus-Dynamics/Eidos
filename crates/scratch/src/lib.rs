@@ -12,9 +12,24 @@
 
 extern crate alloc;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(test)]
+mod accel;
+mod arena;
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
+#[cfg(any(
+    all(feature = "neon", target_arch = "arm", target_os = "linux"),
+    all(feature = "rvv", target_arch = "riscv64", target_os = "linux"),
+))]
+mod auxv;
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 mod owners;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 /// `alloc`'s names for the `no_std` build (this crate does not depend on
 /// `eidos-core`, which has the shared prelude).
 mod prelude {
@@ -28,6 +43,7 @@ mod types;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+pub use arena::ScratchBumpArena;
 pub use types::*;
 
 #[cfg(test)]

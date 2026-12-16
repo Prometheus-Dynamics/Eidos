@@ -1,18 +1,44 @@
 #![allow(unsafe_code)]
 
+#[cfg(target_arch = "arm")]
+use crate::armv7::{uint8x16_t, vld1q_u8, vmaxvq_u8, vminvq_u8};
 #[allow(unused_imports)]
 use crate::prelude::*;
+#[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::{uint8x16_t, vld1q_u8, vmaxvq_u8, vminvq_u8};
 
+/// Whether the kernels may run: always on aarch64, on 32-bit ARM when the
+/// core has NEON. Each entry returns `None` (not handled) otherwise.
+#[inline(always)]
+fn ready() -> bool {
+    #[cfg(target_arch = "arm")]
+    {
+        crate::armv7::available()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        true
+    }
+}
+
 pub(crate) fn bitset_row_has_any_set(width: usize, row: &[u8]) -> Option<bool> {
+    if !ready() {
+        return None;
+    }
     Some(unsafe { bitset_row_has_any_set_neon(width, row) })
 }
 
 pub(crate) fn bitset_row_all_set(width: usize, row: &[u8]) -> Option<bool> {
+    if !ready() {
+        return None;
+    }
     Some(unsafe { bitset_row_all_set_neon(width, row) })
 }
 
 pub(crate) fn bitset_row_first_set(width: usize, row: &[u8]) -> Option<Option<usize>> {
+    if !ready() {
+        return None;
+    }
     Some(unsafe { bitset_row_first_set_neon(width, row) })
 }
 
@@ -175,44 +201,61 @@ mod tests {
 
     #[test]
     fn neon_bitset_row_queries_match_scalar_oracles_for_tail_widths() {
-        for width in [
-            0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1920,
-        ] {
-            for seed in [0usize, 1, 7, 23] {
-                let row = masked_row(width, seed);
-                let first = first_set_oracle(width, &row);
-                assert_eq!(
-                    bitset_row_has_any_set(width, &row),
-                    Some(first.is_some()),
-                    "has-any width {width}, seed {seed}"
-                );
-                assert_eq!(
-                    bitset_row_all_set(width, &row),
-                    Some(all_set_oracle(width, &row)),
-                    "all-set width {width}, seed {seed}"
-                );
-                assert_eq!(
-                    bitset_row_first_set(width, &row),
-                    Some(first),
-                    "first-set width {width}, seed {seed}"
-                );
-            }
-
-            let zero = vec![0u8; bitset_row_bytes(width).saturating_add(4)];
-            assert_eq!(bitset_row_has_any_set(width, &zero), Some(false));
-            assert_eq!(bitset_row_all_set(width, &zero), Some(false));
-            assert_eq!(bitset_row_first_set(width, &zero), Some(None));
-
-            let mut full = vec![u8::MAX; bitset_row_bytes(width).saturating_add(4)];
-            if width & 7 != 0 {
-                full[width / 8] = bitset_tail_mask(width);
-            }
-            assert_eq!(bitset_row_has_any_set(width, &full), Some(width > 0));
-            assert_eq!(bitset_row_all_set(width, &full), Some(width > 0));
-            assert_eq!(
-                bitset_row_first_set(width, &full),
-                Some((width > 0).then_some(0))
-            );
+        if !ready() {
+            return;
         }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.scratch.bitset_row_scan",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.scratch.bitset_row_scan",
+                    daedalus_accel::Backend::Neon64,
+                ),
+            ],
+            || {
+                for width in [
+                    0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1920,
+                ] {
+                    for seed in [0usize, 1, 7, 23] {
+                        let row = masked_row(width, seed);
+                        let first = first_set_oracle(width, &row);
+                        assert_eq!(
+                            bitset_row_has_any_set(width, &row),
+                            Some(first.is_some()),
+                            "has-any width {width}, seed {seed}"
+                        );
+                        assert_eq!(
+                            bitset_row_all_set(width, &row),
+                            Some(all_set_oracle(width, &row)),
+                            "all-set width {width}, seed {seed}"
+                        );
+                        assert_eq!(
+                            bitset_row_first_set(width, &row),
+                            Some(first),
+                            "first-set width {width}, seed {seed}"
+                        );
+                    }
+
+                    let zero = vec![0u8; bitset_row_bytes(width).saturating_add(4)];
+                    assert_eq!(bitset_row_has_any_set(width, &zero), Some(false));
+                    assert_eq!(bitset_row_all_set(width, &zero), Some(false));
+                    assert_eq!(bitset_row_first_set(width, &zero), Some(None));
+
+                    let mut full = vec![u8::MAX; bitset_row_bytes(width).saturating_add(4)];
+                    if width & 7 != 0 {
+                        full[width / 8] = bitset_tail_mask(width);
+                    }
+                    assert_eq!(bitset_row_has_any_set(width, &full), Some(width > 0));
+                    assert_eq!(bitset_row_all_set(width, &full), Some(width > 0));
+                    assert_eq!(
+                        bitset_row_first_set(width, &full),
+                        Some((width > 0).then_some(0))
+                    );
+                }
+            },
+        );
     }
 }

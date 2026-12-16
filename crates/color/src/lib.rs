@@ -9,9 +9,12 @@ extern crate alloc;
 
 use eidos_core::EidosError;
 pub use eidos_core::Rgb8;
+pub use eidos_frame::rgb565;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 pub mod catalog;
 mod ops;
 mod rows;

@@ -1,5 +1,5 @@
 use crate::EidosResult;
-use eidos_core::{EidosError, MotionMask};
+use eidos_core::{EidosError, FrameLeaseCompat as _, MotionMask};
 use eidos_frame::FrameFormatClass;
 
 pub(crate) fn validate_motion_dst(dst: &MotionMask) -> EidosResult<()> {

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "FrameLease-backed mask algorithms for Eidos."
 
@@ -16,6 +15,9 @@ eidos-scratch.workspace = true
 rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 eidos-test-fixtures.workspace = true
 # Guard-page harness for the row kernels (threshold/baseline/row_bounds_guard_tests.rs).
 libc = "0.2"
@@ -34,7 +36,9 @@ stage-timing = ["threshold-substage-timing"]
 rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon", "eidos-scratch/neon"]
+rvv = ["simd", "eidos-frame/rvv", "eidos-scratch/rvv"]
 x86 = ["eidos-frame/x86", "eidos-scratch/x86"]
+backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

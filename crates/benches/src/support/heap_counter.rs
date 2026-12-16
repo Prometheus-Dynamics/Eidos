@@ -11,7 +11,7 @@
 use std::sync::OnceLock;
 
 /// ABI version the shim reports in [`HeapCounterStats::abi_version`].
-pub const HEAP_COUNTER_ABI_VERSION: u64 = 1;
+pub(crate) const HEAP_COUNTER_ABI_VERSION: u64 = 1;
 
 /// Mirror of `struct heap_counter_stats` in `tools/heap_counter/heap_counter.h`.
 #[repr(C)]

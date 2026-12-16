@@ -15,14 +15,19 @@ pub(crate) fn run_frame_catalog_row(
     let mut checksum = 0u64;
     match row.operation {
         "luma_access" => {
-            for _ in 0..iterations {
-                for y in 0..rows.len() {
-                    let row = rows.row(y)?;
-                    row.copy_luma_to(&mut luma)?;
-                    checksum = checksum.saturating_add(luma.first().copied().unwrap_or(0) as u64);
-                    checksum = checksum.saturating_add(luma.last().copied().unwrap_or(0) as u64);
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    for y in 0..rows.len() {
+                        let row = rows.row(y)?;
+                        row.copy_luma_to(&mut luma)?;
+                        checksum =
+                            checksum.saturating_add(luma.first().copied().unwrap_or(0) as u64);
+                        checksum =
+                            checksum.saturating_add(luma.last().copied().unwrap_or(0) as u64);
+                    }
                 }
-            }
+                Ok(())
+            })?;
         }
         _ => return missing_runner("frame", row.operation),
     }

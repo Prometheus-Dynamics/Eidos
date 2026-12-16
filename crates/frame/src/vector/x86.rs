@@ -17,7 +17,9 @@ use core::arch::x86_64::*;
 
 use eidos_core::{CvBackendKind, X86Feature, detected_x86_features};
 
-use super::{F32Of, F32x, I16x, I32Of, I32x, TileRows, U8Kernel, U8x, sealed::Sealed, unzip4};
+use super::{
+    F32Of, F32x, F64x, I16x, I32Of, I32x, TileRows, U8Kernel, U8x, sealed::Sealed, unzip4,
+};
 
 /// The AVX2 backend also needs FMA for an exact [`F32x::mul_add`]. Every
 /// AVX2 processor has it (Haswell, Excavator, Zen and later); a machine
@@ -278,6 +280,31 @@ impl U8x for Sse2U8 {
                 _mm_andnot_si128(mask.0, if_clear.0),
             )
         })
+    }
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        unsafe {
+            let m55 = _mm_set1_epi8(0x55);
+            let m33 = _mm_set1_epi8(0x33);
+            let m0f = _mm_set1_epi8(0x0F);
+            let x = _mm_sub_epi8(self.0, _mm_and_si128(_mm_srli_epi16::<1>(self.0), m55));
+            let x = _mm_add_epi8(
+                _mm_and_si128(x, m33),
+                _mm_and_si128(_mm_srli_epi16::<2>(x), m33),
+            );
+            Self(_mm_and_si128(_mm_add_epi8(x, _mm_srli_epi16::<4>(x)), m0f))
+        }
+    }
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= 16);
+        unsafe {
+            let zero = _mm_setzero_si128();
+            let lo = _mm_unpacklo_epi8(self.0, zero);
+            let hi = _mm_unpackhi_epi8(self.0, zero);
+            _mm_storeu_si128(dst.as_mut_ptr().cast(), lo);
+            _mm_storeu_si128(dst.as_mut_ptr().add(8).cast(), hi);
+        }
     }
 }
 
@@ -750,6 +777,32 @@ impl U8x for Avx2U8 {
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
         Self(unsafe { _mm256_blendv_epi8(if_clear.0, if_set.0, mask.0) })
     }
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        unsafe {
+            let lut = _mm256_setr_epi8(
+                0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3,
+                2, 3, 3, 4,
+            );
+            let low_mask = _mm256_set1_epi8(0x0F);
+            let lo = _mm256_shuffle_epi8(lut, _mm256_and_si256(self.0, low_mask));
+            let hi = _mm256_shuffle_epi8(
+                lut,
+                _mm256_and_si256(_mm256_srli_epi16::<4>(self.0), low_mask),
+            );
+            Self(_mm256_add_epi8(lo, hi))
+        }
+    }
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= 32);
+        unsafe {
+            let lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(self.0));
+            let hi = _mm256_cvtepu8_epi16(_mm256_extracti128_si256::<1>(self.0));
+            _mm256_storeu_si256(dst.as_mut_ptr().cast(), lo);
+            _mm256_storeu_si256(dst.as_mut_ptr().add(16).cast(), hi);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -787,6 +840,11 @@ impl I16x for Sse2I16 {
 
     #[inline(always)]
     fn load(src: &[i16]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { _mm_loadu_si128(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
         assert!(src.len() >= 8);
         Self(unsafe { _mm_loadu_si128(src.as_ptr().cast()) })
     }
@@ -838,6 +896,10 @@ impl I16x for Sse2I16 {
         Self(unsafe { _mm_add_epi16(self.0, other.0) })
     }
     #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        Self(unsafe { _mm_adds_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
     fn wrapping_sub(self, other: Self) -> Self {
         Self(unsafe { _mm_sub_epi16(self.0, other.0) })
     }
@@ -852,6 +914,22 @@ impl I16x for Sse2I16 {
     #[inline(always)]
     fn max(self, other: Self) -> Self {
         Self(unsafe { _mm_max_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        unsafe {
+            let a = _mm_min_epi16(self.0, _mm_srli_si128::<8>(self.0));
+            let b = _mm_min_epi16(a, _mm_srli_si128::<4>(a));
+            let c = _mm_min_epi16(b, _mm_srli_si128::<2>(b));
+            _mm_cvtsi128_si32(c) as i16
+        }
+    }
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe {
+            _mm_unpacklo_epi8(_mm_loadl_epi64(src.as_ptr().cast()), _mm_setzero_si128())
+        })
     }
     #[inline(always)]
     fn shr<const N: i32>(self) -> Self {
@@ -1051,6 +1129,11 @@ impl I16x for Avx2I16 {
         Self(unsafe { _mm256_loadu_si256(src.as_ptr().cast()) })
     }
     #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
+        assert!(src.len() >= 16);
+        Self(unsafe { _mm256_loadu_si256(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
     fn store(self, dst: &mut [i16]) {
         assert!(dst.len() >= 16);
         unsafe { _mm256_storeu_si256(dst.as_mut_ptr().cast(), self.0) }
@@ -1098,6 +1181,10 @@ impl I16x for Avx2I16 {
         Self(unsafe { _mm256_add_epi16(self.0, other.0) })
     }
     #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        Self(unsafe { _mm256_adds_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
     fn wrapping_sub(self, other: Self) -> Self {
         Self(unsafe { _mm256_sub_epi16(self.0, other.0) })
     }
@@ -1112,6 +1199,21 @@ impl I16x for Avx2I16 {
     #[inline(always)]
     fn max(self, other: Self) -> Self {
         Self(unsafe { _mm256_max_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        unsafe {
+            let half = _mm_min_epi16(
+                _mm256_castsi256_si128(self.0),
+                _mm256_extracti128_si256::<1>(self.0),
+            );
+            Sse2I16(half).min_lane()
+        }
+    }
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= 16);
+        Self(unsafe { _mm256_cvtepu8_epi16(_mm_loadu_si128(src.as_ptr().cast())) })
     }
     #[inline(always)]
     fn shr<const N: i32>(self) -> Self {
@@ -1272,6 +1374,38 @@ impl I32x for Avx2I32 {
                 )
             };
             [Self(avx2_words::<0b10_00_10_00>(low, high)), Self(right)]
+        }
+    }
+    #[inline(always)]
+    fn gather_le32(data: &[u8], offsets: Self) -> Self {
+        let last = super::word_last(data.len());
+        unsafe {
+            let start = _mm256_min_epu32(offsets.0, _mm256_set1_epi32(last as i32));
+            let mut starts = [0u32; 8];
+            _mm256_storeu_si256(starts.as_mut_ptr().cast(), start);
+            let base = data.as_ptr();
+            // SAFETY: `last = data.len() - 4`, so every 4-byte unaligned load
+            // stays inside `data`.
+            let l0 = core::ptr::read_unaligned(base.add(starts[0] as usize).cast::<i32>());
+            let l1 = core::ptr::read_unaligned(base.add(starts[1] as usize).cast::<i32>());
+            let l2 = core::ptr::read_unaligned(base.add(starts[2] as usize).cast::<i32>());
+            let l3 = core::ptr::read_unaligned(base.add(starts[3] as usize).cast::<i32>());
+            let l4 = core::ptr::read_unaligned(base.add(starts[4] as usize).cast::<i32>());
+            let l5 = core::ptr::read_unaligned(base.add(starts[5] as usize).cast::<i32>());
+            let l6 = core::ptr::read_unaligned(base.add(starts[6] as usize).cast::<i32>());
+            let l7 = core::ptr::read_unaligned(base.add(starts[7] as usize).cast::<i32>());
+            Self(_mm256_setr_epi32(l0, l1, l2, l3, l4, l5, l6, l7))
+        }
+    }
+    #[inline(always)]
+    fn store_u8_clamped(self, dst: &mut [u8]) {
+        assert!(dst.len() >= 8);
+        unsafe {
+            let p16 = _mm256_packs_epi32(self.0, self.0);
+            let ordered = _mm256_permute4x64_epi64::<0b11_01_10_00>(p16);
+            let lo = _mm256_castsi256_si128(ordered);
+            let p8 = _mm_packus_epi16(lo, lo);
+            _mm_storel_epi64(dst.as_mut_ptr().cast(), p8);
         }
     }
     #[inline(always)]
@@ -1683,6 +1817,7 @@ impl Sealed for Sse2F32 {}
 // matching `run_*` entry. Loads and stores check the slice length first.
 impl F32x for Sse2F32 {
     type I32 = Sse2I32;
+    type F64 = Sse2F64;
     const LANES: usize = 4;
 
     #[inline(always)]
@@ -1789,6 +1924,7 @@ impl Sealed for Avx2F32 {}
 // matching `run_*` entry. Loads and stores check the slice length first.
 impl F32x for Avx2F32 {
     type I32 = Avx2I32;
+    type F64 = Avx2F64;
     const LANES: usize = 8;
 
     #[inline(always)]
@@ -1874,5 +2010,106 @@ impl F32x for Avx2F32 {
     #[inline(always)]
     fn from_bits(bits: Avx2I32) -> Self {
         Self(cast_ps(bits.0))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Sse2F64(__m128d);
+
+impl Sealed for Sse2F64 {}
+
+// SAFETY (all methods): reached only from `Sse2F32`, inside the matching
+// `run_*` entry. Loads and stores check the slice length first.
+impl F64x for Sse2F64 {
+    const LANES: usize = 2;
+
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        Self(unsafe { _mm_set1_pd(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f64]) -> Self {
+        assert!(src.len() >= 2);
+        Self(unsafe { _mm_loadu_pd(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f64]) {
+        assert!(dst.len() >= 2);
+        unsafe { _mm_storeu_pd(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { _mm_add_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { _mm_sub_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { _mm_mul_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { _mm_div_pd(self.0, other.0) })
+    }
+    /// `cvtpd2ps` rounds with MXCSR's mode, round to nearest even.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 2);
+        unsafe {
+            _mm_storel_epi64(
+                dst.as_mut_ptr().cast::<__m128i>(),
+                _mm_castps_si128(_mm_cvtpd_ps(self.0)),
+            )
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Avx2F64(__m256d);
+
+impl Sealed for Avx2F64 {}
+
+// SAFETY (all methods): reached only from `Avx2F32`, inside the matching
+// `run_*` entry. Loads and stores check the slice length first.
+impl F64x for Avx2F64 {
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        Self(unsafe { _mm256_set1_pd(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f64]) -> Self {
+        assert!(src.len() >= 4);
+        Self(unsafe { _mm256_loadu_pd(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f64]) {
+        assert!(dst.len() >= 4);
+        unsafe { _mm256_storeu_pd(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { _mm256_add_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { _mm256_sub_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { _mm256_mul_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { _mm256_div_pd(self.0, other.0) })
+    }
+    /// `vcvtpd2ps` rounds with MXCSR's mode, round to nearest even.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 4);
+        unsafe { _mm_storeu_ps(dst.as_mut_ptr(), _mm256_cvtpd_ps(self.0)) }
     }
 }

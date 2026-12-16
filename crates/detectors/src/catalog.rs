@@ -5,10 +5,12 @@ use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, BitGridSampleMode, CornerRefiner, MarkerValidationConfig,
     MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder, SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
 };
+use eidos_core::CvOperationId;
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed, no_paths,
 };
-use eidos_core::{CvOperationId, FrameLease};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::aruco::{
@@ -76,13 +78,17 @@ struct DetectorOp {
 
 impl CatalogOp for DetectorOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
-        self.op
-            .apply_into(frame, outputs.get::<ArucoDetections>(0)?)
+        let frame = inputs.frame(0)?;
+        let detections = outputs.get::<ArucoDetections>(0)?;
+        // A lease is read through one window for the whole call, as before.
+        match frame.as_lease() {
+            Some(lease) => self.op.apply_into(lease, detections),
+            None => self.op.apply_into_ref(&frame, detections),
+        }
     }
 }
 
-/// Parameters of `detectors.tracked_detect` and `detectors.aruco_tracked`
+/// Parameters of `detectors.aruco_tracked`
 /// ([`TrackedTagDetector`]: the staged chain with its separate validation
 /// at the default gates and default refinement, and the tracking schedule).
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -110,10 +116,10 @@ pub struct TrackedDetectorParams {
     #[param(default = true)]
     pub require_dark_border: bool,
     /// Search the whole frame at least every this many frames.
-    #[param(default = 8, range(1, 100000))]
+    #[param(default = 8, range(1, 100000), unit = "frames")]
     pub full_search_every: u32,
     /// Window margin around a track's predicted corners, full-frame pixels.
-    #[param(default = 16.0, range(0.0, 4096.0))]
+    #[param(default = 16.0, range(0.0, 4096.0), unit = "px")]
     pub roi_margin: f32,
     /// Window margin as a fraction of the tag's mean side.
     #[param(default = 0.5, range(0.0, 16.0))]
@@ -125,7 +131,7 @@ pub struct TrackedDetectorParams {
     #[param(default = 32, range(1, 4096))]
     pub max_tracks: usize,
     /// A track missed on more consecutive frames is dropped.
-    #[param(default = 12, range(0, 1000))]
+    #[param(default = 12, range(0, 1000), unit = "frames")]
     pub max_missed_frames: u32,
     /// Grey change of sampled pixels that makes a frame a full search; 0 turns the cue off.
     #[param(default = 24.0, range(0.0, 255.0))]
@@ -186,11 +192,14 @@ struct TrackedDetectorOp {
 
 impl CatalogOp for TrackedDetectorOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
-        // The half-size companion when the frame carries one.
-        let level = frame.pyramid_level(1).unwrap_or(frame);
-        self.op
-            .apply_into(TrackedTagArgs { frame, level }, &mut self.out)?;
+        let frame = inputs.frame(0)?;
+        self.op.apply_into(
+            TrackedTagArgs {
+                frame,
+                level: frame,
+            },
+            &mut self.out,
+        )?;
         let detections = outputs.get::<ArucoDetections>(0)?;
         detections.items.clear();
         detections
@@ -226,16 +235,6 @@ const OPERATIONS: &[OpDescriptor] = &[
                 op: ArucoDetector::new(DetectorParams::from_params(params).config()),
             })
         },
-    },
-    OpDescriptor {
-        id: CvOperationId::DetectorTrackedTags,
-        name: "detectors.tracked_detect",
-        summary: "ArUco/AprilTag detection with tag tracking: full search on a schedule, windows around predicted tags in between.",
-        inputs: &[OpPort::new("frame", IoKind::Frame)],
-        outputs: &[OpPort::new("detections", IoKind::Detections)],
-        params: TrackedDetectorParams::PARAMS,
-        paths: no_paths,
-        instantiate: tracked_detector,
     },
     OpDescriptor {
         id: CvOperationId::DetectorTrackedTags,

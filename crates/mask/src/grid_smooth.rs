@@ -116,34 +116,6 @@ fn smooth_radius_one(src: &[u32], dst: &mut [u32], cols: usize, rows: usize) {
     smooth_two_rows(src, dst, cols, row - cols, row, row);
 }
 
-pub(crate) fn smooth_radius_one_bounded_row(
-    row_above: Option<&[u32]>,
-    row: &[u32],
-    row_below: Option<&[u32]>,
-    dst: &mut [u32],
-) {
-    let cols = row.len().min(dst.len());
-    if cols == 0 {
-        return;
-    }
-    debug_assert!(row_above.is_none_or(|values| values.len() >= cols));
-    debug_assert!(row_below.is_none_or(|values| values.len() >= cols));
-
-    let vertical_rows = 1 + usize::from(row_above.is_some()) + usize::from(row_below.is_some());
-    for x in 0..cols {
-        let x0 = x.saturating_sub(1);
-        let x1 = x.saturating_add(1).min(cols - 1);
-        let mut sum = 0u32;
-        for values in [row_above, Some(row), row_below].into_iter().flatten() {
-            for &value in &values[x0..=x1] {
-                sum = sum.saturating_add(value);
-            }
-        }
-        let n = (vertical_rows * (x1 - x0 + 1)) as u32;
-        dst[x] = rounded_average(sum, n);
-    }
-}
-
 #[inline]
 fn smooth_one_row(src: &[u32], dst: &mut [u32], cols: usize, src_row: usize, dst_row: usize) {
     if cols == 1 {

@@ -8,14 +8,15 @@ use crate::{
     TileMeanStddevFixedPointNormalize, TileMeanStddevNormalize, TileMeanStddevNormalizeConfig,
     TilePercentileContrastConfig, TilePercentileContrastStretch, UnsharpMask, UnsharpMaskConfig,
 };
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind,
     CvPathDeclaration, CvPathKind, CvRun, EidosError, FourCc,
 };
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::{
-    LumaPolicy, LumaSourceKind, luma_source, row_execution, validate_no_alias_if_required,
-    validate_same_dimensions, validate_writable,
+    LumaPolicy, LumaSourceKind, luma_source_ref, row_execution, validate_no_alias_if_required_ref,
+    validate_same_dimensions_ref, validate_writable,
 };
 
 mod baseline;
@@ -106,8 +107,10 @@ pub(crate) fn tallied<T>(op: impl FnOnce() -> EidosResult<T>) -> EidosResult<(T,
 
 /// Maps every pixel through `table` in place, returning the executor report
 /// and the backend that wrote most rows. The vector lookup runs where the
-/// backend has native table lookups (AVX2, NEON); SSE2 has no byte shuffle,
-/// and `wide` measured 1.16-1.22x of the scalar loop on an x86-64 host.
+/// backend has native table lookups (AVX2, NEON, RVV's indexed loads: 4.4x
+/// fewer instructions than the scalar loop under qemu); SSE2 has no byte
+/// shuffle, and `wide` measured 1.16-1.22x of the scalar loop on an x86-64
+/// host.
 pub(crate) fn apply_luma_lut_in_place(
     frame: &mut eidos_core::LumaFrame,
     table: &[u8; 256],
@@ -116,7 +119,7 @@ pub(crate) fn apply_luma_lut_in_place(
     validate_writable(frame.as_frame_mut())?;
     let vector = matches!(
         crate::lanes::dispatched_lanes().1,
-        CvBackendKind::X86Avx2 | CvBackendKind::Neon
+        CvBackendKind::X86Avx2 | eidos_frame::NEON_BACKEND | CvBackendKind::Rvv
     );
     // A table lookup per byte costs several compares, so the lookup takes
     // the automatic policy: at 640x480 it ran 1.6x faster on four Rayon
@@ -166,15 +169,23 @@ fn for_each_span(
     )
 }
 
-/// Whether the exact stretch runs on the vector layer: x86 and NEON builds.
-/// On `wide` alone it measured about 20% slower than the scalar loop, which
-/// LLVM auto-vectorizes, so that build and the default one keep the loop.
+/// Whether the exact stretch runs on the vector layer: x86, NEON and RVV
+/// builds. On `wide` alone it measured about 20% slower than the scalar loop,
+/// which LLVM auto-vectorizes, so that build and the default one keep the
+/// loop.
 pub(crate) const STRETCH_ON_VECTOR_LAYER: bool = cfg!(any(
     all(
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ),
-    all(feature = "neon", target_arch = "aarch64")
+    all(feature = "rvv", target_arch = "riscv64"),
+    all(
+        feature = "neon",
+        any(
+            target_arch = "aarch64",
+            all(target_arch = "arm", target_os = "linux")
+        )
+    )
 ));
 
 /// Stretches every row in place with the exact affine, returning the executor

@@ -25,11 +25,13 @@ pub(super) fn vhgw_rect_horizontal(
     scratch: &mut Vec<u8>,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
-    let dst_rows = dst.as_frame().visible_rows(0)?;
-    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "morphology source and destination shapes differ",
-        });
+    {
+        let dst_rows = dst.as_frame().visible_rows(0)?;
+        if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "morphology source and destination shapes differ",
+            });
+        }
     }
     let width = src_rows.row_bytes();
     #[cfg(feature = "rayon")]
@@ -75,22 +77,28 @@ pub(super) fn vhgw_rect_vertical(
     scratch: &mut Vec<u8>,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let src_rows = src.as_frame().visible_rows(0)?;
-    let dst_rows = dst.as_frame().visible_rows(0)?;
-    if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
-        return Err(EidosError::IncompatibleFrames {
-            reason: "morphology source and destination shapes differ",
-        });
+    {
+        let dst_rows = dst.as_frame().visible_rows(0)?;
+        if src_rows.len() != dst_rows.len() || src_rows.row_bytes() != dst_rows.row_bytes() {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "morphology source and destination shapes differ",
+            });
+        }
     }
     let height = src_rows.len();
     let width = src_rows.row_bytes();
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let dst_plane = dst_planes
-        .get_mut(0)
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let dst_plane = dst_write
+        .plane(0)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "morphology destination has no writable plane",
         })?;
-    let dst_stride = dst_plane.stride();
-    let dst_data = dst_plane.data();
+    let dst_stride = dst_plane.stride;
+    let dst_data = dst_plane.data;
     let needed = height.saturating_mul(4);
     if scratch.len() < needed {
         scratch.resize(needed, 0);
@@ -139,15 +147,17 @@ fn vhgw_rect_horizontal_rayon(
                 reason: "parallel VHGW destination span overflowed",
             })?
     };
-    let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "parallel VHGW destination has no writable plane",
-        })?;
-    let actual_len = plane.data().len();
+    let mutability = dst.as_frame().mutability();
+    let mut write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "parallel VHGW destination has no writable plane",
+    })?;
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(

@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use crate::{DetectionSmoother, DetectionTrack, SmoothingConfig};
 use eidos_aruco::{ArucoDetection2d, ArucoDetections};
@@ -7,7 +8,7 @@ impl DetectionSmoother {
     pub fn new(config: SmoothingConfig) -> Self {
         Self {
             config: normalized_config(config),
-            tracks: HashMap::new(),
+            tracks: Default::default(),
             seen_ids: Default::default(),
         }
     }
@@ -22,7 +23,7 @@ impl DetectionSmoother {
     }
 
     pub fn track(&self, id: u32) -> Option<&DetectionTrack> {
-        self.tracks.get(&id)
+        self.tracks.get(id)
     }
 
     pub fn apply(&mut self, detections: &mut ArucoDetections) {
@@ -35,10 +36,9 @@ impl DetectionSmoother {
 
     fn apply_at(&mut self, detections: &mut ArucoDetections, frame_index: Option<u64>) {
         self.seen_ids.clear();
-        self.seen_ids.reserve(detections.items.len());
         for detection in &mut detections.items {
             self.seen_ids.insert(detection.id);
-            match self.tracks.get_mut(&detection.id) {
+            match self.tracks.get_mut(detection.id) {
                 Some(track) => {
                     if !should_reset_track(self.config, &track.detection, detection) {
                         smooth_detection(self.config.alpha, &track.detection, detection);

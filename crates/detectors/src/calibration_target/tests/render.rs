@@ -11,6 +11,9 @@ use eidos_calibration::{
     rodrigues_to_matrix, undistort_iter,
 };
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::calibration_target::{CharucoBoard, ChessboardBoard};
 
 /// Camera and image size, with the undistorted ray of every supersample.
@@ -23,6 +26,36 @@ pub(crate) struct Sim {
 }
 
 impl Sim {
+    /// The camera's [`Sim`], shared with the calling thread's last two
+    /// requests of the same camera and size. A `Sim` is a pure function of
+    /// them (bit for bit), and building one undistorts every supersample's ray
+    /// (about 4.9 M at 640 x 480), which was most of each board test: tests
+    /// that render several boards through one camera build it once. Two
+    /// entries per thread bound the memory (about 80 MB each) when the test
+    /// harness runs tests on parallel threads.
+    pub(crate) fn shared(calibration: CameraCalibration, width: usize, height: usize) -> Rc<Self> {
+        thread_local! {
+            static SIMS: RefCell<Vec<(String, Rc<Sim>)>> = const { RefCell::new(Vec::new()) };
+        }
+        // Debug prints every f64 in its shortest round-trip form: equal keys, equal cameras.
+        let key = format!("{calibration:?} {width}x{height}");
+        SIMS.with(|sims| {
+            let mut sims = sims.borrow_mut();
+            if let Some(i) = sims.iter().position(|(k, _)| *k == key) {
+                let hit = sims.remove(i);
+                let sim = Rc::clone(&hit.1);
+                sims.push(hit);
+                return sim;
+            }
+            let sim = Rc::new(Self::new(calibration, width, height));
+            if sims.len() == 2 {
+                sims.remove(0);
+            }
+            sims.push((key, Rc::clone(&sim)));
+            sim
+        })
+    }
+
     pub(crate) fn new(calibration: CameraCalibration, width: usize, height: usize) -> Self {
         let k = calibration.intrinsics;
         let mut rays = Vec::with_capacity(width * height * SUBSAMPLES * SUBSAMPLES);
@@ -235,6 +268,16 @@ pub(crate) fn chessboard_shade(squares_x: i64, squares_y: i64, s: f64) -> impl F
 /// the layout says so, and in each marker square the marker of the board's
 /// dictionary id for that layout index (bit set is white; black border).
 pub(crate) fn charuco_shade(board: &CharucoBoard) -> impl Fn(f64, f64) -> u8 + use<> {
+    charuco_shade_with_rotation(board, 0)
+}
+
+/// Renders a ChArUco board with every marker rotated by `marker_rotation`
+/// quarter turns (`2` matches OpenCV `cv2.aruco.CharucoBoard` printed
+/// AprilTag ChArUco boards where markers are rotated 180°).
+pub(crate) fn charuco_shade_with_rotation(
+    board: &CharucoBoard,
+    marker_rotation: u8,
+) -> impl Fn(f64, f64) -> u8 + use<> {
     let s = board.square_size();
     let m = board.marker_size();
     let dict = dictionary(board.dictionary());
@@ -243,7 +286,7 @@ pub(crate) fn charuco_shade(board: &CharucoBoard) -> impl Fn(f64, f64) -> u8 + u
     let bits: Vec<Option<BitGrid>> = (0..board.marker_count())
         .map(|index| {
             let id = board.marker_id(index)?;
-            BitGrid::from_marker(dict, id, 0)
+            BitGrid::from_marker(dict, id, marker_rotation)
         })
         .collect();
     // Layout index of every marker square, row-major over the squares; None

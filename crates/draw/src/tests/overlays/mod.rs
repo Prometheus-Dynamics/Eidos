@@ -393,82 +393,91 @@ fn frame_overlay_composites_into_caller_destination() {
 
 #[test]
 fn frame_overlay_blend_modes_match_expected_mixed_layouts() {
-    let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Bgr3))
-        .expect("same-layout source");
-    let mut same_layout_dst = overlay_test_frame(FixtureFormat::Bgr3);
-    same_layout_dst
-        .visible_rows_mut(0)
-        .expect("same-layout rows")
-        .for_each_row_mut(|_, mut row| row.data().fill(1));
-    FrameOverlay::new(DrawConfig {
-        blend: BlendMode::SourceOver,
-        ..DrawConfig::default()
-    })
-    .apply(FrameOverlayArgs {
-        src: &src,
-        dst: &mut same_layout_dst,
-    })
-    .expect("same-layout source-over overlay");
-    assert_eq!(
-        &same_layout_dst
-            .planes()
-            .pop()
-            .expect("same-layout plane")
-            .data()[0..9],
-        &[30, 20, 10, 40, 30, 20, 50, 40, 30]
-    );
+    crate::accel::conform_scalar(
+        &[
+            "eidos.draw.overlay_frame",
+            "eidos.draw.overlay_frame_replace",
+            "eidos.draw.overlay_frame_source_over",
+        ],
+        || {
+            let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Bgr3))
+                .expect("same-layout source");
+            let mut same_layout_dst = overlay_test_frame(FixtureFormat::Bgr3);
+            same_layout_dst
+                .visible_rows_mut(0)
+                .expect("same-layout rows")
+                .for_each_row_mut(|_, mut row| row.data().fill(1));
+            FrameOverlay::new(DrawConfig {
+                blend: BlendMode::SourceOver,
+                ..DrawConfig::default()
+            })
+            .apply(FrameOverlayArgs {
+                src: &src,
+                dst: &mut same_layout_dst,
+            })
+            .expect("same-layout source-over overlay");
+            assert_eq!(
+                &same_layout_dst
+                    .planes()
+                    .pop()
+                    .expect("same-layout plane")
+                    .data()[0..9],
+                &[30, 20, 10, 40, 30, 20, 50, 40, 30]
+            );
 
-    let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Bgr3))
-        .expect("opaque packed source");
-    let mut source_over_dst = overlay_test_frame(FixtureFormat::Rgba);
-    FrameOverlay::new(DrawConfig {
-        blend: BlendMode::SourceOver,
-        ..DrawConfig::default()
-    })
-    .apply(FrameOverlayArgs {
-        src: &src,
-        dst: &mut source_over_dst,
-    })
-    .expect("source-over overlay");
-    assert_eq!(
-        &source_over_dst
-            .planes()
-            .pop()
-            .expect("source-over plane")
-            .data()[0..12],
-        &[10, 20, 30, 255, 20, 30, 40, 255, 30, 40, 50, 255]
-    );
+            let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Bgr3))
+                .expect("opaque packed source");
+            let mut source_over_dst = overlay_test_frame(FixtureFormat::Rgba);
+            FrameOverlay::new(DrawConfig {
+                blend: BlendMode::SourceOver,
+                ..DrawConfig::default()
+            })
+            .apply(FrameOverlayArgs {
+                src: &src,
+                dst: &mut source_over_dst,
+            })
+            .expect("source-over overlay");
+            assert_eq!(
+                &source_over_dst
+                    .planes()
+                    .pop()
+                    .expect("source-over plane")
+                    .data()[0..12],
+                &[10, 20, 30, 255, 20, 30, 40, 255, 30, 40, 50, 255]
+            );
 
-    let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Rgba))
-        .expect("alpha packed source");
-    let mut replace_dst = overlay_test_frame(FixtureFormat::Bgr3);
-    FrameOverlay::new(DrawConfig {
-        blend: BlendMode::Replace,
-        ..DrawConfig::default()
-    })
-    .apply(FrameOverlayArgs {
-        src: &src,
-        dst: &mut replace_dst,
-    })
-    .expect("replace overlay");
-    assert_eq!(
-        &replace_dst.planes().pop().expect("replace plane").data()[0..9],
-        &[30, 20, 10, 40, 30, 20, 50, 40, 30]
-    );
+            let src = OverlayFrame::try_from_frame(overlay_test_frame(FixtureFormat::Rgba))
+                .expect("alpha packed source");
+            let mut replace_dst = overlay_test_frame(FixtureFormat::Bgr3);
+            FrameOverlay::new(DrawConfig {
+                blend: BlendMode::Replace,
+                ..DrawConfig::default()
+            })
+            .apply(FrameOverlayArgs {
+                src: &src,
+                dst: &mut replace_dst,
+            })
+            .expect("replace overlay");
+            assert_eq!(
+                &replace_dst.planes().pop().expect("replace plane").data()[0..9],
+                &[30, 20, 10, 40, 30, 20, 50, 40, 30]
+            );
 
-    let mut additive_dst = overlay_test_frame(FixtureFormat::Bgra);
-    FrameOverlay::new(DrawConfig {
-        blend: BlendMode::Additive,
-        ..DrawConfig::default()
-    })
-    .apply(FrameOverlayArgs {
-        src: &src,
-        dst: &mut additive_dst,
-    })
-    .expect("additive overlay");
-    assert_eq!(
-        &additive_dst.planes().pop().expect("additive plane").data()[0..12],
-        &[35, 23, 12, 255, 48, 36, 24, 255, 62, 49, 37, 255]
+            let mut additive_dst = overlay_test_frame(FixtureFormat::Bgra);
+            FrameOverlay::new(DrawConfig {
+                blend: BlendMode::Additive,
+                ..DrawConfig::default()
+            })
+            .apply(FrameOverlayArgs {
+                src: &src,
+                dst: &mut additive_dst,
+            })
+            .expect("additive overlay");
+            assert_eq!(
+                &additive_dst.planes().pop().expect("additive plane").data()[0..12],
+                &[35, 23, 12, 255, 48, 36, 24, 255, 62, 49, 37, 255]
+            );
+        },
     );
 }
 
@@ -639,4 +648,35 @@ fn overlay_test_frame(format: FixtureFormat) -> eidos_core::FrameLease {
             _ => panic!("unexpected overlay test format {format:?}"),
         });
     frame
+}
+
+#[test]
+fn heatmap_colors_saturate_at_the_ends_of_any_range() {
+    let gray = |min_value, max_value, value| {
+        HeatMapDrawer::new(
+            HeatMapStyle {
+                color_map: HeatMapColorMap::Grayscale,
+                min_value,
+                max_value,
+                alpha: 255,
+            },
+            DrawConfig::default(),
+        )
+        .color_for_value(value)
+        .r
+    };
+    // A range starting at 255 holds one value: everything maps to its start.
+    for value in [0, 1, 128, 254, 255] {
+        assert_eq!(gray(255, 255, value), 0, "min 255, value {value}");
+        assert_eq!(gray(255, 3, value), 0, "min 255 max 3, value {value}");
+    }
+    // Values past the range's end saturate instead of wrapping.
+    assert_eq!(gray(50, 60, 60), 255);
+    assert_eq!(gray(50, 60, 61), 255);
+    assert_eq!(gray(50, 60, 200), 255);
+    assert_eq!(gray(100, 101, 255), 255);
+    assert_eq!(gray(7, 7, 9), 255);
+    assert_eq!(gray(50, 60, 55), 127);
+    assert_eq!(gray(50, 60, 10), 0);
+    assert_eq!(gray(0, 255, 77), 77);
 }

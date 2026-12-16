@@ -14,7 +14,7 @@ fn running_variance_background_initializes_from_first_frame() {
 
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             dst: &mut dst,
         })
         .expect("background");
@@ -62,31 +62,33 @@ fn running_variance_background_uses_sigma_gate_and_adapts() {
 
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect("initialize");
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &small_change,
+            frame: (&small_change).into(),
             dst: &mut dst,
         })
         .expect("small change");
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..2], &[0, 0]);
+    drop(plane);
 
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &large_change,
+            frame: (&large_change).into(),
             dst: &mut dst,
         })
         .expect("large change");
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..2], &[255, 255]);
+    drop(plane);
 
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &large_change,
+            frame: (&large_change).into(),
             dst: &mut dst,
         })
         .expect("adapted large change");
@@ -126,7 +128,7 @@ fn running_variance_background_matches_full_frame_oracle_for_sigma_and_update_po
 
         model
             .apply(RunningVarianceBackgroundArgs {
-                frame: &first,
+                frame: (&first).into(),
                 dst: &mut dst,
             })
             .expect("initialize");
@@ -144,7 +146,7 @@ fn running_variance_background_matches_full_frame_oracle_for_sigma_and_update_po
         );
         model
             .apply(RunningVarianceBackgroundArgs {
-                frame: &second,
+                frame: (&second).into(),
                 dst: &mut dst,
             })
             .expect("second");
@@ -162,7 +164,7 @@ fn running_variance_background_matches_full_frame_oracle_for_sigma_and_update_po
         );
         model
             .apply(RunningVarianceBackgroundArgs {
-                frame: &third,
+                frame: (&third).into(),
                 dst: &mut dst,
             })
             .expect("third");
@@ -222,7 +224,7 @@ fn running_variance_background_matches_oracle_across_simd_tail_widths() {
 
         model
             .apply(RunningVarianceBackgroundArgs {
-                frame: &first,
+                frame: (&first).into(),
                 dst: &mut dst,
             })
             .expect("initialize");
@@ -234,7 +236,7 @@ fn running_variance_background_matches_oracle_across_simd_tail_widths() {
         );
         model
             .apply(RunningVarianceBackgroundArgs {
-                frame: &second,
+                frame: (&second).into(),
                 dst: &mut dst,
             })
             .expect("update");
@@ -283,7 +285,7 @@ fn running_background_models_match_one_column_oracles_without_touching_padding()
 
     average
         .apply(RunningAverageBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut average_dst,
         })
         .expect("average initialize");
@@ -294,7 +296,7 @@ fn running_background_models_match_one_column_oracles_without_touching_padding()
         running_average_oracle_step(average_config, &mut expected_average_model, &second_values);
     average
         .apply(RunningAverageBackgroundArgs {
-            frame: &second,
+            frame: (&second).into(),
             dst: &mut average_dst,
         })
         .expect("average second");
@@ -308,7 +310,7 @@ fn running_background_models_match_one_column_oracles_without_touching_padding()
         running_average_oracle_step(average_config, &mut expected_average_model, &third_values);
     average
         .apply(RunningAverageBackgroundArgs {
-            frame: &third,
+            frame: (&third).into(),
             dst: &mut average_dst,
         })
         .expect("average third");
@@ -334,7 +336,7 @@ fn running_background_models_match_one_column_oracles_without_touching_padding()
 
     variance
         .apply(RunningVarianceBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut variance_dst,
         })
         .expect("variance initialize");
@@ -349,7 +351,7 @@ fn running_background_models_match_one_column_oracles_without_touching_padding()
     );
     variance
         .apply(RunningVarianceBackgroundArgs {
-            frame: &second,
+            frame: (&second).into(),
             dst: &mut variance_dst,
         })
         .expect("variance second");
@@ -367,7 +369,7 @@ fn running_background_models_match_one_column_oracles_without_touching_padding()
     );
     variance
         .apply(RunningVarianceBackgroundArgs {
-            frame: &third,
+            frame: (&third).into(),
             dst: &mut variance_dst,
         })
         .expect("variance third");
@@ -413,13 +415,13 @@ fn running_variance_background_reads_first_class_luma_sources() {
 
         model
             .apply(RunningVarianceBackgroundArgs {
-                frame: &first,
+                frame: (&first).into(),
                 dst: &mut dst,
             })
             .expect("initialize");
         model
             .apply(RunningVarianceBackgroundArgs {
-                frame: &second,
+                frame: (&second).into(),
                 dst: &mut dst,
             })
             .expect("second");
@@ -448,7 +450,7 @@ fn running_variance_background_reset_allows_new_dimensions() {
 
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect("initialize");
@@ -458,7 +460,7 @@ fn running_variance_background_reset_allows_new_dimensions() {
     let mut dst = motion_mask(3, 1, 0);
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &second,
+            frame: (&second).into(),
             dst: &mut dst,
         })
         .expect("reinitialize");
@@ -468,7 +470,7 @@ fn running_variance_background_reset_allows_new_dimensions() {
 }
 
 #[test]
-fn running_variance_background_rejects_invalid_config_and_shape_changes() {
+fn running_variance_background_rejects_invalid_config_and_restart_on_shape_changes() {
     let first = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -503,7 +505,7 @@ fn running_variance_background_rejects_invalid_config_and_shape_changes() {
         let mut invalid = RunningVarianceBackground::new(config);
         let err = invalid
             .apply(RunningVarianceBackgroundArgs {
-                frame: &first,
+                frame: (&first).into(),
                 dst: &mut dst,
             })
             .expect_err("invalid config should fail");
@@ -513,18 +515,23 @@ fn running_variance_background_rejects_invalid_config_and_shape_changes() {
     let mut model = RunningVarianceBackground::new(RunningVarianceBackgroundConfig::default());
     model
         .apply(RunningVarianceBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect("initialize");
+    // A frame of another size starts the model over (never an error that
+    // repeats on every later frame).
     let mut dst = motion_mask(3, 1, 0);
-    let err = model
-        .apply(RunningVarianceBackgroundArgs {
-            frame: &second,
-            dst: &mut dst,
-        })
-        .expect_err("shape change should fail");
-    assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
+    for _ in 0..2 {
+        model
+            .apply(RunningVarianceBackgroundArgs {
+                frame: (&second).into(),
+                dst: &mut dst,
+            })
+            .expect("a new size starts the model over");
+    }
+    assert_eq!(model.dimensions(), Some((3, 1)));
+    assert_eq!(model.frame_count(), 2);
 }
 
 /// The first frame seeds the models on the same route as the updates, so
@@ -553,7 +560,7 @@ fn background_models_report_the_seeding_backend_on_the_first_frame() {
             .with_metrics_level(CvMetricsLevel::Summary);
         average
             .apply(RunningAverageBackgroundArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 dst: &mut dst,
             })
             .expect("seed average");
@@ -563,7 +570,7 @@ fn background_models_report_the_seeding_backend_on_the_first_frame() {
                 .with_metrics_level(CvMetricsLevel::Summary);
         variance
             .apply(RunningVarianceBackgroundArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 dst: &mut dst,
             })
             .expect("seed variance");

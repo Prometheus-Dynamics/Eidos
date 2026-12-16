@@ -4,7 +4,7 @@
 
 use core::arch::aarch64::*;
 
-use super::{F32x, I16x, I32x, U8Kernel, U8x, sealed::Sealed, unzip4};
+use super::{F32x, F64x, I16x, I32x, U8Kernel, U8x, sealed::Sealed, unzip4};
 
 pub(super) fn run<K: U8Kernel>(kernel: K) -> K::Output {
     kernel.run::<NeonU8>()
@@ -266,6 +266,34 @@ impl U8x for NeonU8 {
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
         Self(unsafe { vbslq_u8(mask.0, if_set.0, if_clear.0) })
     }
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        Self(unsafe { vcntq_u8(self.0) })
+    }
+    /// Tree of seven `sri` (depth 3, zero constants): each lane of `masks[k]`
+    /// is `0x00` or `0xFF`, so top bits shift right into place cleanly.
+    #[inline(always)]
+    fn pack_mask_bits(masks: [Self; 8]) -> Self {
+        unsafe {
+            let p0 = vsriq_n_u8::<1>(masks[0].0, masks[1].0);
+            let p1 = vsriq_n_u8::<1>(masks[2].0, masks[3].0);
+            let p2 = vsriq_n_u8::<1>(masks[4].0, masks[5].0);
+            let p3 = vsriq_n_u8::<1>(masks[6].0, masks[7].0);
+            let q0 = vsriq_n_u8::<2>(p0, p1);
+            let q1 = vsriq_n_u8::<2>(p2, p3);
+            Self(vsriq_n_u8::<4>(q0, q1))
+        }
+    }
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= 16);
+        unsafe {
+            let lo = vmovl_u8(vget_low_u8(self.0));
+            let hi = vmovl_high_u8(self.0);
+            vst1q_u16(dst.as_mut_ptr(), lo);
+            vst1q_u16(dst.as_mut_ptr().add(8), hi);
+        }
+    }
 }
 
 /// [`U8x::concat_shift`] by `k` bytes: `ext`. `k` is a constant after
@@ -351,6 +379,11 @@ impl I16x for NeonI16 {
         Self(unsafe { vld1q_s16(src.as_ptr()) })
     }
     #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { vld1q_s16(src.as_ptr().cast()) })
+    }
+    #[inline(always)]
     fn store(self, dst: &mut [i16]) {
         assert!(dst.len() >= 8);
         unsafe { vst1q_s16(dst.as_mut_ptr(), self.0) }
@@ -393,6 +426,10 @@ impl I16x for NeonI16 {
         Self(unsafe { vaddq_s16(self.0, other.0) })
     }
     #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        Self(unsafe { vqaddq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
     fn wrapping_sub(self, other: Self) -> Self {
         Self(unsafe { vsubq_s16(self.0, other.0) })
     }
@@ -407,6 +444,15 @@ impl I16x for NeonI16 {
     #[inline(always)]
     fn max(self, other: Self) -> Self {
         Self(unsafe { vmaxq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        unsafe { vminvq_s16(self.0) }
+    }
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { vreinterpretq_s16_u16(vmovl_u8(vld1_u8(src.as_ptr()))) })
     }
     #[inline(always)]
     fn shr<const N: i32>(self) -> Self {
@@ -475,6 +521,44 @@ impl I32x for NeonI32 {
                 Self(vreinterpretq_s32_u32(right)),
             ]
         }
+    }
+
+    /// Four clamped 4-byte unaligned loads assembled directly into one
+    /// register (no 8-byte window shift or `uzp`).
+    #[inline(always)]
+    fn gather_le32(data: &[u8], offsets: Self) -> Self {
+        let last = super::word_last(data.len());
+        unsafe {
+            let starts = vminq_u32(vreinterpretq_u32_s32(offsets.0), vdupq_n_u32(last));
+            let base = data.as_ptr();
+            // SAFETY: every lane of `starts` is at most `data.len() - 4`, so
+            // a four-byte unaligned load stays inside `data`.
+            let l0 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<0>(starts) as usize).cast::<u32>(),
+            );
+            let l1 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<1>(starts) as usize).cast::<u32>(),
+            );
+            let l2 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<2>(starts) as usize).cast::<u32>(),
+            );
+            let l3 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<3>(starts) as usize).cast::<u32>(),
+            );
+            let words = [l0, l1, l2, l3];
+            Self(vreinterpretq_s32_u32(vld1q_u32(words.as_ptr())))
+        }
+    }
+
+    #[inline(always)]
+    fn store_u8_clamped(self, dst: &mut [u8]) {
+        assert!(dst.len() >= 4);
+        let packed = unsafe {
+            let u16s = vqmovun_s32(self.0);
+            let u8s = vqmovn_u16(vcombine_u16(u16s, u16s));
+            vget_lane_u32::<0>(vreinterpret_u32_u8(u8s))
+        };
+        dst[..4].copy_from_slice(&packed.to_ne_bytes());
     }
 
     #[inline(always)]
@@ -572,6 +656,7 @@ impl Sealed for NeonF32 {}
 // stores check the slice length first.
 impl F32x for NeonF32 {
     type I32 = NeonI32;
+    type F64 = NeonF64;
     const LANES: usize = 4;
 
     #[inline(always)]
@@ -656,5 +741,53 @@ impl F32x for NeonF32 {
     #[inline(always)]
     fn round_half_away(self) -> NeonI32 {
         NeonI32(unsafe { vcvtaq_s32_f32(self.0) })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NeonF64(float64x2_t);
+
+impl Sealed for NeonF64 {}
+
+// SAFETY (all methods): NEON is part of the aarch64 baseline. Loads and
+// stores check the slice length first.
+impl F64x for NeonF64 {
+    const LANES: usize = 2;
+
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        Self(unsafe { vdupq_n_f64(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f64]) -> Self {
+        assert!(src.len() >= 2);
+        Self(unsafe { vld1q_f64(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f64]) {
+        assert!(dst.len() >= 2);
+        unsafe { vst1q_f64(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { vaddq_f64(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { vsubq_f64(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { vmulq_f64(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { vdivq_f64(self.0, other.0) })
+    }
+    /// `fcvtn` rounds with the current mode, round to nearest even.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 2);
+        unsafe { vst1_f32(dst.as_mut_ptr(), vcvt_f32_f64(self.0)) }
     }
 }

@@ -11,7 +11,7 @@ pub(crate) fn adaptive_gaussian_radius3_offset5_threshold_row_u16(
     dst_data: &mut [u8],
     width: usize,
 ) -> usize {
-    if src_stride != 1 {
+    if src_stride != 1 || !eidos_frame::neon_ready() {
         return 3;
     }
     let len = width
@@ -24,7 +24,7 @@ pub(crate) fn adaptive_gaussian_radius3_offset5_threshold_row_u16(
         .min(row5.len())
         .min(row6.len())
         .min(dst_data.len());
-    eidos_frame::backend_tally::note(Backend::Neon, width);
+    eidos_frame::backend_tally::note(eidos_frame::NEON_BACKEND, width);
     unsafe {
         adaptive_gaussian_radius3_offset5_threshold_row_u16_neon(
             src_data, row0, row1, row2, row3, row4, row5, row6, dst_data, len,
@@ -38,6 +38,9 @@ pub(crate) fn classify_hysteresis_native_row(
     high: u8,
     state: &mut [u8],
 ) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     let len = data.len().min(state.len());
     unsafe { classify_hysteresis_native_row_neon(data, low, high, state, len) }
 }
@@ -48,6 +51,9 @@ pub(crate) fn classify_hysteresis_strided2_row(
     high: u8,
     state: &mut [u8],
 ) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     let len = state.len().min(data.len() / 2);
     unsafe { classify_hysteresis_strided2_row_neon(data, low, high, state, len) }
 }
@@ -112,6 +118,15 @@ unsafe fn subtract_u8_from_u16_row_stride2_neon(
     x
 }
 
+/// Software prefetch distance of the row entering the window, in bytes. The
+/// row leaving it is still cached; the entering one is a new stream each row,
+/// which the A76's hardware prefetcher picks up late. One prefetch per 64
+/// columns, about a row of a 1280x800 frame's half level ahead: on a CM5 core
+/// the half-level adaptive mask goes from 0.276 to 0.267 ms (640 to 2560
+/// bytes ahead measured alike).
+#[cfg(target_arch = "aarch64")]
+const ADD_ROW_PREFETCH: usize = 1024;
+
 unsafe fn add_sub_u8_rows_to_u16_row_stride1_neon(
     add_data: &[u8],
     sub_data: &[u8],
@@ -121,6 +136,15 @@ unsafe fn add_sub_u8_rows_to_u16_row_stride1_neon(
     let simd_len = len & !15;
     let mut x = 0usize;
     while x < simd_len {
+        #[cfg(target_arch = "aarch64")]
+        if x & 63 == 0 {
+            // A hint only: an address past the row or the buffer does not fault.
+            core::arch::asm!(
+                "prfm pldl1keep, [{0}]",
+                in(reg) add_data.as_ptr().wrapping_add(x + ADD_ROW_PREFETCH),
+                options(nostack, readonly, preserves_flags),
+            );
+        }
         let add = vld1q_u8(add_data.as_ptr().add(x));
         let sub = vld1q_u8(sub_data.as_ptr().add(x));
         add_sub_u8x16_to_u16(add, sub, column_sums, x);
@@ -468,6 +492,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride1_n
     polarity: ThresholdPolarity,
     run_start: &mut usize,
     runs: &mut CompactRunImage,
+    start: usize,
 ) -> usize {
     match polarity {
         ThresholdPolarity::Binary => {
@@ -478,6 +503,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride1_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
         ThresholdPolarity::BinaryInv => {
@@ -488,6 +514,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride1_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
     }
@@ -501,6 +528,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride2_n
     polarity: ThresholdPolarity,
     run_start: &mut usize,
     runs: &mut CompactRunImage,
+    start: usize,
 ) -> usize {
     match polarity {
         ThresholdPolarity::Binary => {
@@ -511,6 +539,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride2_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
         ThresholdPolarity::BinaryInv => {
@@ -521,6 +550,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride2_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
     }

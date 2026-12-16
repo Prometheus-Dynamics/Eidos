@@ -8,6 +8,7 @@
 
 use std::io::{self, Read, Write};
 
+use eidos_core::prelude::*;
 use eidos_core::{EidosError, EidosResult, FourCc, FrameLease};
 use eidos_frame::{FrameFormatClass, HighBitDepthKind, PackedChannels};
 

@@ -57,7 +57,6 @@ use std::{
 };
 
 use eidos_aruco::{CornerRefiner, MarkerValidator, QuadDetectionDecoder, dictionary};
-use eidos_core::FrameLease;
 use eidos_detectors::aruco::{
     FullSearchReason, LossSearch, TagTrackerConfig, TrackedFrameReport, TrackedTagArgs,
     TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
@@ -636,7 +635,7 @@ impl TrackBench {
         if let Some(out) = log.as_mut() {
             writeln!(
                 out,
-                "frame,every,full,reason,rois,level_pixels,change,ms,detections,full_detections,matched,extra,missed,tracks"
+                "frame,every,full,reason,rois,level_pixels,change,ms,detections,full_detections,matched,extra,missed,tracks,tracked_pass,recovery_rois,recovered,coarse_pixels,coarse_added,fine_pixels,fine_band,fine_added,unreadable,candidate_quads"
             )?;
         }
         Ok(Self {
@@ -709,17 +708,15 @@ impl TrackBench {
     pub(crate) fn frame(
         &mut self,
         index: usize,
-        frame: &FrameLease,
+        frame: &super::VideoFrame,
         level: u8,
         pipeline: &Pipeline,
         reference_ms: f64,
         tags: Option<&[ReferenceTag]>,
         score: bool,
     ) -> BoxResult<()> {
-        let level = frame
-            .pyramid_level(level)
-            .ok_or("frame has no pyramid level")?;
-        let resolution = level.meta().format.resolution;
+        let level = frame.level(level).ok_or("frame has no pyramid level")?;
+        let resolution = level.format().resolution;
         self.level_pixels = u64::from(resolution.width.get()) * u64::from(resolution.height.get());
         let full = full_detections(pipeline);
         let regime = self.regime(&full, score);
@@ -730,9 +727,9 @@ impl TrackBench {
             Some(window) if score => {
                 window.mask(frame)?;
                 window.quads(frame)?;
-                window.decode(frame)?;
-                window.validate(frame)?;
-                window.refine(frame)?;
+                window.decode(&frame.full)?;
+                window.validate(&frame.full)?;
+                window.refine(&frame.full)?;
                 Some(full_detections(window))
             }
             _ => None,
@@ -741,9 +738,21 @@ impl TrackBench {
         // this frame, for check (i).
         let coarse_full = match self.coarse_reference.as_mut() {
             Some((detector, out)) if score => {
-                detector.coarse_detections_into(TrackedTagArgs { frame, level }, out)?;
+                detector.coarse_detections_into(
+                    TrackedTagArgs {
+                        frame: (&frame.full).into(),
+                        level: level.into(),
+                    },
+                    out,
+                )?;
                 let mut found = detections_of(out);
-                detector.fine_detections_into(TrackedTagArgs { frame, level }, out)?;
+                detector.fine_detections_into(
+                    TrackedTagArgs {
+                        frame: (&frame.full).into(),
+                        level: level.into(),
+                    },
+                    out,
+                )?;
                 found.extend(detections_of(out));
                 found
             }
@@ -770,7 +779,10 @@ impl TrackBench {
                 );
             }
             let start = Instant::now();
-            let args = TrackedTagArgs { frame, level };
+            let args = TrackedTagArgs {
+                frame: (&frame.full).into(),
+                level: level.into(),
+            };
             let report = if self.still {
                 tracked.detector.apply_still_into(args, &mut tracked.out)?
             } else {
@@ -854,7 +866,7 @@ impl TrackBench {
             if let Some(out) = self.log.as_mut() {
                 writeln!(
                     out,
-                    "{index},{},{},{},{},{},{},{ms:.4},{},{},{matched},{extra},{missed},{}",
+                    "{index},{},{},{},{},{},{},{ms:.4},{},{},{matched},{extra},{missed},{},{},{},{},{},{},{},{},{},{},{}",
                     tracked.every,
                     u8::from(report.plan.full_search.is_some()),
                     report.plan.full_search.map_or("", FullSearchReason::name),
@@ -864,6 +876,16 @@ impl TrackBench {
                     tracked.out.validated.kept.items.len(),
                     full.len(),
                     report.tracks,
+                    u8::from(report.tracked_pass),
+                    report.recovery_rois,
+                    report.recovered,
+                    report.coarse_pixels,
+                    report.coarse_added,
+                    report.fine_pixels,
+                    report.fine_band.map_or(-1, |b| b as i64),
+                    report.fine_added,
+                    report.unreadable,
+                    report.candidate_quads,
                 )?;
             }
         }
@@ -872,7 +894,8 @@ impl TrackBench {
 
     /// Prints the report; with `--track-check`, errors when a criterion
     /// fails.
-    pub(crate) fn finish(mut self, frames: usize) -> BoxResult<()> {
+    pub(crate) fn finish(mut self, frames: usize) -> BoxResult<Vec<serde_json::Value>> {
+        let mut summaries = Vec::new();
         if let Some(out) = self.log.as_mut() {
             out.flush()?;
         }
@@ -894,6 +917,7 @@ impl TrackBench {
         }
         for tracked in &mut self.tracked {
             tracked.print(frames, self.level_pixels);
+            summaries.push(tracked.summary(frames));
             tracked.print_breakdown(self.frame_size, misses_out.as_mut())?;
             let every = tracked.every as usize;
             let worst_latency = tracked.latencies.iter().copied().max().unwrap_or(0);
@@ -917,13 +941,13 @@ impl TrackBench {
         }
         if failures.is_empty() {
             println!("track_check ok");
-            return Ok(());
+            return Ok(summaries);
         }
         println!("track_check FAILED: {}", failures.join("; "));
         if self.check {
             return Err(failures.join("; ").into());
         }
-        Ok(())
+        Ok(summaries)
     }
 }
 
@@ -1501,6 +1525,25 @@ impl Tracked {
             rows.join("; ")
         );
         Ok(())
+    }
+
+    /// The `--summary-json` entry; call after `print`, which sorts the
+    /// timing vectors.
+    fn summary(&self, frames: usize) -> serde_json::Value {
+        let timing = |values: &[f64]| super::summary::timing_json(values);
+        serde_json::json!({
+            "full_every": self.every,
+            "frames": frames,
+            "tracked_frames": self.tracked_frames,
+            "full_frames": self.full_ms.len(),
+            "detections": { "matched": self.matched, "extra": self.extra },
+            "timing_ms": {
+                "all": timing(&self.all_ms),
+                "tracked": timing(&self.tracked_ms),
+                "research": timing(&self.research_ms),
+                "full": timing(&self.full_ms),
+            },
+        })
     }
 
     fn print(&mut self, frames: usize, level_pixels: u64) {

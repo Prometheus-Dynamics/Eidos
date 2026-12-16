@@ -14,6 +14,7 @@ impl HighBoostSharpen {
             config,
             blurred: Vec::new(),
             kernel: Vec::new(),
+            exact: Default::default(),
             horizontal_sums: Vec::new(),
             source_rows: Vec::new(),
             blend_table: Vec::new(),
@@ -34,6 +35,7 @@ impl HighBoostSharpen {
         self.blurred
             .capacity()
             .saturating_add(self.kernel.capacity() * core::mem::size_of::<u32>())
+            .saturating_add(self.exact.capacity_bytes())
             .saturating_add(self.horizontal_sums.capacity() * core::mem::size_of::<u16>())
             .saturating_add(self.source_rows.capacity())
             .saturating_add(self.blend_table.capacity())
@@ -160,6 +162,7 @@ impl HighBoostSharpen {
             self.config.border,
             &mut self.blurred,
             &mut self.kernel,
+            &mut self.exact,
         )?;
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());

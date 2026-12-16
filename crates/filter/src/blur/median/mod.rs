@@ -74,9 +74,9 @@ impl MedianBlur {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
@@ -92,7 +92,7 @@ impl MedianBlur {
         self.metrics.select_path(kernel.path_kind);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         // Under Rayon, derived luma the median would stream serially through
         // a ring is decoded once so the native route runs in parallel; the
@@ -103,7 +103,7 @@ impl MedianBlur {
         let hint = crate::blur::window_derived_decode_hint(self.config.radius);
         let decoded = self
             .derived_luma
-            .decode_if(!parallel_derived, src_rows, hint)?;
+            .decode_if(!parallel_derived, &src_rows, hint)?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
@@ -150,10 +150,10 @@ impl MedianBlur {
                     .as_frame_mut()
                     .try_as_contiguous_visible_plane_mut(0)?,
             ) {
-                (Some(src), Some(dst)) => Some(
+                (Some(src), Some(mut dst)) => Some(
                     crate::blur::baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous(
                         src,
-                        dst,
+                        dst.data(),
                         src_rows.width(),
                         src_rows.len(),
                         &mut self.window,
@@ -191,7 +191,7 @@ impl MedianBlur {
                         crate::scratch_pool::task_scratch(&self.pair_pool, (width, source)),
                         |scratch, y, first_dst, second_dst| {
                             crate::blur::baseline::median_adjacent_rows_5x5(
-                                src_rows,
+                                &src_rows,
                                 y,
                                 first_dst,
                                 second_dst,
@@ -234,8 +234,12 @@ impl MedianBlur {
                     .as_frame_mut()
                     .try_as_contiguous_visible_plane_mut(0)?,
             ) {
-                (Some(src), Some(dst)) => {
-                    crate::blur::baseline::median_3x3_frame_vector(src, dst, src_rows.width());
+                (Some(src), Some(mut dst)) => {
+                    crate::blur::baseline::median_3x3_frame_vector(
+                        src,
+                        dst.data(),
+                        src_rows.width(),
+                    );
                     Some(Ok(()))
                 }
                 _ => None,
@@ -256,7 +260,7 @@ impl MedianBlur {
             (
                 median_blur_rows(
                     self.config,
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.window,
                     &mut self.luma_ring,
@@ -274,14 +278,14 @@ impl MedianBlur {
                 args.dst.as_frame_mut(),
                 0,
                 crate::scratch_pool::task_scratch(&self.derived_pool, width),
-                |scratch, y, dst| median_blur_cached_derived_3x3_row(src_rows, y, dst, scratch),
+                |scratch, y, dst| median_blur_cached_derived_3x3_row(&src_rows, y, dst, scratch),
             ) {
                 Ok(report) => (Ok(()), Some(report), scratch_bytes),
                 Err(err) => (Err(err), None, scratch_bytes),
             }
         } else {
             match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
-                median_blur_independent_row(self.config, src_rows, y, dst)
+                median_blur_independent_row(self.config, &src_rows, y, dst)
             }) {
                 Ok(report) => (Ok(()), Some(report), 0),
                 Err(err) => (Err(err), None, 0),
@@ -333,7 +337,8 @@ fn median_5x5_backend_kind(plan: eidos_frame::row_kernels::Median5x5RowPairPlan)
     match plan.backend() {
         Median5x5RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
         Median5x5RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
-        Median5x5RowPairBackend::Neon => CvBackendKind::Neon,
+        Median5x5RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
+        Median5x5RowPairBackend::Rvv => CvBackendKind::Rvv,
         Median5x5RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
     }
 }

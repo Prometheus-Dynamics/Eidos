@@ -8,6 +8,7 @@ pub(crate) use crate::{
     MaskOverlay, MaskOverlayArgs, PreparedFrameOverlayArgs, PreparedMaskOverlayArgs,
     PreparedOverlayWindow, Rgba8,
 };
+use eidos_core::FrameLeaseCompat as _;
 pub(crate) use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvRun, EidosError, FourCc,
@@ -17,6 +18,9 @@ pub(crate) use eidos_frame::{
     mask_apply_rgba_replace_packed_row_with_backend, mask_apply_rgba_source_over_packed_row,
     overlay_packed_row_with_backend, packed_color_source, validate_writable,
 };
+
+/// Below this many bytes of pixel work a row loop stays on the calling thread.
+const ROW_PARALLEL_MIN_BYTES: usize = 1_966_080;
 
 /// Overlay and colorization rows are light blends that memory bandwidth
 /// bounds: on the 4-core CM5, Rayon measured 1.0-1.3x slower than serial
@@ -62,6 +66,9 @@ impl MaskOverlay {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn overlay_mask(
     frame: &mut eidos_core::FrameLease,
     mask: &eidos_core::MaskFrame,
@@ -98,7 +105,7 @@ fn overlay_mask(
         mask_rows
             .row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "mask overlay row is outside mask data",
             })
     };
@@ -279,18 +286,19 @@ fn overlay_frame(
             // row copy or a saturating add: light rows that Rayon's per-call
             // cost outweighs below 2 MiB.
             if let Some(src_plane) = tight_src
-                && let Some(dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
+                && let Some(mut dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
             {
+                let dst_slice = dst_plane.data();
                 let policy = if src_bpp == 3 {
                     eidos_frame::row_execution::auto_policy_with_min_bytes(
-                        dst_plane.len(),
-                        1920 * 1024,
+                        dst_slice.len(),
+                        ROW_PARALLEL_MIN_BYTES,
                     )
                 } else {
                     eidos_frame::row_execution::RowExecutionPolicy::Auto
                 };
                 return eidos_frame::row_execution::for_each_tight_band_mut(
-                    dst_plane,
+                    dst_slice,
                     height,
                     width * dst_bpp,
                     policy,

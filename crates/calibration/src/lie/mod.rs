@@ -60,6 +60,22 @@ pub fn so3_vee(m: Matrix3) -> Vector3 {
     ]
 }
 
+/// The transpose of a 3x3 matrix.
+pub(crate) fn transpose3(m: Matrix3) -> Matrix3 {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
+/// The nearest rotation to a near-rotation matrix (polar projection). Long
+/// chains of products, and a transpose used as an inverse, let a rotation's
+/// small scale and skew error grow; projecting keeps it on SO(3).
+pub fn so3_orthonormalize(rotation: RotationMatrix3) -> RotationMatrix3 {
+    crate::rig::orthonormalize(rotation.m)
+}
+
 /// The rotation `exp(hat(phi))`: Rodrigues' formula, a turn of `|phi|`
 /// radians about `phi`'s direction.
 pub fn so3_exp(phi: Vector3) -> RotationMatrix3 {
@@ -70,8 +86,7 @@ pub fn so3_exp(phi: Vector3) -> RotationMatrix3 {
     let kx = phi[0] / theta;
     let ky = phi[1] / theta;
     let kz = phi[2] / theta;
-    let c = theta.cos();
-    let s = theta.sin();
+    let (s, c) = theta.sin_cos();
     let v = 1.0 - c;
     RotationMatrix3 {
         m: [
@@ -227,6 +242,46 @@ pub fn se3_adjoint(pose: Se3Transform) -> Matrix6 {
             out[i][j] = r[i][j];
             out[i][j + 3] = tr[i][j];
             out[i + 3][j + 3] = r[i][j];
+        }
+    }
+    out
+}
+
+/// The adjoint of a pose over `[w, v]` tangents, rotation first:
+/// `[[R, 0], [hat(t) R, R]]`, so that `T exp(eta) = exp(Ad eta) T` for every
+/// tangent `eta`. A right perturbation of `T` in its own frame becomes the
+/// left perturbation `Ad eta` in the frame `T` maps into; the rotation's
+/// centre is `T`'s origin, so `Ad` moves the translation by `hat(t) R w`.
+pub fn se3_adjoint_wv(pose: Se3Transform) -> Matrix6 {
+    let r = pose.rotation.m;
+    let t = pose.translation;
+    let tr = mat3_mul(so3_hat([t.x, t.y, t.z]), r);
+    let mut out = [[0.0; 6]; 6];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i][j] = r[i][j];
+            out[i + 3][j] = tr[i][j];
+            out[i + 3][j + 3] = r[i][j];
+        }
+    }
+    out
+}
+
+/// The covariance `A C A^T` of a `[w, v]` tangent `C` moved by the pose's
+/// adjoint `A` ([`se3_adjoint_wv`]): the covariance of the same perturbation
+/// expressed in the frame the pose maps into.
+pub fn se3_adjoint_covariance(pose: Se3Transform, covariance: &Matrix6) -> Matrix6 {
+    let a = se3_adjoint_wv(pose);
+    let mut ac = [[0.0; 6]; 6];
+    for i in 0..6 {
+        for j in 0..6 {
+            ac[i][j] = (0..6).map(|k| a[i][k] * covariance[k][j]).sum();
+        }
+    }
+    let mut out = [[0.0; 6]; 6];
+    for i in 0..6 {
+        for j in 0..6 {
+            out[i][j] = (0..6).map(|k| ac[i][k] * a[j][k]).sum();
         }
     }
     out

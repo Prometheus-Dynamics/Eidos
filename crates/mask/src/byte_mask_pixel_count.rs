@@ -321,22 +321,36 @@ impl Default for TraceByteMaskRingSupportCleaner {
 #[allow(unsafe_code)]
 #[inline(always)]
 fn count_nonzero_row(row: &[u8]) -> usize {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        unsafe { count_nonzero_row_neon(row) }
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return unsafe { count_nonzero_row_neon(row) };
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    {
-        row.iter().filter(|value| **value != 0).count()
-    }
+    #[allow(unreachable_code)]
+    row.iter().filter(|value| **value != 0).count()
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
-#[target_feature(enable = "neon")]
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64"),
+    target_feature(enable = "neon")
+)]
+#[cfg_attr(
+    all(feature = "neon", target_arch = "arm"),
+    allow(unsafe_op_in_unsafe_fn)
+)]
 unsafe fn count_nonzero_row_neon(row: &[u8]) -> usize {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let mut count = 0usize;
     let mut x = 0usize;

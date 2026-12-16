@@ -4,17 +4,27 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Reusable scratch storage for Eidos operations."
 
 [dependencies]
+
+[dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 
 [features]
 default = ["std"]
 std = []
 neon = []
 x86 = []
+# RVV 1.0 byte scans and Zbb word scans, picked at run time (riscv64).
+rvv = []
+# Compiles in the EIDOS_ARMV7_NEON=0 override of the 32-bit ARM NEON detection:
+# test lanes only (qemu has no ARMv7 core with D32 and without NEON). No
+# shipped build reads the environment for it.
+backend-test-override = ["std"]
 
 [lints.rust]
 unsafe_code = "deny"

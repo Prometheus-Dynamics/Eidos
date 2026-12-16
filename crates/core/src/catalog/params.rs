@@ -19,7 +19,9 @@
 //!
 //! Field attributes: `default = <expr>` (required unless `skip`), `range(min,
 //! max)` for numbers (values are clamped into it), `name = "..."` to rename the
-//! parameter, `skip = <expr>` for a field that is not a parameter (it gets
+//! parameter, `label = "..."` for an editor's name (default: the name, first
+//! letter capitalised, `_` as spaces), `unit = "..."` for its unit (`px`,
+//! `deg`, `s`, `m`; default none), `skip = <expr>` for a field that is not a parameter (it gets
 //! that value), and `flatten` for a field whose type is itself an
 //! [`OpParams`] config (its parameters join this one's, in place). On an
 //! enum, `#[param(name = "...")]` renames a variant; the default name is the
@@ -72,6 +74,12 @@ pub struct ParamSpec {
     pub name: &'static str,
     /// The field's doc comment.
     pub summary: &'static str,
+    /// A short name for an editor: `#[param(label = "...")]`, else the name
+    /// with its first letter capitalised and `_` as spaces (`max_points` is
+    /// "Max points").
+    pub label: &'static str,
+    /// The value's unit (`#[param(unit = "px")]`), empty for none.
+    pub unit: &'static str,
     pub kind: ParamKind,
     pub default: ParamValue,
 }
@@ -243,6 +251,8 @@ impl ParamField for f64 {
 pub const PLACEHOLDER: ParamSpec = ParamSpec {
     name: "",
     summary: "",
+    label: "",
+    unit: "",
     kind: ParamKind::Bool,
     default: ParamValue::Bool(false),
 };

@@ -1,16 +1,24 @@
 use crate::{
-    BayerInfo, BayerSource, EidosError, EidosResult, FrameFormatClass, FrameLease, FrameRoi,
-    FrameRoiView, LumaPolicy, LumaSource, LumaSourceKind, MultiPlaneRoi, PackedColorSink,
+    BayerInfo, BayerSource, EidosError, EidosResult, FrameFormatClass, FrameLease, FrameRef,
+    FrameRoi, FrameRoiView, LumaPolicy, LumaSource, LumaSourceKind, MultiPlaneRoi, PackedColorSink,
     PackedColorSource, PlaneRoi, PlaneRows, PlaneRowsMut, YuvChroma, validate_host_readable_layout,
-    validate_readable, validate_subsampled_roi_alignment, validate_writable,
+    validate_readable, validate_readable_ref, validate_subsampled_roi_alignment, validate_writable,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use smallvec::smallvec;
 
-pub fn luma_source<'a>(frame: &'a FrameLease, _policy: LumaPolicy) -> EidosResult<LumaSource<'a>> {
-    let readable = validate_readable(frame)?;
-    let kind = match readable.format_class {
+pub fn luma_source<'a>(frame: &'a FrameLease, policy: LumaPolicy) -> EidosResult<LumaSource<'a>> {
+    luma_source_ref(frame.frame_ref(), policy)
+}
+
+/// [`luma_source`] over a [`FrameRef`].
+pub fn luma_source_ref<'a>(
+    frame: FrameRef<'a>,
+    _policy: LumaPolicy,
+) -> EidosResult<LumaSource<'a>> {
+    let format_class = validate_readable_ref(frame)?;
+    let kind = match format_class {
         FrameFormatClass::Luma8 => LumaSourceKind::Native,
         FrameFormatClass::PackedColor(channels) => LumaSourceKind::PackedColor(channels),
         FrameFormatClass::Nv12
@@ -21,7 +29,7 @@ pub fn luma_source<'a>(frame: &'a FrameLease, _policy: LumaPolicy) -> EidosResul
         FrameFormatClass::Uyvy => LumaSourceKind::Uyvy,
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: frame.meta().format.code,
+                fourcc: frame.format().code,
             });
         }
     };
@@ -29,12 +37,16 @@ pub fn luma_source<'a>(frame: &'a FrameLease, _policy: LumaPolicy) -> EidosResul
 }
 
 pub fn packed_color_source(frame: &FrameLease) -> EidosResult<PackedColorSource<'_>> {
-    let readable = validate_readable(frame)?;
-    let channels = match readable.format_class {
+    packed_color_source_ref(frame.frame_ref())
+}
+
+/// [`packed_color_source`] over a [`FrameRef`].
+pub fn packed_color_source_ref(frame: FrameRef<'_>) -> EidosResult<PackedColorSource<'_>> {
+    let channels = match validate_readable_ref(frame)? {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: frame.meta().format.code,
+                fourcc: frame.format().code,
             });
         }
     };
@@ -43,14 +55,14 @@ pub fn packed_color_source(frame: &FrameLease) -> EidosResult<PackedColorSource<
 
 pub fn bayer_source(frame: &FrameLease) -> EidosResult<BayerSource<'_>> {
     validate_host_readable_layout(frame)?;
-    let info = match FrameFormatClass::from_fourcc(frame.meta().format.code) {
+    let info = match FrameFormatClass::from_fourcc(frame.format().code) {
         FrameFormatClass::Bayer(pattern) => BayerInfo {
             pattern,
             bytes_per_sample: 1,
         },
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: frame.meta().format.code,
+                fourcc: frame.format().code,
             });
         }
     };
@@ -63,7 +75,7 @@ pub fn packed_color_sink(frame: &mut FrameLease) -> EidosResult<PackedColorSink<
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: writable.frame().meta().format.code,
+                fourcc: writable.frame().format().code,
             });
         }
     };
@@ -97,11 +109,11 @@ pub fn plane_rows_mut(frame: &mut FrameLease, plane_index: usize) -> EidosResult
 
 fn visible_plane_row_bytes(frame: &FrameLease, plane_index: usize) -> EidosResult<usize> {
     let shape = frame.plane_shape(plane_index)?;
-    let width = frame.descriptor().width as usize;
+    let width = frame.format().resolution.width.get() as usize;
     if plane_index != 0 {
         return Ok(shape.width);
     }
-    match FrameFormatClass::from_fourcc(frame.meta().format.code) {
+    match FrameFormatClass::from_fourcc(frame.format().code) {
         FrameFormatClass::Luma8
         | FrameFormatClass::Bayer(_)
         | FrameFormatClass::Nv12
@@ -141,14 +153,14 @@ pub fn sample_yuv_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult<
         FrameFormatClass::Yuyv => sample_yuyv_chroma(frame, x, y),
         FrameFormatClass::Uyvy => sample_macropixel_chroma(frame, x, y, 0, 2),
         _ => Err(EidosError::UnsupportedFormat {
-            fourcc: frame.meta().format.code,
+            fourcc: frame.format().code,
         }),
     }
 }
 
 fn check_chroma_coordinate(frame: &FrameLease, x: usize, y: usize) -> EidosResult<()> {
-    let descriptor = frame.descriptor();
-    if x >= descriptor.width as usize || y >= descriptor.height as usize {
+    let resolution = frame.format().resolution;
+    if x >= resolution.width.get() as usize || y >= resolution.height.get() as usize {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "chroma sample coordinate is outside frame bounds",
         });
@@ -238,11 +250,11 @@ pub fn sample_nv12_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult
     let readable = validate_readable(frame)?;
     if !matches!(readable.format_class(), FrameFormatClass::Nv12) {
         return Err(EidosError::UnsupportedFormat {
-            fourcc: frame.meta().format.code,
+            fourcc: frame.format().code,
         });
     }
-    let descriptor = frame.descriptor();
-    if x >= descriptor.width as usize || y >= descriptor.height as usize {
+    let resolution = frame.format().resolution;
+    if x >= resolution.width.get() as usize || y >= resolution.height.get() as usize {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "chroma sample coordinate is outside frame bounds",
         });
@@ -268,11 +280,11 @@ pub fn sample_yuyv_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult
     let readable = validate_readable(frame)?;
     if !matches!(readable.format_class(), FrameFormatClass::Yuyv) {
         return Err(EidosError::UnsupportedFormat {
-            fourcc: frame.meta().format.code,
+            fourcc: frame.format().code,
         });
     }
-    let descriptor = frame.descriptor();
-    if x >= descriptor.width as usize || y >= descriptor.height as usize {
+    let resolution = frame.format().resolution;
+    if x >= resolution.width.get() as usize || y >= resolution.height.get() as usize {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "chroma sample coordinate is outside frame bounds",
         });
@@ -295,7 +307,12 @@ pub fn sample_yuyv_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult
 }
 
 pub fn roi_view(frame: &FrameLease, roi: FrameRoi) -> EidosResult<FrameRoiView<'_>> {
-    let readable = validate_readable(frame)?;
+    roi_view_ref(frame.frame_ref(), roi)
+}
+
+/// [`roi_view`] over a [`FrameRef`].
+pub fn roi_view_ref(frame: FrameRef<'_>, roi: FrameRoi) -> EidosResult<FrameRoiView<'_>> {
+    let format_class = validate_readable_ref(frame)?;
     let descriptor = frame.descriptor();
     if roi.width == 0 || roi.height == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -322,7 +339,7 @@ pub fn roi_view(frame: &FrameLease, roi: FrameRoi) -> EidosResult<FrameRoiView<'
     Ok(FrameRoiView {
         frame,
         roi,
-        format_class: readable.format_class,
+        format_class,
     })
 }
 

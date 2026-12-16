@@ -40,12 +40,12 @@ impl RecursiveGaussianBlur {
                 fourcc: args.src.descriptor().fourcc,
             });
         }
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         let width = src_rows.width();
         let height = src_rows.len();

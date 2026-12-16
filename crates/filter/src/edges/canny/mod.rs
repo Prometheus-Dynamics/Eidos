@@ -93,12 +93,12 @@ impl Canny {
             output_format,
             CvDimensions::from(&descriptor),
             || {
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_edge_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
                 let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
-                let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+                let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
                 let path = crate::blur::luma_source_path(src.kind());
                 if policy == CvPathPolicy::RequireNative && !path.is_native() {
                     return Err(EidosError::OperationFailed {
@@ -109,7 +109,7 @@ impl Canny {
                 let rows = src.rows()?;
                 let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
                 let ((), backend) = crate::backend::noted_route(pixels, || {
-                    canny_rows(config, rows, args.dst.as_frame_mut(), scratch)
+                    canny_rows(config, &rows, args.dst.as_frame_mut(), scratch)
                         .map(|backend| ((), backend))
                 })?;
                 let run = CvRun::new(path, backend)
@@ -162,7 +162,7 @@ fn floor_i32(value: f64) -> i32 {
 
 fn canny_rows(
     config: CannyConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     scratch: &mut CannyScratch,
 ) -> EidosResult<CvBackendKind> {
@@ -261,7 +261,7 @@ fn canny_rows(
 }
 
 /// Loads luma row `y` into its ring slot unless it already holds it.
-fn load_luma_row(src: LumaRows<'_>, y: usize, scratch: &mut CannyScratch) -> EidosResult<()> {
+fn load_luma_row(src: &LumaRows<'_>, y: usize, scratch: &mut CannyScratch) -> EidosResult<()> {
     let slot = y % 3;
     if scratch.luma_tags[slot] == y {
         return Ok(());
@@ -282,7 +282,7 @@ fn load_luma_row(src: LumaRows<'_>, y: usize, scratch: &mut CannyScratch) -> Eid
 /// replicated border.
 fn gradient_row(
     aperture: CannyAperture,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     scratch: &mut CannyScratch,
 ) -> EidosResult<()> {

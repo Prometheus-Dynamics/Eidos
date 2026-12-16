@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvParallelismKind,
     CvPathKind, CvPathPolicy, EidosError, FourCc, FrameLease, cv_path_declaration,
@@ -74,14 +75,14 @@ fn luma_src(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> Fr
         .build()
         .expect("src");
     {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = frame.write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         let width = width as usize;
         for (index, value) in pixels.iter().enumerate() {
             let y = index / width;
             let x = index % width;
-            plane.data()[y * stride + x] = *value;
+            plane.data[y * stride + x] = *value;
         }
     }
     frame
@@ -514,15 +515,15 @@ fn clahe_oracle_table(histogram: &[u32; 256], clip_limit: u32) -> [u8; 256] {
     }
     let add_each = excess / 256;
     let remainder = excess % 256;
-    let cdf_min = if add_each > 0 || remainder > 0 {
-        add_each + u32::from(remainder > 0)
+    // The redistributed CDF at the darkest occupied bin.
+    let first = histogram.iter().position(|count| *count != 0).unwrap_or(0);
+    let first_clipped = if clip_limit == 0 {
+        histogram[first]
     } else {
-        histogram
-            .iter()
-            .copied()
-            .find(|count| *count != 0)
-            .unwrap_or(0)
+        histogram[first].min(clip_limit)
     };
+    let cdf_min = clahe_oracle_redistributed_cdf(add_each, remainder, 0, first + 1)
+        .saturating_add(first_clipped);
     let mut table = [0u8; 256];
     if cdf_min == total {
         for (bin, value) in table.iter_mut().enumerate() {

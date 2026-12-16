@@ -21,7 +21,10 @@ use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig,
     CompactRunImage, CompactRunSlices, RefinedCorners, RunQuadSlices, rescale_quads_subpixel,
 };
-use eidos_core::{BufferPool, EidosError, FrameLease, box_downscale_luma_in, box2_row};
+use eidos_core::prelude::*;
+use eidos_core::stage_probe::StageScope;
+use eidos_core::{EidosError, FrameLease, FrameRef, box2_row};
+use eidos_frame::pyramid::{box_downscale_luma_into_ref, box_downscale_luma_ref};
 
 /// A coarse search of a level whose rows arrive top to bottom
 /// ([`CoarseSearch::begin_slices`]): the coarse rows built so far and the
@@ -31,6 +34,9 @@ pub struct CoarseSlices {
     active: bool,
     /// Coarse rows built from the level so far.
     rows_built: usize,
+    /// The quads are found once, whole, when the search finishes; the rows
+    /// only build and threshold ([`CoarseSearch::defer_quads`]).
+    quads_at_end: bool,
     runs: CompactRunImage,
     mask: CompactRunSlices,
     quads: RunQuadSlices,
@@ -41,13 +47,24 @@ pub struct CoarseSlices {
 pub struct CoarseSearch {
     mask_prep: ArucoMaskPrep,
     quad_finder: CandidateQuadFinder,
+    quads_cfg: CandidateQuadFinderConfig,
+    invert: bool,
+    tile_extrema: Option<Box<eidos_mask::TileExtremaThreshold>>,
     runs: CompactRunImage,
     /// Coarse quads of the last search, coarse-level pixels.
     quads: ArucoQuads,
-    pool: BufferPool,
-    /// The coarse level built from the caller's level, when the frame does
-    /// not carry one.
+    /// The coarse level built from the caller's level, reused across frames.
     built: Option<FrameLease>,
+    /// Reusable `box4` luma plane emitted for free by a `TILE = 2` full-search
+    /// `TileExtremaThreshold` pass (zero extra downscale pass).
+    pub(crate) fused_box4: Vec<u8>,
+    /// Dimensions `(width, height)` of the valid `fused_box4` plane, or `(0, 0)`
+    /// if no fused plane is available.
+    pub(crate) fused_size: (usize, usize),
+    /// Reusable coarse-plane skip boxes for already-detected tags (zero steady-state alloc).
+    skip_boxes: Vec<[u16; 4]>,
+    /// Hard cap on coarse kept components (`0` = unlimited).
+    max_kept: usize,
 }
 
 impl CoarseSearch {
@@ -57,52 +74,195 @@ impl CoarseSearch {
         Self {
             mask_prep: ArucoMaskPrep::new(mask),
             quad_finder: CandidateQuadFinder::new(quads),
+            quads_cfg: quads,
+            invert: mask.invert,
+            tile_extrema: None,
             runs: CompactRunImage::default(),
             quads: ArucoQuads::default(),
-            pool: BufferPool::lazy(0, 1),
             built: None,
+            fused_box4: Vec::new(),
+            fused_size: (0, 0),
+            skip_boxes: Vec::new(),
+            max_kept: 0,
         }
+    }
+
+    /// Heap-allocates a [`CoarseSearch`] in its own stack frame so callers
+    /// constructing [`crate::TrackedTagDetector`] keep peak stack minimal.
+    #[inline(never)]
+    pub(crate) fn new_boxed(
+        mask: ArucoMaskPrepConfig,
+        quads: CandidateQuadFinderConfig,
+    ) -> Box<Self> {
+        Box::new(Self::new(mask, quads))
+    }
+
+    /// Switches coarse thresholding to streaming [`eidos_mask::TileExtremaThreshold`]
+    /// with an optional higher `min_side` (e.g. `10` px on `box4` = `>= 40 px`
+    /// full-res large/steep tags only, skipping tiny coarse clutter).
+    #[inline(never)]
+    pub fn set_tile_extrema(
+        &mut self,
+        cfg: Option<eidos_mask::TileExtremaConfig>,
+        min_side_override: Option<u32>,
+    ) {
+        self.tile_extrema = cfg.map(|c| Box::new(eidos_mask::TileExtremaThreshold::new(c)));
+        let mut qcfg = self.quads_cfg;
+        if let Some(ms) = min_side_override {
+            qcfg.min_side = qcfg.min_side.max(ms);
+        }
+        self.quad_finder = CandidateQuadFinder::new(qcfg);
+        self.max_kept = if cfg.is_some() { 12 } else { 0 };
+    }
+
+    /// Searches the pre-populated `fused_box4` plane emitted for free during
+    /// the preceding `TILE = 2` full-search pass, skipping components inside
+    /// `known` already-detected quads before contour tracing.
+    pub fn apply_fused_plane_into(
+        &mut self,
+        frame_size: (u32, u32),
+        edge_offset: f32,
+        known: &[eidos_aruco::RefinedQuad],
+        subpixel: &mut RefinedCorners,
+    ) -> EidosResult<u64> {
+        let (cw, ch) = self.fused_size;
+        if cw == 0 || ch == 0 || self.fused_box4.len() < cw * ch {
+            subpixel.items.clear();
+            return Ok(0);
+        }
+        let Some(tile_extrema) = self.tile_extrema.as_mut() else {
+            subpixel.items.clear();
+            return Ok(0);
+        };
+        let polarity = if self.invert {
+            eidos_mask::ThresholdPolarity::BinaryInv
+        } else {
+            eidos_mask::ThresholdPolarity::Binary
+        };
+        let stage = StageScope::enter("tag.mask");
+        tile_extrema.apply_luma_plane_compact_runs_into(
+            &self.fused_box4,
+            cw,
+            cw,
+            ch,
+            &mut self.runs,
+            polarity,
+        )?;
+        drop(stage);
+        let stage = StageScope::enter("tag.quads");
+        self.skip_boxes.clear();
+        if !known.is_empty() && frame_size.0 > 0 && frame_size.1 > 0 {
+            let sx = cw as f32 / frame_size.0 as f32;
+            let sy = ch as f32 / frame_size.1 as f32;
+            let max_x = cw.saturating_sub(1) as f32;
+            let max_y = ch.saturating_sub(1) as f32;
+            for quad in known {
+                let mut x0 = f32::MAX;
+                let mut y0 = f32::MAX;
+                let mut x1 = 0.0f32;
+                let mut y1 = 0.0f32;
+                for p in &quad.corners {
+                    x0 = x0.min(p.x * sx);
+                    y0 = y0.min(p.y * sy);
+                    x1 = x1.max(p.x * sx);
+                    y1 = y1.max(p.y * sy);
+                }
+                let bx0 = (x0 - 3.0).max(0.0) as u16;
+                let by0 = (y0 - 3.0).max(0.0) as u16;
+                let bx1 = (x1 + 3.0).min(max_x) as u16;
+                let by1 = (y1 + 3.0).min(max_y) as u16;
+                self.skip_boxes.push([bx0, by0, bx1, by1]);
+            }
+        }
+        // Coarse rescue targets large/steep tags hollowed by the finer level;
+        // scale the minimum side gently with resolution so 1080p/4K skip tiny
+        // coarse noise blobs while still catching every 40..540 px steep tag.
+        let min_side_override = ((cw as u32) / 32).max(10);
+        let filter = eidos_aruco::RunComponentFilter {
+            skip_boxes: &self.skip_boxes,
+            max_kept: self.max_kept,
+            min_side_override,
+            ..eidos_aruco::RunComponentFilter::default()
+        };
+        self.quad_finder.apply_runs_filtered_into_with_executor(
+            &self.runs,
+            filter,
+            &mut self.quads,
+            &eidos_core::InlineExecutor,
+        )?;
+        drop(stage);
+        rescale_quads_subpixel(
+            &self.quads,
+            (cw, ch),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            edge_offset,
+            subpixel,
+        );
+        Ok((cw as u64) * (ch as u64))
     }
 
     /// Searches the coarse level of `level` (a pyramid level of `frame`, or
     /// `frame` itself) and writes its quads as sub-pixel quads of `frame`
     /// into `subpixel`, with `edge_offset` as the full search uses. The
-    /// coarse level is the frame's pyramid level of half `level`'s size when
-    /// the frame carries one, else `level` box-downscaled 2x2 into the
-    /// stage's pool. Returns the coarse-level pixels thresholded.
+    /// coarse level is `level` box-downscaled 2x2 into the stage's reusable
+    /// buffer. Returns the coarse-level pixels thresholded.
     pub fn apply_into(
         &mut self,
-        frame: &FrameLease,
-        level: &FrameLease,
+        frame: FrameRef<'_>,
+        level: FrameRef<'_>,
         edge_offset: f32,
         subpixel: &mut RefinedCorners,
     ) -> EidosResult<u64> {
         let frame_size = size_of(frame);
         let (lw, lh) = size_of(level);
         let want = (lw / 2, lh / 2);
-        let provided =
-            (1..=4u8).find_map(|k| frame.pyramid_level(k).filter(|l| size_of(l) == want));
-        if provided.is_none() {
-            let built = box_downscale_luma_in(level, 1, &self.pool).map_err(|_| {
-                EidosError::InvalidFrameDescriptor {
-                    reason: "coarse level could not be built from the level",
-                }
-            })?;
-            self.built = Some(built);
-        }
-        let coarse = match provided {
-            Some(provided) => provided,
-            None => self
+        {
+            let _stage = StageScope::enter("tag.coarse level");
+            let reuse = self
                 .built
                 .as_ref()
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "coarse level missing",
-                })?,
-        };
-        let (cw, ch) = size_of(coarse);
-        self.mask_prep.apply_runs_into(coarse, &mut self.runs)?;
+                .is_some_and(|b| size_of(b.into()) == want);
+            if reuse {
+                if let Some(built) = self.built.as_mut() {
+                    box_downscale_luma_into_ref(level, built).map_err(|_| {
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "coarse level could not be built from the level",
+                        }
+                    })?;
+                }
+            } else {
+                let built = box_downscale_luma_ref(level, 1).map_err(|_| {
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "coarse level could not be built from the level",
+                    }
+                })?;
+                self.built = Some(built);
+            }
+        }
+        let coarse = self
+            .built
+            .as_ref()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level missing",
+            })?;
+        let (cw, ch) = size_of(coarse.into());
+        let stage = StageScope::enter("tag.mask");
+        if let Some(tile_extrema) = self.tile_extrema.as_mut() {
+            let polarity = if self.invert {
+                eidos_mask::ThresholdPolarity::BinaryInv
+            } else {
+                eidos_mask::ThresholdPolarity::Binary
+            };
+            tile_extrema.apply_compact_runs(coarse, &mut self.runs, polarity)?;
+        } else {
+            self.mask_prep
+                .apply_runs_into(coarse.into(), &mut self.runs)?;
+        }
+        drop(stage);
+        let stage = StageScope::enter("tag.quads");
         self.quad_finder
             .apply_runs_into(&self.runs, &mut self.quads)?;
+        drop(stage);
         rescale_quads_subpixel(
             &self.quads,
             (cw as usize, ch as usize),
@@ -120,27 +280,23 @@ impl CoarseSearch {
     /// coarse level, which the search then reads whole.
     pub fn begin_slices(
         &mut self,
-        frame: &FrameLease,
-        level: &FrameLease,
+        _frame: FrameRef<'_>,
+        level: FrameRef<'_>,
         slices: &mut CoarseSlices,
     ) -> EidosResult<bool> {
         slices.active = false;
         let (lw, lh) = size_of(level);
         let want = (lw / 2, lh / 2);
-        if (1..=4u8).any(|k| frame.pyramid_level(k).is_some_and(|l| size_of(l) == want)) {
-            return Ok(false);
-        }
         // The buffer and frame description of the coarse level; its rows
         // are rewritten from the level's as they land. The last frame's
-        // coarse level serves when it has this one's size and the level is
-        // uncropped (the search reads only its size and pixels).
-        let reuse = level.meta().crop.is_none()
-            && self
-                .built
-                .as_ref()
-                .is_some_and(|built| size_of(built) == want && built.meta().crop.is_none());
+        // coarse level serves when it has this one's size (the search reads
+        // only its size and pixels).
+        let reuse = self
+            .built
+            .as_ref()
+            .is_some_and(|built| size_of(built.into()) == want);
         if !reuse {
-            let built = box_downscale_luma_in(level, 1, &self.pool).map_err(|_| {
+            let built = box_downscale_luma_ref(level, 1).map_err(|_| {
                 EidosError::InvalidFrameDescriptor {
                     reason: "coarse level could not be built from the level",
                 }
@@ -154,9 +310,10 @@ impl CoarseSearch {
                 reason: "coarse level missing",
             })?;
         self.mask_prep
-            .begin_runs_slices(built, &mut slices.runs, &mut slices.mask)?;
+            .begin_runs_slices(built.into(), &mut slices.runs, &mut slices.mask)?;
         self.quad_finder.begin_runs_slices(&mut slices.quads);
         slices.rows_built = 0;
+        slices.quads_at_end = false;
         slices.active = true;
         Ok(true)
     }
@@ -166,7 +323,7 @@ impl CoarseSearch {
     /// coarse rows they finish.
     pub fn advance_slices(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         level_rows: usize,
         slices: &mut CoarseSlices,
     ) -> EidosResult<()> {
@@ -179,7 +336,7 @@ impl CoarseSearch {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "coarse level missing",
             })?;
-        let (cw, ch) = size_of(built);
+        let (cw, ch) = size_of(built.frame_ref());
         let ready = (level_rows / 2).min(ch as usize);
         if ready > slices.rows_built {
             let source = level
@@ -187,34 +344,23 @@ impl CoarseSearch {
                 .map_err(|_| EidosError::InvalidFrameDescriptor {
                     reason: "coarse level source has no luma rows",
                 })?;
-            let first = slices.rows_built;
-            let mut result = Ok(());
-            built
-                .visible_rows_mut(0)
-                .map_err(|_| EidosError::InvalidFrameDescriptor {
-                    reason: "coarse level rows are not writable",
-                })?
-                .for_each_row_mut(|y, mut row| {
-                    if y < first || y >= ready || result.is_err() {
-                        return;
-                    }
-                    match (source.row(2 * y), source.row(2 * y + 1)) {
-                        (Some(top), Some(bottom)) => {
-                            box2_row(
-                                top.data(),
-                                bottom.data(),
-                                &mut row.data()[..cw as usize],
-                                cw as usize,
-                            );
-                        }
-                        _ => {
-                            result = Err(EidosError::InvalidFrameDescriptor {
-                                reason: "coarse level source rows missing",
-                            })
-                        }
-                    }
-                });
-            result?;
+            let mut planes = built.write().ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level buffer is not writable",
+            })?;
+            let plane = planes.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level plane missing",
+            })?;
+            let stride = plane.stride;
+            let data = plane.data;
+            for y in slices.rows_built..ready {
+                let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1)) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "coarse level source rows missing",
+                    });
+                };
+                let row = &mut data[y * stride..y * stride + cw as usize];
+                box2_row(top.data(), bottom.data(), row, cw as usize);
+            }
             slices.rows_built = ready;
         }
         let built = self
@@ -224,13 +370,23 @@ impl CoarseSearch {
                 reason: "coarse level missing",
             })?;
         let done = self.mask_prep.advance_runs_slices(
-            built,
+            built.into(),
             slices.rows_built,
             &mut slices.runs,
             &mut slices.mask,
         )?;
+        if slices.quads_at_end {
+            return Ok(());
+        }
         self.quad_finder
             .advance_runs_slices(&slices.runs, done, &mut slices.quads)
+    }
+
+    /// A sliced search from here on only builds and thresholds its rows;
+    /// [`Self::finish_slices_into`] finds the quads of the finished runs
+    /// whole.
+    pub(crate) fn defer_quads(slices: &mut CoarseSlices) {
+        slices.quads_at_end = true;
     }
 
     /// [`Self::apply_into`] on the complete `level` of a sliced search:
@@ -239,8 +395,8 @@ impl CoarseSearch {
     /// when the search was not sliced.
     pub fn finish_slices_into(
         &mut self,
-        frame: &FrameLease,
-        level: &FrameLease,
+        frame: FrameRef<'_>,
+        level: FrameRef<'_>,
         edge_offset: f32,
         subpixel: &mut RefinedCorners,
         slices: &mut CoarseSlices,
@@ -258,9 +414,17 @@ impl CoarseSearch {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "coarse level missing",
             })?;
-        let (cw, ch) = size_of(built);
-        self.quad_finder
-            .finish_runs_slices(&slices.runs, &mut slices.quads, &mut self.quads)?;
+        let (cw, ch) = size_of(built.into());
+        if slices.quads_at_end {
+            self.quad_finder
+                .apply_runs_into(&slices.runs, &mut self.quads)?;
+        } else {
+            self.quad_finder.finish_runs_slices(
+                &slices.runs,
+                &mut slices.quads,
+                &mut self.quads,
+            )?;
+        }
         rescale_quads_subpixel(
             &self.quads,
             (cw as usize, ch as usize),
@@ -283,7 +447,7 @@ impl CoarseSearch {
     }
 }
 
-fn size_of(frame: &FrameLease) -> (u32, u32) {
-    let resolution = frame.meta().format.resolution;
+fn size_of(frame: FrameRef<'_>) -> (u32, u32) {
+    let resolution = frame.format().resolution;
     (resolution.width.get(), resolution.height.get())
 }

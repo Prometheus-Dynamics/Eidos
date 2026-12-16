@@ -1,12 +1,15 @@
 use super::*;
 mod camera_bundle;
+mod lens_hoist;
 mod lie;
+mod native_ambiguity;
 mod pnp_general;
 mod pnp_synthetic;
 mod pose_camera;
 mod rig;
 mod sim3;
 mod stereo;
+mod undistort_fixed_point;
 mod undistort_remap;
 
 fn assert_close(a: f64, b: f64) {

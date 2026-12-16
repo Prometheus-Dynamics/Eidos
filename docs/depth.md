@@ -65,9 +65,12 @@ reference and for each neighbour (1 to 16).
 
 `PlaneSweepConfig::directions` adds plane families along scene directions
 (unit normals in the reference frame, normalized by the sweep; the bench's
-`--sweep-dirs up,x,z` gives the map's up and the two horizontal axes). A
-direction is swept in both orientations, so a floor and a ceiling are both
-covered, and the fronto-parallel family stays. The planes of a family have
+`--sweep-dirs up,x,z` gives the map's up and the two horizontal axes). With
+`opposite` (`PlaneSweepConfig::opposite`, default on) a direction is swept in
+both orientations, so a floor and a ceiling are both covered; off, each
+direction is one family (a third less sweep work with the up axis). The
+dense node and `dense_map_replay` default to off. The fronto-parallel family
+stays. The planes of a family have
 normal `n` in the reference camera's frame (`R^T` of the reference pose) and
 offsets `d` from the camera's centre, evenly spaced in `1/d` between
 `min_depth` and `max_depth` as the fronto-parallel planes are in depth. A ray
@@ -108,6 +111,17 @@ grey at each filled pixel must match the neighbour's grey where the plane
 sends it (mean absolute difference within `max_photometric` levels, over at
 least half the region), in at least `min_views` neighbours. Filled depths get
 `confidence`. The fill never overwrites a sweep depth.
+
+The textureless test runs on integers: `|dx| + |dy|` per pixel in 16 bits,
+5-row column sums, then 5-column sums against the smallest window sum that
+fails `(sum / 2) / 25 < max_gradient` in `f32` (the test is monotone in the
+sum, so one binary search per fill finds it; the decisions are the `f32`
+test's, for every reachable sum). The band gather tests a band row segment
+at a time and stamps the pixels it takes, so the points and their order are
+the same however the segment is scanned. With the `neon` feature on aarch64
+the gradient rows, the window sums and the segment tests run in NEON lanes
+(`sweep/fill/neon.rs`); the RANSAC inlier count is already vectorised by
+the compiler (`ld3` over eight points) in both builds.
 
 ## Semi-global aggregation
 
@@ -243,3 +257,57 @@ bottom-third and tag columns come from the depth maps written by
 `--depth-dir`; agreement is over all 85 consecutive keyframe pairs, with
 the depth decoded at the sweep's 12 m range and the live poses. The floor is
 the dominant horizontal plane below the cameras, its voxels at 4 cm.
+
+## Census losers (2026-11-02, Arm, qemu-aarch64 instruction counts)
+
+Measured on the release build, `-cpu max`, `-one-insn-per-tb -d exec` trace lines per executed instruction, with the harness's own instructions subtracted.
+
+| Variant | Instructions | Verdict |
+|---|---|---|
+| Per-pixel `count_ones` census word cost (before) | 68.0 per blend pixel | kept |
+| Batched: pairs gathered per span, one Hamming pass, per-pixel cost after | 170.5 per blend pixel | dropped (2.5x more) |
+| Scalar `count_ones` batch (LLVM vectorises: `cnt` and `uaddlp` over 8 pairs) | 6.1 per pair | kept as the count |
+| Hand NEON `udot` batch (`cnt`, `udot` against ones, `addp`, 4 pairs per step) | 7.0 per pair | dropped |
+
+The batch restructure's x86 run (callgrind with cache simulation over six keyframes) was stopped before it finished; it does not change the verdict. The dropped patch is kept at `$S/arm/depth-census-batch.patch`.
+
+## Plane fill on Arm (2026-11-02, qemu-aarch64 instruction counts)
+
+Retired guest instructions in the fill's code (`sweep/fill.rs` and
+`sweep/fill/neon.rs`, inlined stages included), two fills of the 320x240 synthetic textureless patch with two
+neighbour views, release build. Output identical in every build (digest of the
+depth map, and `dense_map_replay` JSON and PLY on the recorded video).
+
+| Build | Instructions | Stages that moved |
+|---|---|---|
+| Before (scalar, `f32` window sums, a full 13x13 test per region pixel) | 83.4 M | gather 51.9 M, textureless 14.2 M, gradient 2.7 M |
+| Scalar rows (integer sums, clipped segments) | 39.3 M | |
+| NEON rows | 30.5 M | textureless 5.4 M, gradient 0.2 M |
+
+Not done: the flood and the region-start scan (3.2 M) stay scalar; the
+photometric check (3.6 M, and `project_camera_point_checked`, 1.8 M in the
+calibration crate) runs per pixel through the lens model.
+
+## Warp sampling on the CM5 (2026-11-07, no-go)
+
+The census warp writes each plane's view samples with a bilinear tap per
+pixel: the interior path (`sample_interior`) in each 4 px grid cell at sweep
+size. It was the largest part of the sweep (about 85 ms of the 257 ms per
+keyframe). Two vector forms were tried with identical output: differential
+tests on x86 and simd, and the same mesh on the board. Neither was faster.
+`dense_map_node_bench` on the recorded live video (1280x800, 700 frames,
+budget 0, 88 keyframes), one A76 core on Raze #2, base dev 75b0ea8f, runs
+alternating base, new, new, base:
+
+| Variant | Sweep per keyframe | Against base |
+| --- | --- | --- |
+| Base (scalar, per cell) | 257.1-257.4 ms | |
+| Vector bilinear inside each cell (`gather_pairs` taps, 4 lanes) | 256.5-256.7 ms | -0.6 ms (noise) |
+| Positions pass, then one vector sampler per span | 263.3-264.4 ms | +6.8 ms |
+
+The cells are 4 px, one NEON register, so the per-cell setup is what the
+first form leaves; the second form spends more on its position buffers and
+lane fix-ups than the gathers save. NEON has no gather, so the taps stay
+per-lane loads either way. The patches are kept at
+`$S/wholegraph/warp-span-v2.patch` and `$S/wholegraph/warp-diag.patch`
+(the latter adds a tick split of positions against sampling, not yet run).

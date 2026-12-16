@@ -25,14 +25,14 @@ impl AbsoluteDifference {
             CvDimensions::from(&descriptor),
             None,
         );
-        validate_same_dimensions(args.prev, args.current)?;
-        validate_same_dimensions(args.prev, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.prev, args.current)?;
+        validate_same_dimensions_ref(args.prev, args.dst.as_frame())?;
         validate_heatmap_r8(args.dst)?;
-        validate_no_alias_if_required(args.prev, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.current, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.prev, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.current, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
-        let prev = luma_source(args.prev, self.luma_policy)?;
-        let current = luma_source(args.current, self.luma_policy)?;
+        let prev = luma_source_ref(args.prev, self.luma_policy)?;
+        let current = luma_source_ref(args.current, self.luma_policy)?;
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
         let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
@@ -81,14 +81,14 @@ impl AbsoluteDifference {
                 height: args.roi.height,
             }),
         );
-        validate_same_dimensions(args.prev, args.current)?;
-        validate_same_dimensions(args.prev, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.prev, args.current)?;
+        validate_same_dimensions_ref(args.prev, args.dst.as_frame())?;
         validate_heatmap_r8(args.dst)?;
-        validate_no_alias_if_required(args.prev, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.current, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.prev, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.current, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
-        let prev = luma_source(args.prev, self.luma_policy)?;
-        let current = luma_source(args.current, self.luma_policy)?;
+        let prev = luma_source_ref(args.prev, self.luma_policy)?;
+        let current = luma_source_ref(args.current, self.luma_policy)?;
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
         let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
@@ -133,8 +133,8 @@ eidos_core::impl_cv_instrumented_op!(AbsoluteDifference, CvOperationId::MotionAb
 
 fn record_absolute_difference_metrics(
     metrics: &mut eidos_core::CvMetricsState,
-    prev: &eidos_core::FrameLease,
-    current: &eidos_core::FrameLease,
+    prev: eidos_core::FrameRef<'_>,
+    current: eidos_core::FrameRef<'_>,
     width: u32,
     height: u32,
 ) {

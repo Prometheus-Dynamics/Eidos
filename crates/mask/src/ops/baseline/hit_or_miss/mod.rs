@@ -16,7 +16,7 @@ pub(crate) fn hit_or_miss_rows(
     let width = rows.row_bytes();
     let height = rows.len();
     if kernel.width == 3 && kernel.height == 3 && kernel.anchor_x == 1 && kernel.anchor_y == 1 {
-        return hit_or_miss_3x3_rows(rows, dst, kernel);
+        return hit_or_miss_3x3_rows(&rows, dst, kernel);
     }
     let x_start = kernel.anchor_x.min(width);
     let x_end = width.saturating_sub(kernel.width - kernel.anchor_x - 1);
@@ -25,17 +25,20 @@ pub(crate) fn hit_or_miss_rows(
     eidos_frame::row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, dst| {
         for (x, dst) in dst.iter_mut().enumerate().take(width) {
             *dst = if x >= x_start && x < x_end && y >= y_start && y < y_end {
-                hit_or_miss_offset_value(rows, x, y, offsets)?
+                hit_or_miss_offset_value(&rows, x, y, offsets)?
             } else {
-                hit_or_miss_value(rows, width, height, x, y, kernel)?
+                hit_or_miss_value(&rows, width, height, x, y, kernel)?
             };
         }
         Ok(())
     })
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn hit_or_miss_3x3_rows(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     kernel: &HitOrMissKernel,
 ) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
@@ -56,11 +59,11 @@ pub(crate) fn hit_or_miss_3x3_rows(
             return Ok(());
         }
         let row = |yy: usize| {
-            rows.row(yy)
-                .map(|row| &row.data()[..width])
-                .ok_or(EidosError::InvalidFrameDescriptor {
+            rows.row(yy).map(|row| &row.data()[..width]).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
                     reason: "hit-or-miss row is outside mask data",
-                })
+                }
+            })
         };
         let curr = row(y)?;
         let prev = if y > 0 { Some(row(y - 1)?) } else { None };
@@ -216,7 +219,7 @@ pub(crate) fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffs
 }
 
 pub(crate) fn hit_or_miss_offset_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     x: usize,
     y: usize,
     offsets: &[HitOrMissOffset],
@@ -251,8 +254,11 @@ pub(crate) fn validate_hit_or_miss_kernel(kernel: &HitOrMissKernel) -> EidosResu
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn hit_or_miss_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     x: usize,
@@ -269,9 +275,11 @@ pub(crate) fn hit_or_miss_value(
             let dy = ky as isize - kernel.anchor_y as isize;
             let sample_on = match offset_point(x, y, dx, dy, width, height) {
                 Some((xx, yy)) => {
-                    let row = rows.row(yy).ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "hit-or-miss row is outside mask data",
-                    })?;
+                    let row = rows
+                        .row(yy)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "hit-or-miss row is outside mask data",
+                        })?;
                     row.data()[xx] != 0
                 }
                 None => false,
@@ -292,53 +300,73 @@ mod vector_tests {
 
     #[test]
     fn interior_rows_match_the_scalar_rule_for_every_kernel_and_tail() {
-        let values = [
-            HitOrMissValue::Foreground,
-            HitOrMissValue::Background,
-            HitOrMissValue::Any,
-        ];
-        use HitOrMissValue::{Any, Background, Foreground};
-        // Uniform kernels (no foreground or no background cell) and the
-        // vertical-line kernel, then mixed ones.
-        let fixed = [
-            [Any; 9],
-            [Foreground; 9],
-            [Background; 9],
-            [
-                Any, Foreground, Any, Background, Foreground, Background, Any, Foreground, Any,
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.hit_or_miss", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.hit_or_miss", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.hit_or_miss", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.hit_or_miss", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.hit_or_miss", daedalus_accel::Backend::X86Sse2),
             ],
-        ];
-        for seed in 0..44usize {
-            let kernel: [HitOrMissValue; 9] = match fixed.get(seed) {
-                Some(&kernel) => kernel,
-                None => core::array::from_fn(|cell| values[(seed * 7 + cell * (seed % 5 + 1)) % 3]),
-            };
-            let rules = hit_or_miss_3x3_byte_rules(kernel);
-            for width in (3..72).chain([259, 1002]) {
-                let rows: Vec<Vec<u8>> = (0..3)
-                    .map(|row| {
-                        (0..width)
-                            .map(|x| [0u8, 255, 1, 0, 128][(x * (row + 2) + seed + x / 7) % 5])
-                            .collect()
-                    })
-                    .collect();
-                let expected: Vec<u8> = (1..width - 1)
-                    .map(|x| {
-                        let keep = kernel.iter().enumerate().all(|(cell, value)| {
-                            let on = rows[cell / 3][x - 1 + cell % 3] != 0;
-                            match value {
-                                HitOrMissValue::Foreground => on,
-                                HitOrMissValue::Background => !on,
-                                HitOrMissValue::Any => true,
-                            }
-                        });
-                        if keep { 255 } else { 0 }
-                    })
-                    .collect();
-                let mut actual = vec![7u8; width - 2];
-                hit_or_miss_3x3_interior_row([&rows[0], &rows[1], &rows[2]], &mut actual, rules);
-                assert_eq!(actual, expected, "seed={seed} width={width}");
-            }
-        }
+            || {
+                let values = [
+                    HitOrMissValue::Foreground,
+                    HitOrMissValue::Background,
+                    HitOrMissValue::Any,
+                ];
+                use HitOrMissValue::{Any, Background, Foreground};
+                // Uniform kernels (no foreground or no background cell) and the
+                // vertical-line kernel, then mixed ones.
+                let fixed = [
+                    [Any; 9],
+                    [Foreground; 9],
+                    [Background; 9],
+                    [
+                        Any, Foreground, Any, Background, Foreground, Background, Any, Foreground,
+                        Any,
+                    ],
+                ];
+                for seed in 0..44usize {
+                    let kernel: [HitOrMissValue; 9] = match fixed.get(seed) {
+                        Some(&kernel) => kernel,
+                        None => core::array::from_fn(|cell| {
+                            values[(seed * 7 + cell * (seed % 5 + 1)) % 3]
+                        }),
+                    };
+                    let rules = hit_or_miss_3x3_byte_rules(kernel);
+                    for width in (3..72).chain([259, 1002]) {
+                        let rows: Vec<Vec<u8>> = (0..3)
+                            .map(|row| {
+                                (0..width)
+                                    .map(|x| {
+                                        [0u8, 255, 1, 0, 128][(x * (row + 2) + seed + x / 7) % 5]
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                        let expected: Vec<u8> = (1..width - 1)
+                            .map(|x| {
+                                let keep = kernel.iter().enumerate().all(|(cell, value)| {
+                                    let on = rows[cell / 3][x - 1 + cell % 3] != 0;
+                                    match value {
+                                        HitOrMissValue::Foreground => on,
+                                        HitOrMissValue::Background => !on,
+                                        HitOrMissValue::Any => true,
+                                    }
+                                });
+                                if keep { 255 } else { 0 }
+                            })
+                            .collect();
+                        let mut actual = vec![7u8; width - 2];
+                        hit_or_miss_3x3_interior_row(
+                            [&rows[0], &rows[1], &rows[2]],
+                            &mut actual,
+                            rules,
+                        );
+                        assert_eq!(actual, expected, "seed={seed} width={width}");
+                    }
+                }
+            },
+        );
     }
 }

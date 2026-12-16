@@ -3,7 +3,7 @@ use super::*;
 use eidos_core::prelude::*;
 pub fn sample_luma_bilinear(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: f32,
@@ -36,7 +36,7 @@ pub fn sample_luma_bilinear(
 
 pub fn sample_luma_area(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     x0: f32,
     y0: f32,
@@ -80,7 +80,7 @@ pub fn sample_luma_area(
 pub fn sample_cell_luma(
     mode: CellSamplerMode,
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     origin: PatchOrigin,
     cell: SampleSize,
@@ -105,8 +105,8 @@ pub fn sample_cell_luma(
                 src,
                 source.width,
                 source.height,
-                origin.x + xx as i32,
-                origin.y + yy as i32,
+                origin.x.saturating_add(xx as i32),
+                origin.y.saturating_add(yy as i32),
             )?;
             sum += value as u32;
             if value >= threshold {

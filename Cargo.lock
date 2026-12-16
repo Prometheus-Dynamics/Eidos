@@ -9,22 +9,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "allocator-api2"
-version = "0.2.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
-
-[[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bitflags"
@@ -40,18 +28,18 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "block-buffer"
-version = "0.12.1"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
+checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
 dependencies = [
  "hybrid-array",
 ]
 
 [[package]]
 name = "bumpalo"
-version = "3.20.3"
+version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bytemuck"
@@ -67,9 +55,9 @@ checksum = "8f1fe948ff07f4bd06c30984e69f5b4899c516a3ef74f34df92a2df2ab535495"
 
 [[package]]
 name = "cc"
-version = "1.6.0"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f74872d07caf508b30a21f6836e7d7016a2eaf7d9ff4f48deaa58cd8a0407630"
+checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
 dependencies = [
  "find-msvc-tools",
  "shlex",
@@ -93,9 +81,9 @@ dependencies = [
 
 [[package]]
 name = "const-oid"
-version = "0.10.2"
+version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "cpufeatures"
@@ -108,9 +96,9 @@ dependencies = [
 
 [[package]]
 name = "crc32fast"
-version = "1.5.2"
+version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01a7799fd6b852db0e61728dde9a204c423b44d689dbd432522543614b490e78"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
 ]
@@ -136,15 +124,6 @@ name = "crossbeam-epoch"
 version = "0.9.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
-dependencies = [
- "crossbeam-utils",
-]
-
-[[package]]
-name = "crossbeam-queue"
-version = "0.3.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
 dependencies = [
  "crossbeam-utils",
 ]
@@ -186,204 +165,266 @@ dependencies = [
 ]
 
 [[package]]
-name = "daedalus-core"
+name = "daedalus"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "crossbeam-queue",
- "portable-atomic",
- "portable-atomic-util",
- "serde",
- "spin",
- "thiserror",
-]
-
-[[package]]
-name = "daedalus-data"
-version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
-dependencies = [
- "base64",
- "hashbrown",
- "parking_lot",
- "portable-atomic",
- "portable-atomic-util",
- "serde",
- "serde_json",
- "spin",
- "thiserror",
-]
-
-[[package]]
-name = "daedalus-engine"
-version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
-dependencies = [
- "daedalus-core",
- "daedalus-data",
+ "daedalus-derive",
+ "daedalus-graph",
+ "daedalus-host",
+ "daedalus-macros",
  "daedalus-planner",
  "daedalus-registry",
- "daedalus-runtime",
- "daedalus-transport",
- "portable-atomic",
- "portable-atomic-util",
- "serde",
- "serde_json",
- "spin",
- "thiserror",
- "tracing",
+ "daedalus-runner",
+ "daedalus-types",
+ "daedalus-value",
 ]
 
 [[package]]
-name = "daedalus-ffi-core"
+name = "daedalus-abi"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+
+[[package]]
+name = "daedalus-accel"
+version = "1.0.0"
 dependencies = [
- "daedalus-data",
- "daedalus-transport",
- "serde",
  "serde_json",
- "thiserror",
 ]
 
 [[package]]
-name = "daedalus-ffi-host"
+name = "daedalus-backend"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "daedalus-data",
- "daedalus-ffi-core",
+ "daedalus-abi",
+ "daedalus-graph",
+ "daedalus-types",
+ "daedalus-value",
+]
+
+[[package]]
+name = "daedalus-cpu"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "bumpalo",
+ "daedalus-abi",
+ "daedalus-backend",
+ "daedalus-graph",
+ "daedalus-plan",
  "daedalus-registry",
- "daedalus-runtime",
- "daedalus-transport",
- "libc",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror",
+ "daedalus-runner",
+ "daedalus-types",
+ "daedalus-value",
 ]
 
 [[package]]
-name = "daedalus-macros"
+name = "daedalus-cpu-author"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "daedalus-wgsl-infer",
- "proc-macro-crate",
+ "daedalus-cpu",
+ "daedalus-registry",
+]
+
+[[package]]
+name = "daedalus-cpu-plugin"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-cpu",
+ "daedalus-loader",
+ "daedalus-made",
+ "daedalus-registry",
+]
+
+[[package]]
+name = "daedalus-derive"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
  "proc-macro2",
  "quote",
  "syn",
 ]
 
 [[package]]
-name = "daedalus-nodes"
+name = "daedalus-dma-sys"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "daedalus-core",
- "daedalus-data",
- "daedalus-macros",
+ "daedalus-abi",
+ "libc",
+]
+
+[[package]]
+name = "daedalus-dmabuf"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-backend",
+ "daedalus-dma-sys",
+ "daedalus-runner",
+ "daedalus-types",
+]
+
+[[package]]
+name = "daedalus-graph"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-types",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+]
+
+[[package]]
+name = "daedalus-host"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-backend",
+ "daedalus-graph",
+ "daedalus-made",
+ "daedalus-plan",
  "daedalus-planner",
  "daedalus-registry",
- "daedalus-runtime",
- "paste",
+ "daedalus-runner",
+ "daedalus-types",
+ "daedalus-value",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "daedalus-integrity"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "daedalus-loader"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-backend",
+ "daedalus-graph",
+ "daedalus-integrity",
+ "daedalus-made",
+ "daedalus-registry",
+ "daedalus-runner",
+ "daedalus-types",
+ "daedalus-value",
+ "libloading 0.9.1",
+]
+
+[[package]]
+name = "daedalus-macros"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "daedalus-made"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-backend",
+ "daedalus-graph",
+ "daedalus-plan",
+ "daedalus-registry",
+ "daedalus-types",
+ "daedalus-wire",
+]
+
+[[package]]
+name = "daedalus-plan"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-types",
 ]
 
 [[package]]
 name = "daedalus-planner"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "daedalus-core",
- "daedalus-data",
+ "daedalus-abi",
+ "daedalus-backend",
+ "daedalus-graph",
+ "daedalus-made",
+ "daedalus-plan",
  "daedalus-registry",
- "daedalus-transport",
- "parking_lot",
- "portable-atomic",
- "portable-atomic-util",
+ "daedalus-runner",
+ "daedalus-types",
+ "daedalus-value",
  "serde",
  "serde_json",
- "serde_path_to_error",
- "spin",
- "thiserror",
 ]
 
 [[package]]
 name = "daedalus-registry"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "daedalus-core",
- "daedalus-data",
- "daedalus-transport",
- "serde",
- "serde_json",
- "thiserror",
+ "daedalus-abi",
+ "daedalus-backend",
+ "daedalus-graph",
+ "daedalus-runner",
+ "daedalus-types",
+ "daedalus-value",
 ]
 
 [[package]]
-name = "daedalus-rs"
+name = "daedalus-runner"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "daedalus-core",
- "daedalus-data",
- "daedalus-engine",
- "daedalus-ffi-host",
- "daedalus-macros",
- "daedalus-nodes",
- "daedalus-planner",
- "daedalus-registry",
- "daedalus-runtime",
- "daedalus-transport",
- "libloading 0.9.0",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "daedalus-runtime"
-version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
-dependencies = [
- "crossbeam-queue",
- "daedalus-core",
- "daedalus-data",
- "daedalus-planner",
- "daedalus-registry",
- "daedalus-transport",
- "hashbrown",
+ "daedalus-abi",
+ "daedalus-plan",
+ "daedalus-types",
+ "daedalus-value",
  "libc",
- "parking_lot",
- "portable-atomic",
- "portable-atomic-util",
- "serde",
- "serde_json",
- "smallvec",
  "spin",
- "thiserror",
- "tracing",
 ]
 
 [[package]]
-name = "daedalus-transport"
+name = "daedalus-types"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+
+[[package]]
+name = "daedalus-value"
+version = "3.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
 dependencies = [
- "daedalus-core",
- "hashbrown",
- "portable-atomic",
- "portable-atomic-util",
- "serde",
+ "daedalus-abi",
+ "daedalus-types",
  "spin",
- "thiserror",
 ]
 
 [[package]]
-name = "daedalus-wgsl-infer"
+name = "daedalus-wire"
 version = "3.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#11753bac0ad00319e40f2773910a369b41121430"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=14ee61dfa46991e512530e35203a4d33e635b3e8#14ee61dfa46991e512530e35203a4d33e635b3e8"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-types",
+]
 
 [[package]]
 name = "digest"
@@ -439,13 +480,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-accel-conform"
+version = "1.0.0"
+dependencies = [
+ "daedalus-accel",
+]
+
+[[package]]
+name = "eidos-accel-registry"
+version = "1.0.0"
+dependencies = [
+ "daedalus-accel",
+]
+
+[[package]]
 name = "eidos-aruco"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-calibration",
  "eidos-contour",
  "eidos-core",
- "eidos-fastedge-env",
  "eidos-frame",
  "eidos-geometry",
  "eidos-mask",
@@ -461,7 +517,12 @@ name = "eidos-benches"
 version = "1.0.0"
 dependencies = [
  "csv",
- "daedalus-rs",
+ "daedalus",
+ "daedalus-abi",
+ "daedalus-cpu",
+ "daedalus-loader",
+ "daedalus-registry",
+ "daedalus-types",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-color",
@@ -477,6 +538,7 @@ dependencies = [
  "eidos-frame",
  "eidos-geometry",
  "eidos-io",
+ "eidos-mapping",
  "eidos-mask",
  "eidos-motion",
  "eidos-reconstruction",
@@ -485,17 +547,23 @@ dependencies = [
  "eidos-temporal",
  "eidos-test-fixtures",
  "image",
+ "libc",
  "rayon",
  "serde_json",
  "sha2",
- "styx-core-rs",
+ "styx-daedalus",
+ "styx-format",
+ "styx-frame",
 ]
 
 [[package]]
 name = "eidos-calibration"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-core",
+ "eidos-frame",
  "serde",
  "serde_json",
 ]
@@ -504,6 +572,8 @@ dependencies = [
 name = "eidos-color"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-contour",
  "eidos-core",
  "eidos-frame",
@@ -516,6 +586,8 @@ dependencies = [
 name = "eidos-contour"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
  "eidos-geometry",
@@ -528,10 +600,16 @@ name = "eidos-core"
 version = "1.0.0"
 dependencies = [
  "eidos-macros",
+ "portable-atomic",
+ "portable-atomic-util",
  "serde",
  "serde_json",
+ "smallvec",
  "spin",
- "styx-core-rs",
+ "styx-format",
+ "styx-frame",
+ "styx-math",
+ "styx-simd",
  "thiserror",
 ]
 
@@ -539,27 +617,53 @@ dependencies = [
 name = "eidos-daedalus"
 version = "1.0.0"
 dependencies = [
- "daedalus-rs",
+ "daedalus",
+ "daedalus-abi",
+ "daedalus-accel",
+ "daedalus-backend",
+ "daedalus-cpu",
+ "daedalus-cpu-author",
+ "daedalus-cpu-plugin",
+ "daedalus-dmabuf",
+ "daedalus-loader",
+ "daedalus-made",
+ "daedalus-registry",
+ "daedalus-runner",
+ "daedalus-types",
+ "daedalus-wire",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-color",
  "eidos-contour",
  "eidos-core",
+ "eidos-depth",
  "eidos-detectors",
  "eidos-draw",
+ "eidos-estimation",
  "eidos-features",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
  "eidos-io",
+ "eidos-mapping",
  "eidos-mask",
+ "eidos-ml",
  "eidos-motion",
+ "eidos-reconstruction",
  "eidos-sampling",
  "eidos-temporal",
  "eidos-test-fixtures",
+ "lemnos-client",
+ "lemnos-contract-npu",
+ "lemnos-coral-edgetpu-frame",
+ "lemnos-core",
+ "lemnos-linux-stream",
  "serde",
  "serde_json",
- "styx-core-rs",
+ "styx-daedalus",
+ "styx-daedalus-fixture",
+ "styx-format",
+ "styx-frame",
  "thiserror",
 ]
 
@@ -567,7 +671,10 @@ dependencies = [
 name = "eidos-daedalus-plugin"
 version = "1.0.0"
 dependencies = [
- "daedalus-rs",
+ "daedalus",
+ "daedalus-cpu-plugin",
+ "daedalus-loader",
+ "daedalus-registry",
  "eidos-daedalus",
 ]
 
@@ -575,14 +682,20 @@ dependencies = [
 name = "eidos-depth"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
+ "eidos-frame",
+ "rayon",
 ]
 
 [[package]]
 name = "eidos-detectors"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-contour",
@@ -597,6 +710,8 @@ dependencies = [
 name = "eidos-draw"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-contour",
@@ -613,8 +728,11 @@ dependencies = [
 name = "eidos-estimation"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
+ "eidos-frame",
  "serde",
 ]
 
@@ -624,7 +742,6 @@ version = "1.0.0"
 dependencies = [
  "csv",
  "eidos",
- "eidos-fastedge-env",
  "eidos-test-fixtures",
  "font8x8",
  "image",
@@ -633,15 +750,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "eidos-fastedge-env"
-version = "1.0.0"
-
-[[package]]
 name = "eidos-features"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
+ "rayon",
  "wide",
 ]
 
@@ -649,10 +765,11 @@ dependencies = [
 name = "eidos-filter"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
  "eidos-sampling",
- "eidos-scratch",
  "eidos-test-fixtures",
  "rayon",
 ]
@@ -661,10 +778,13 @@ dependencies = [
 name = "eidos-frame"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-core",
  "rayon",
  "smallvec",
- "styx-core-rs",
+ "styx-format",
+ "styx-frame",
  "wide",
 ]
 
@@ -672,6 +792,8 @@ dependencies = [
 name = "eidos-geometry"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
  "eidos-frame",
@@ -703,9 +825,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "eidos-mapping"
+version = "1.0.0"
+dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
+ "eidos-aruco",
+ "eidos-calibration",
+ "eidos-core",
+ "eidos-detectors",
+ "eidos-estimation",
+ "eidos-features",
+ "eidos-frame",
+ "eidos-motion",
+ "serde_json",
+ "styx-frame",
+]
+
+[[package]]
 name = "eidos-mask"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
  "eidos-geometry",
@@ -716,11 +858,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "eidos-motion"
+name = "eidos-ml"
 version = "1.0.0"
 dependencies = [
  "eidos-core",
- "eidos-filter",
+]
+
+[[package]]
+name = "eidos-motion"
+version = "1.0.0"
+dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
+ "eidos-core",
  "eidos-frame",
  "eidos-geometry",
  "eidos-mask",
@@ -732,11 +882,14 @@ dependencies = [
 name = "eidos-nostd-smoke"
 version = "1.0.0"
 dependencies = [
+ "eidos-aruco",
  "eidos-calibration",
  "eidos-color",
  "eidos-contour",
  "eidos-core",
+ "eidos-detectors",
  "eidos-draw",
+ "eidos-features",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
@@ -744,21 +897,29 @@ dependencies = [
  "eidos-motion",
  "eidos-sampling",
  "eidos-scratch",
- "styx-core-rs",
+ "eidos-temporal",
+ "styx-format",
+ "styx-frame",
 ]
 
 [[package]]
 name = "eidos-reconstruction"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
+ "eidos-frame",
+ "rayon",
 ]
 
 [[package]]
 name = "eidos-sampling"
 version = "1.0.0"
 dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
  "eidos-test-fixtures",
@@ -768,6 +929,10 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.0"
+dependencies = [
+ "daedalus-accel",
+ "eidos-accel-conform",
+]
 
 [[package]]
 name = "eidos-temporal"
@@ -787,26 +952,42 @@ dependencies = [
  "eidos-frame",
  "eidos-geometry",
  "smallvec",
- "styx-core-rs",
+ "styx-format",
+ "styx-frame",
 ]
 
 [[package]]
 name = "either"
-version = "1.18.0"
+version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "252afb9ae5eaa683babdc6a068b3f5726eb19e05070c731f9b2a23a7c3e8ed34"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
+name = "embedded-hal"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
+
+[[package]]
+name = "embedded-hal-async"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c4c685bbef7fe13c3c6dd4da26841ed3980ef33e841cddfa15ce8a8fb3f1884"
+dependencies = [
+ "embedded-hal",
+]
 
 [[package]]
 name = "equivalent"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
+checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "errno"
-version = "0.3.14"
+version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
+checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys",
@@ -829,26 +1010,20 @@ dependencies = [
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.14"
+version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "flate2"
-version = "1.1.10"
+version = "1.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
-
-[[package]]
-name = "foldhash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "font8x8"
@@ -946,9 +1121,9 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
  "libc",
@@ -963,16 +1138,9 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "hashbrown"
-version = "0.17.1"
+version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
-dependencies = [
- "allocator-api2",
- "equivalent",
- "foldhash",
- "serde",
- "serde_core",
-]
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hybrid-array"
@@ -1010,15 +1178,15 @@ dependencies = [
 
 [[package]]
 name = "itoa"
-version = "1.0.18"
+version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "js-sys"
-version = "0.3.106"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5"
+checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -1032,10 +1200,102 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "lemnos-abi"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+
+[[package]]
+name = "lemnos-client"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "lemnos-core",
+ "lemnos-wire",
+ "shm-ring",
+ "shm-ring-buffers",
+ "shm-ring-doorbell",
+ "shm-ring-holds",
+]
+
+[[package]]
+name = "lemnos-contract-npu"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "lemnos-core",
+]
+
+[[package]]
+name = "lemnos-coral-edgetpu-frame"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+
+[[package]]
+name = "lemnos-core"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "lemnos-abi",
+ "lemnos-hal",
+ "lemnos-macros",
+]
+
+[[package]]
+name = "lemnos-hal"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "embedded-hal",
+ "embedded-hal-async",
+]
+
+[[package]]
+name = "lemnos-linux-stream"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "lemnos-client",
+ "lemnos-linux-sys",
+]
+
+[[package]]
+name = "lemnos-linux-sys"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "libc",
+ "shm-ring",
+ "shm-ring-buffers",
+ "shm-ring-holds",
+]
+
+[[package]]
+name = "lemnos-macros"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "lemnos-wire"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "lemnos-core",
+ "shm-ring",
+ "shm-ring-buffers",
+ "shm-ring-doorbell",
+ "shm-ring-holds",
+]
+
+[[package]]
 name = "libc"
-version = "0.2.190"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libloading"
@@ -1049,9 +1309,9 @@ dependencies = [
 
 [[package]]
 name = "libloading"
-version = "0.9.0"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
+checksum = "a1832accd5a4ca2795ace4d05d15c4039be15b62d3b950eff99746a990e3cc10"
 dependencies = [
  "cfg-if",
  "windows-link",
@@ -1072,7 +1332,7 @@ dependencies = [
  "bitflags 2.13.2",
  "libc",
  "plain",
- "redox_syscall 0.9.4",
+ "redox_syscall",
 ]
 
 [[package]]
@@ -1082,25 +1342,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "lock_api"
-version = "0.4.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
-dependencies = [
- "scopeguard",
-]
-
-[[package]]
 name = "log"
-version = "0.4.34"
+version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "minifb"
@@ -1188,39 +1439,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "parking_lot"
-version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
-dependencies = [
- "lock_api",
- "parking_lot_core",
-]
-
-[[package]]
-name = "parking_lot_core"
-version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
-dependencies = [
- "cfg-if",
- "libc",
- "redox_syscall 0.5.18",
- "smallvec",
- "windows-link",
-]
-
-[[package]]
-name = "paste"
-version = "1.0.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
-
-[[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -1263,16 +1485,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
- "serde",
-]
-
-[[package]]
-name = "proc-macro-crate"
-version = "3.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
-dependencies = [
- "toml_edit",
 ]
 
 [[package]]
@@ -1310,9 +1522,9 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
-version = "6.0.0"
+version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "raw-window-handle"
@@ -1342,27 +1554,18 @@ dependencies = [
 
 [[package]]
 name = "redox_syscall"
-version = "0.5.18"
+version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
-dependencies = [
- "bitflags 2.13.2",
-]
-
-[[package]]
-name = "redox_syscall"
-version = "0.9.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "737970939a87c6fa31e7acad13307bccbb017a073b695b6089a2c484f929e20e"
+checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
 ]
 
 [[package]]
 name = "rustix"
-version = "1.1.5"
+version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
@@ -1399,16 +1602,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1cf6437eb19a8f4a6cc0f7dca544973b0b78843adbfeb3683d1a94a0024a294"
 
 [[package]]
-name = "scopeguard"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
 name = "sdl2"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d42407afc6a8ab67e36f92e80b8ba34cbdc55aaeed05249efe9a2e8d0e9feef"
+checksum = "4db1d240858317779637c181e89447d56cb10b32d3cc058458a3832b6595f958"
 dependencies = [
  "bitflags 1.3.2",
  "lazy_static",
@@ -1418,9 +1615,9 @@ dependencies = [
 
 [[package]]
 name = "sdl2-sys"
-version = "0.38.0"
+version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ff61407fc75d4b0bbc93dc7e4d6c196439965fbef8e4a4f003a36095823eac0"
+checksum = "7bde51d5e086579801b2a2b08c1983ec7c5db9f16ffdba3c609b084b5ef1477c"
 dependencies = [
  "cfg-if",
  "libc",
@@ -1459,9 +1656,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -1483,18 +1680,18 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "1.1.1"
+version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6662b5879511e06e8999a8a235d848113e942c9124f211511b16466ee2995f26"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
 ]
 
 [[package]]
 name = "sha2"
-version = "0.11.0"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -1506,6 +1703,50 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "shm-ring"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "libc",
+ "shm-sample-time",
+]
+
+[[package]]
+name = "shm-ring-buffers"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "libc",
+ "shm-ring",
+]
+
+[[package]]
+name = "shm-ring-doorbell"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "libc",
+ "shm-ring",
+]
+
+[[package]]
+name = "shm-ring-holds"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "shm-ring",
+ "shm-ring-buffers",
+]
+
+[[package]]
+name = "shm-sample-time"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=abcf8070f403a0b7e1bf459f432043cfea5c9844#abcf8070f403a0b7e1bf459f432043cfea5c9844"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "simd-adler32"
@@ -1521,12 +1762,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.2"
+version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
-dependencies = [
- "serde",
-]
+checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "spin"
@@ -1534,34 +1772,83 @@ version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
 dependencies = [
- "lock_api",
  "portable-atomic",
 ]
 
 [[package]]
-name = "styx-core-rs"
+name = "styx-controls"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9#1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+
+[[package]]
+name = "styx-daedalus"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9#1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
 dependencies = [
- "critical-section",
- "crossbeam-queue",
- "daedalus-rs",
- "libc",
- "libm",
- "parking_lot",
+ "daedalus",
+ "daedalus-abi",
+ "daedalus-dmabuf",
+ "daedalus-loader",
+ "daedalus-types",
+ "styx-controls",
+ "styx-format",
+ "styx-frame",
+]
+
+[[package]]
+name = "styx-daedalus-fixture"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9#1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+dependencies = [
+ "daedalus",
+ "daedalus-abi",
+ "daedalus-cpu",
+ "daedalus-cpu-author",
+ "daedalus-cpu-plugin",
+ "daedalus-registry",
+ "daedalus-types",
+ "styx-daedalus",
+]
+
+[[package]]
+name = "styx-format"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9#1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+
+[[package]]
+name = "styx-frame"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9#1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+dependencies = [
+ "lemnos-linux-sys",
  "portable-atomic",
  "portable-atomic-util",
- "serde",
- "smallvec",
- "spin",
- "thiserror",
+ "styx-format",
+]
+
+[[package]]
+name = "styx-math"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9#1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "styx-simd"
+version = "2.0.0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9#1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+dependencies = [
+ "libc",
+ "styx-format",
+ "styx-math",
 ]
 
 [[package]]
 name = "syn"
-version = "3.0.6"
+version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8593e8e72159ed2257d083c7a454a85cbf854f37a0966d8d483aff8c8a3ebcee"
+checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1618,18 +1905,18 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.53.2"
+version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e95f91fcc7a621e8b030f6aa23c71fe9838ae2fb4d8118b75602a328f5144044"
+checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
  "pin-project-lite",
 ]
 
 [[package]]
 name = "toml"
-version = "1.1.6+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "920602543f0911ab71da12c50d59701da54c196d1a2bf5cb4b75667f137a406a"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -1642,64 +1929,33 @@ dependencies = [
 
 [[package]]
 name = "toml_datetime"
-version = "1.1.1+spec-1.1.0"
+version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3165f65f62e28e0115a00b2ebdd37eb6f3b641855f9d636d3cd4103767159ad7"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
 dependencies = [
  "serde_core",
 ]
 
 [[package]]
-name = "toml_edit"
-version = "0.25.15+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1340ea94a5856333492c9064b02c778b191dd2c853778d9609debdcdfea3a614"
-dependencies = [
- "indexmap",
- "toml_datetime",
- "toml_parser",
- "winnow",
-]
-
-[[package]]
 name = "toml_parser"
-version = "1.1.3+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d38ac1cf9b95face32296c0a3ede1fdc270627c9d9c02a7274dd6d960dc4d56"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
 ]
 
 [[package]]
 name = "toml_writer"
-version = "1.1.2+spec-1.1.0"
+version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d56353a2a665ad0f41a421187180aab746c8c325620617ad883a99a1cbe66d2"
-
-[[package]]
-name = "tracing"
-version = "0.1.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
-dependencies = [
- "pin-project-lite",
- "tracing-core",
-]
-
-[[package]]
-name = "tracing-core"
-version = "0.1.36"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
-dependencies = [
- "once_cell",
-]
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "trybuild"
-version = "1.0.121"
+version = "1.0.126"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0cabaa10be1917331a313866bd94526343e03c77bcf69144b62b072ad35d47c"
+checksum = "d932f611d53bd71afb08d2776f4cc9cac7903aabe5263a3dded47198f6a84194"
 dependencies = [
  "glob",
  "serde",
@@ -1718,9 +1974,9 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "unicode-ident"
-version = "1.0.26"
+version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
+checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "version-compare"
@@ -1730,12 +1986,11 @@ checksum = "579a42fc0b8e0c63b76519a339be31bed574929511fa53c1a3acae26eb258f29"
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bb54f33acc68fd454578d9820b0bde1a1a3d17aa17bb7b6595806d02886d409"
+checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
- "once_cell",
  "rustversion",
  "serde",
  "serde_json",
@@ -1745,9 +2000,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.79"
+version = "0.4.80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3cbab34de2d982e9b48e18d216d04c4a6f641066ff19ffb699980f591ee3610e"
+checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
 dependencies = [
  "js-sys",
  "tokio",
@@ -1756,9 +2011,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e29d0c35b16e224a7eeb5cd2d25e3e1968fbd65604117b44d3b789d00ee8535"
+checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -1766,9 +2021,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f501a8bc3719dba86ef8ae4728879c08001bea749eb1333ac5b91e040e2a6b7"
+checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -1779,9 +2034,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.129"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23f0c9c52aa7cd7d77769a4cfe2a9adb1b331f489a41d912ce14513d5ab995c6"
+checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
@@ -1860,9 +2115,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.106"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88261b9deccee56594c11a3460c462c41f58d148598fe70ad77070126a68aba4"
+checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -1936,12 +2191,9 @@ dependencies = [
 
 [[package]]
 name = "winnow"
-version = "1.0.4"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23b97319f7b8343df12cc98938e5c3eb436064524c8d2b4e30a1d3a36eecdf81"
-dependencies = [
- "memchr",
-]
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 
 [[package]]
 name = "x11-dl"
@@ -1956,15 +2208,15 @@ dependencies = [
 
 [[package]]
 name = "xcursor"
-version = "0.3.11"
+version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
+checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 
 [[package]]
 name = "zlib-rs"
-version = "0.6.8"
+version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
+checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
 
 [[package]]
 name = "zmij"
@@ -1974,9 +2226,9 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zune-core"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
+checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
 
 [[package]]
 name = "zune-jpeg"

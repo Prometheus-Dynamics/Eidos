@@ -28,29 +28,43 @@ use eidos_core::EidosError;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 mod census;
 mod consistency;
 mod depth_map;
 mod image;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod points_rvv;
 mod prior;
+mod rig_overlap;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod rigid_neon;
+mod semidense;
 mod sgm;
 mod stereo;
 mod sweep;
 mod temporal;
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+mod vector;
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+mod warp;
 
 pub use census::MAX_CENSUS_RADIUS;
 pub use consistency::{ConsistencyConfig, ConsistencyFilter, PosedDepth};
 pub use depth_map::DepthMap;
-pub use image::{GreyImage, downsample_half, half_calibration, remap_bilinear};
+pub use image::{downsample_half, downsample_halvings, half_calibration, remap_bilinear};
 pub use prior::{Plane, PlanePrior, PlanePriorConfig, RansacConfig, fit_planes};
+pub use rig_overlap::{RigCameraSpec, RigOverlapConfig, RigOverlapPair, discover_rig_overlaps};
+pub use semidense::{SemiDenseConfig, SemiDenseFilter, UpdateReport};
 pub use sgm::SgmPaths;
 pub use stereo::{
     BmPreFilter, DISP_SCALE, DISP_SHIFT, RectifiedStereo, SgbmMode, StereoBm, StereoBmConfig,
     StereoSgbm, StereoSgbmConfig, disparity_to_depth_map,
 };
 pub use sweep::{
-    FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, MAX_SWEEP_VIEWS, PlaneFill, PlaneFillConfig,
-    PlaneSweep, PlaneSweepConfig, SweepReport, SweepView,
+    CensusCost, CoarseToFine, FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, MAX_SWEEP_VIEWS,
+    PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SweepReport, SweepView, plan,
 };
 pub use temporal::{DepthFilter, DepthFilterConfig};
 

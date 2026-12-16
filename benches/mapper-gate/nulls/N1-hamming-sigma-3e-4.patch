@@ -1,0 +1,173 @@
+diff --git a/crates/mapping/src/calibrate.rs b/crates/mapping/src/calibrate.rs
+index bfd2afa7..57f42bce 100644
+--- a/crates/mapping/src/calibrate.rs
++++ b/crates/mapping/src/calibrate.rs
+@@ -964,7 +964,11 @@ mod tests {
+                 return None;
+             }
+         }
+-        Some(Sighting { id, corners })
++        Some(Sighting {
++            id,
++            corners,
++            sigma_px: 0.3,
++        })
+     }
+ 
+     /// Feeds `frames` frames at `fps`, the tag at `pose_of(view)` for the view
+diff --git a/crates/mapping/src/mapper.rs b/crates/mapping/src/mapper.rs
+index c690e87e..70fa90d4 100644
+--- a/crates/mapping/src/mapper.rs
++++ b/crates/mapping/src/mapper.rs
+@@ -5,6 +5,8 @@
+ pub(crate) struct Sighting {
+     pub(crate) id: u32,
+     pub(crate) corners: [PixelCoordinate; 4],
++    /// The corners' pixel sigma (see `sighting_sigma_px`).
++    pub(crate) sigma_px: f64,
+ }
+ use crate::api::{
+     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, FrameSource, HalfLevel,
+@@ -229,14 +231,49 @@ fn sightings_into(out: &TrackedTagOutput, sightings: &mut Vec<Sighting>) {
+             .items
+             .iter()
+             .zip(&out.refined.items)
+-            .map(|(d, r)| Sighting {
+-                id: d.id,
+-                corners: r.corners.map(|p| PixelCoordinate {
++            .map(|(d, r)| {
++                let corners = r.corners.map(|p| PixelCoordinate {
+                     u: f64::from(p.x),
+                     v: f64::from(p.y),
+-                }),
++                });
++                Sighting {
++                    id: d.id,
++                    corners,
++                    sigma_px: sighting_sigma_px(&corners, d.hamming_distance),
++                }
+             }),
+     );
++    if exp_knobs().4 as u32 & 8 != 0 && !sightings.is_empty() {
++        // Relative weights within the frame: the mean information stays.
++        let mean = sightings.iter().map(|s| (TAG_CORNER_SIGMA_PX / s.sigma_px).powi(2)).sum::<f64>() / sightings.len() as f64;
++        for s in sightings.iter_mut() {
++            s.sigma_px *= mean.sqrt();
++        }
++    }
++}
++
++/// A sighting's corner sigma, px: [`TAG_CORNER_SIGMA_PX`] for a sharp,
++/// head-on tag with wide cells and no corrected bit, more for narrow cells,
++/// an oblique view and corrected bits.
++pub(crate) fn sighting_sigma_px(corners: &[PixelCoordinate; 4], hamming: u8) -> f64 {
++    let k = exp_knobs();
++    if k.0 <= 0.0 {
++        return TAG_CORNER_SIGMA_PX;
++    }
++    let side = |a: usize, b: usize| (corners[a].u - corners[b].u).hypot(corners[a].v - corners[b].v);
++    let sides = [side(0, 1), side(1, 2), side(2, 3), side(3, 0)];
++    let short = sides.iter().copied().fold(f64::INFINITY, f64::min).max(1e-6);
++    let long = sides.iter().copied().fold(0.0, f64::max);
++    let cell = short / 8.0;
++    let g_cell = (k.0 / cell).max(1.0).powf(k.3);
++    let g_obl = (long / short).powf(k.1);
++    let g_ham = 1.0 + k.2 * f64::from(hamming);
++    TAG_CORNER_SIGMA_PX * g_cell * g_obl * g_ham
++}
++
++fn exp_knobs() -> (f64, f64, f64, f64, f64) {
++    // Null perturbation N1: a 3e-4 sigma scale per corrected bit.
++    (0.0001, 0.0, 0.0003, 1.0, 7.0)
+ }
+ 
+ /// Coarser levels the caller provided for a frame (see
+@@ -4868,8 +4905,11 @@ impl LiveMapper {
+                     let w = if !tag_refined.contains(&s.id) {
+                         WEAK_POINT_WEIGHT
+                     } else if mapped_in_view >= 2 && has_feature_points {
+-                        let sigma = tag_corner_sigma(tag_excess, s.id);
++                        let own = if exp_knobs().4 as u32 & 1 != 0 { s.sigma_px } else { TAG_CORNER_SIGMA_PX };
++                        let sigma = tag_corner_sigma(tag_excess, s.id, own);
+                         (1.0 / (sigma * sigma)).clamp(WEAK_POINT_WEIGHT, 4.0)
++                    } else if exp_knobs().4 as u32 & 1 != 0 {
++                        (TAG_CORNER_SIGMA_PX / s.sigma_px).powi(2)
+                     } else {
+                         // A lone tag has planar tilt ambiguity (never upweight above
+                         // features), and tag-only frames keep unit LM conditioning.
+@@ -7920,7 +7960,7 @@ fn window_build(
+             for s in seen {
+                 if let Some(ids) = tag_corner_ids.get(&s.id) {
+                     let sigma = if tag_refined.contains(&s.id) {
+-                        tag_corner_sigma(tag_excess, s.id)
++                        tag_corner_sigma(tag_excess, s.id, if exp_knobs().4 as u32 & 2 != 0 { s.sigma_px } else { TAG_CORNER_SIGMA_PX })
+                     } else {
+                         UNREFINED_TAG_SIGMA_PX
+                     };
+@@ -8068,9 +8108,9 @@ fn window_solve(
+ 
+ /// A tag corner's pixel sigma in the window adjustment: the corner noise and
+ /// the tag's placement excess, in quadrature.
+-fn tag_corner_sigma(excess: &BTreeMap<u32, f64>, id: u32) -> f64 {
++fn tag_corner_sigma(excess: &BTreeMap<u32, f64>, id: u32, sigma_px: f64) -> f64 {
+     let extra = excess.get(&id).copied().unwrap_or(0.0);
+-    (TAG_CORNER_SIGMA_PX * TAG_CORNER_SIGMA_PX + extra).sqrt()
++    (sigma_px * sigma_px + extra).sqrt()
+ }
+ 
+ /// Updates each tag's placement excess from the window's sightings: the
+@@ -8111,7 +8151,8 @@ fn update_tag_excess(
+             }
+             // Per axis: the corner noise's expectation is TAG_CORNER_SIGMA_PX squared.
+             let variance = squared / (2.0 * n as f64);
+-            let sample = (variance - TAG_CORNER_SIGMA_PX * TAG_CORNER_SIGMA_PX).max(0.0);
++            let own = if exp_knobs().4 as u32 & 4 != 0 { s.sigma_px } else { TAG_CORNER_SIGMA_PX };
++            let sample = (variance - own * own).max(0.0);
+             let running = excess.entry(s.id).or_insert(0.0);
+             *running += TAG_EXCESS_WEIGHT * (sample - *running);
+             *running = running.min(TAG_EXCESS_MAX_PX2);
+@@ -8569,6 +8610,7 @@ const POSE_REACH: usize = 2 * KEYFRAME_EVERY * FEATURE_WINDOW_KEYFRAMES;
+ struct StoredSighting {
+     id: u32,
+     corners: [f32; 8],
++    sigma_px: f32,
+ }
+ 
+ impl StoredSighting {
+@@ -8578,7 +8620,11 @@ impl StoredSighting {
+             corners[2 * k] = c.u as f32;
+             corners[2 * k + 1] = c.v as f32;
+         }
+-        Self { id: s.id, corners }
++        Self {
++            id: s.id,
++            corners,
++            sigma_px: s.sigma_px as f32,
++        }
+     }
+ 
+     fn sighting(&self) -> Sighting {
+@@ -8588,6 +8634,7 @@ impl StoredSighting {
+                 u: f64::from(self.corners[2 * k]),
+                 v: f64::from(self.corners[2 * k + 1]),
+             }),
++            sigma_px: f64::from(self.sigma_px),
+         }
+     }
+ }
+@@ -9941,6 +9988,7 @@ mod admission_tests {
+             let s = StoredSighting {
+                 id: i as u32,
+                 corners: [i as f32; 8],
++                sigma_px: 0.3,
+             };
+             log.push(s);
+             flat.push(s);
+@@ -10660,6 +10708,7 @@ mod tag_refinement_tests {
+         let sighting = |id| Sighting {
+             id,
+             corners: [PixelCoordinate { u: 0.0, v: 0.0 }; 4],
++            sigma_px: 0.3,
+         };
+         kf_sightings.insert(260, vec![sighting(10), sighting(8)]);
+         kf_sightings.insert(265, vec![sighting(8)]);

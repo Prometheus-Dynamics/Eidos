@@ -93,34 +93,42 @@ fn cleanup_removes_small_noise_and_small_holes() {
 
 #[test]
 fn cleanup_area_thresholds_match_full_mask_component_oracles() {
-    let noise_source = [
-        255, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255,
-        255, 0, 0, 0, 0, 0, 0, 255,
-    ];
-    let mut noise = mask_frame(6, 5, 2, &noise_source);
+    crate::accel::conform_scalar(
+        &[
+            "eidos.mask.remove_small_holes",
+            "eidos.mask.remove_small_noise",
+        ],
+        || {
+            let noise_source = [
+                255, 0, 0, 255, 255, 255, 0, 255, 0, 255, 255, 255, 0, 255, 0, 0, 0, 255, 255, 0,
+                0, 255, 255, 0, 0, 0, 0, 0, 0, 255,
+            ];
+            let mut noise = mask_frame(6, 5, 2, &noise_source);
 
-    RemoveSmallNoise::new(AreaCleanupConfig { max_area: 2 })
-        .apply(MaskInPlaceArgs { mask: &mut noise })
-        .expect("remove noise");
+            RemoveSmallNoise::new(AreaCleanupConfig { max_area: 2 })
+                .apply(MaskInPlaceArgs { mask: &mut noise })
+                .expect("remove noise");
 
-    assert_eq!(
-        visible_mask_bytes(&noise, 6, 5),
-        remove_small_noise_oracle(&noise_source, 6, 5, 2)
-    );
+            assert_eq!(
+                visible_mask_bytes(&noise, 6, 5),
+                remove_small_noise_oracle(&noise_source, 6, 5, 2)
+            );
 
-    let holes_source = [
-        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 255, 0, 255, 255, 0, 0, 255, 255, 0, 255, 0,
-        0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0,
-    ];
-    let mut holes = mask_frame(6, 6, 2, &holes_source);
+            let holes_source = [
+                0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 255, 0, 255, 255, 0, 0, 255, 255, 0,
+                255, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0,
+            ];
+            let mut holes = mask_frame(6, 6, 2, &holes_source);
 
-    RemoveSmallHoles::new(AreaCleanupConfig { max_area: 1 })
-        .apply(MaskInPlaceArgs { mask: &mut holes })
-        .expect("remove holes");
+            RemoveSmallHoles::new(AreaCleanupConfig { max_area: 1 })
+                .apply(MaskInPlaceArgs { mask: &mut holes })
+                .expect("remove holes");
 
-    assert_eq!(
-        visible_mask_bytes(&holes, 6, 6),
-        remove_small_holes_oracle(&holes_source, 6, 6, 1)
+            assert_eq!(
+                visible_mask_bytes(&holes, 6, 6),
+                remove_small_holes_oracle(&holes_source, 6, 6, 1)
+            );
+        },
     );
 }
 
@@ -299,30 +307,76 @@ fn watershed_prep_uses_zero_scratch_for_constant_masks() {
 
 #[test]
 fn watershed_prep_matches_l2_threshold_oracle_for_mixed_masks() {
-    let width = 7usize;
-    let height = 5usize;
-    let source = [
-        255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 0, 255, 255, 255, 255, 255,
-        255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255,
-    ];
-    let src = mask_frame(width as u32, height as u32, 1, &source);
-    let mut dst = FrameFixture::new(FixtureSize {
-        width: width as u32,
-        height: height as u32,
-    })
-    .build_mask()
-    .expect("dst");
-
-    WatershedPrep::new(WatershedPrepConfig::exact_l2(3))
-        .apply(DistanceTransformArgs {
-            src: &src,
-            dst: &mut dst,
+    crate::accel::conform_scalar(&["eidos.mask.prepare_watershed"], || {
+        let width = 7usize;
+        let height = 5usize;
+        let source = [
+            255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 0, 255, 255, 255, 255,
+            255, 255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255,
+        ];
+        let src = mask_frame(width as u32, height as u32, 1, &source);
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
         })
-        .expect("watershed prep");
+        .build_mask()
+        .expect("dst");
 
-    let expected = distance_transform_oracle(&source, width, height, DistanceMetric::L2)
-        .into_iter()
-        .map(|distance| if distance >= 3 { 255 } else { 0 })
-        .collect::<Vec<_>>();
-    assert_eq!(visible_mask_bytes(&dst, width, height), expected);
+        WatershedPrep::new(WatershedPrepConfig::exact_l2(3))
+            .apply(DistanceTransformArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("watershed prep");
+
+        let expected = distance_transform_oracle(&source, width, height, DistanceMetric::L2)
+            .into_iter()
+            .map(|distance| if distance >= 3 { 255 } else { 0 })
+            .collect::<Vec<_>>();
+        assert_eq!(visible_mask_bytes(&dst, width, height), expected);
+    });
+}
+
+/// Widths spanning whole and partial column strips, with seed distances on
+/// both sides of the 8-bit squared cutoff, match the oracle.
+#[test]
+fn watershed_prep_matches_l2_threshold_oracle_across_column_strips() {
+    crate::accel::conform_scalar(&["eidos.mask.prepare_watershed"], || {
+        for (width, height) in [(17usize, 9usize), (37, 13), (67, 41)] {
+            let source: Vec<u8> = (0..width * height)
+                .map(|i| {
+                    if (i * 7 + i / width * 3) % 11 == 0 {
+                        0
+                    } else {
+                        255
+                    }
+                })
+                .collect();
+            let src = mask_frame(width as u32, height as u32, 0, &source);
+            let oracle = distance_transform_oracle(&source, width, height, DistanceMetric::L2);
+            for seed in [2u8, 3, 20] {
+                let mut dst = FrameFixture::new(FixtureSize {
+                    width: width as u32,
+                    height: height as u32,
+                })
+                .build_mask()
+                .expect("dst");
+                WatershedPrep::new(WatershedPrepConfig::exact_l2(seed))
+                    .apply(DistanceTransformArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                    .expect("watershed prep");
+                let expected = oracle
+                    .iter()
+                    .map(|&distance| if distance >= seed { 255 } else { 0 })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    visible_mask_bytes(&dst, width, height),
+                    expected,
+                    "width {width} seed {seed}"
+                );
+            }
+        }
+    });
 }

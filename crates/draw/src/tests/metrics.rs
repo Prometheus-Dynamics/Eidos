@@ -27,11 +27,13 @@ fn filled_rect() -> DrawPrimitive {
 
 /// The backend the four-channel span fill runs in this build on this CPU.
 fn packed4_fill_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        CvBackendKind::Neon
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return eidos_frame::NEON_BACKEND;
     }
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     {
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
@@ -79,6 +81,26 @@ fn filled_rect_reports_the_span_fill_backend() {
             CvBackendKind::ScalarSpecialized
         }
     );
+    // The byte fill has its own RVV kernel.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    assert_eq!(
+        draw_backend(FixtureFormat::R8, DrawConfig::default()),
+        if eidos_frame::rvv::available() {
+            CvBackendKind::Rvv
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
+    );
+    // So does the NEON stroke writer on AArch64.
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    assert_eq!(
+        draw_backend(FixtureFormat::R8, DrawConfig::default()),
+        CvBackendKind::Neon
+    );
+    #[cfg(not(any(
+        all(feature = "rvv", target_arch = "riscv64"),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     assert_eq!(
         draw_backend(FixtureFormat::R8, DrawConfig::default()),
         CvBackendKind::ScalarSpecialized

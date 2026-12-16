@@ -1,19 +1,21 @@
 use crate::{
     BayerInfo, BayerRow, BayerRows, BayerSource, EidosError, EidosResult, FrameFormatClass,
-    FrameLease, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource, LumaSourceKind,
-    PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows, PackedColorRowsMut,
-    PackedColorSink, PackedColorSource, Plane, PlaneRow, PlaneRowMut, PlaneRows, PlaneRowsMut,
-    RoiLumaRow, RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, luma_strided_row, packed_luma,
-    packed_luma_row,
+    FrameLease, FrameRef, FrameRoi, FrameRoiView, LumaPlaneRows, LumaPolicy, LumaRow, LumaRows,
+    LumaSource, LumaSourceKind, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
+    PackedColorRowsMut, PackedColorSink, PackedColorSource, PlaneRow, PlaneRowMut, PlaneRows,
+    PlaneRowsMut, PlaneView, RoiLumaRow, RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows,
+    luma_strided_row, packed_luma, packed_luma_row,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod access;
 mod stats;
 
 pub use access::{
-    aligned_roi_view, bayer_source, luma_source, multi_plane_roi, packed_color_sink,
-    packed_color_source, plane_rows, plane_rows_mut, roi_view, sample_nv12_chroma,
-    sample_yuv_chroma, sample_yuyv_chroma,
+    aligned_roi_view, bayer_source, luma_source, luma_source_ref, multi_plane_roi,
+    packed_color_sink, packed_color_source, packed_color_source_ref, plane_rows, plane_rows_mut,
+    roi_view, roi_view_ref, sample_nv12_chroma, sample_yuv_chroma, sample_yuyv_chroma,
 };
 
 pub use stats::{
@@ -24,7 +26,7 @@ pub use stats::{
 };
 
 impl<'a> LumaSource<'a> {
-    pub fn frame(self) -> &'a FrameLease {
+    pub fn frame(self) -> FrameRef<'a> {
         self.frame
     }
 
@@ -32,7 +34,7 @@ impl<'a> LumaSource<'a> {
         self.kind
     }
 
-    pub fn first_plane(self) -> EidosResult<Plane<'a>> {
+    pub fn first_plane(self) -> EidosResult<PlaneView<'a>> {
         self.frame
             .planes()
             .into_iter()
@@ -46,6 +48,7 @@ impl<'a> LumaSource<'a> {
         let visible = self.frame.visible_rows(0)?;
         let shape = self.frame.plane_shape(0)?;
         Ok(LumaRows {
+            frame: self.frame,
             rows: visible.len(),
             visible,
             width: shape.width,
@@ -57,7 +60,7 @@ impl<'a> LumaSource<'a> {
 }
 
 impl<'a> PackedColorSource<'a> {
-    pub fn frame(self) -> &'a FrameLease {
+    pub fn frame(self) -> FrameRef<'a> {
         self.frame
     }
 
@@ -120,7 +123,7 @@ impl<'a> PackedColorSink<'a> {
     }
 }
 
-impl<'a> PackedColorRows<'a> {
+impl PackedColorRows<'_> {
     pub fn len(&self) -> usize {
         self.visible.len()
     }
@@ -137,7 +140,7 @@ impl<'a> PackedColorRows<'a> {
         self.channels
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<PackedColorRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<PackedColorRow<'_>> {
         let row = self
             .visible
             .row(index)
@@ -185,7 +188,7 @@ impl<'a> PackedColorRow<'a> {
     }
 }
 
-impl<'a> BayerRows<'a> {
+impl BayerRows<'_> {
     pub fn len(&self) -> usize {
         self.visible.len()
     }
@@ -202,7 +205,7 @@ impl<'a> BayerRows<'a> {
         self.info
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<BayerRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<BayerRow<'_>> {
         let row = self
             .visible
             .row(index)
@@ -320,7 +323,7 @@ impl<'a> PackedColorRowMut<'a> {
     }
 }
 
-impl<'a> PlaneRows<'a> {
+impl PlaneRows<'_> {
     pub fn len(&self) -> usize {
         self.visible.len()
     }
@@ -337,7 +340,7 @@ impl<'a> PlaneRows<'a> {
         self.width_bytes
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<PlaneRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<PlaneRow<'_>> {
         let row = self
             .visible
             .row(index)
@@ -417,7 +420,7 @@ impl<'a> PlaneRowMut<'a> {
 }
 
 impl<'a> FrameRoiView<'a> {
-    pub fn frame(self) -> &'a FrameLease {
+    pub fn frame(self) -> FrameRef<'a> {
         self.frame
     }
 
@@ -430,7 +433,7 @@ impl<'a> FrameRoiView<'a> {
     }
 
     pub fn luma_rows(self, policy: LumaPolicy) -> EidosResult<RoiLumaRows<'a>> {
-        let rows = luma_source(self.frame, policy)?.rows()?;
+        let rows = luma_source_ref(self.frame, policy)?.rows()?;
         Ok(RoiLumaRows {
             rows,
             roi: self.roi,
@@ -438,7 +441,7 @@ impl<'a> FrameRoiView<'a> {
     }
 
     pub fn packed_color_rows(self) -> EidosResult<RoiPackedColorRows<'a>> {
-        let rows = packed_color_source(self.frame)?.rows()?;
+        let rows = packed_color_source_ref(self.frame)?.rows()?;
         Ok(RoiPackedColorRows {
             rows,
             roi: self.roi,
@@ -446,7 +449,7 @@ impl<'a> FrameRoiView<'a> {
     }
 }
 
-impl<'a> RoiLumaRows<'a> {
+impl RoiLumaRows<'_> {
     pub fn len(&self) -> usize {
         self.roi.height as usize
     }
@@ -463,7 +466,7 @@ impl<'a> RoiLumaRows<'a> {
         self.rows.kind()
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<RoiLumaRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<RoiLumaRow<'_>> {
         if index >= self.len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "ROI row is outside ROI bounds",
@@ -529,7 +532,7 @@ impl<'a> RoiLumaRow<'a> {
     }
 }
 
-impl<'a> RoiPackedColorRows<'a> {
+impl RoiPackedColorRows<'_> {
     pub fn len(&self) -> usize {
         self.roi.height as usize
     }
@@ -546,7 +549,7 @@ impl<'a> RoiPackedColorRows<'a> {
         self.rows.channels()
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<RoiPackedColorRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<RoiPackedColorRow<'_>> {
         if index >= self.len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "ROI row is outside ROI bounds",
@@ -609,8 +612,10 @@ impl<'a> LumaRows<'a> {
                 reason: "luma window is outside the rows",
             });
         }
+        let visible = self.frame.visible_rows(0)?;
         Ok(Self {
-            visible: self.visible,
+            frame: self.frame,
+            visible,
             width,
             kind: self.kind,
             row_start: self.row_start + y,
@@ -641,22 +646,32 @@ impl<'a> LumaRows<'a> {
         self.kind
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<LumaRow<'a>> {
-        let outside = EidosError::InvalidFrameDescriptor {
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    // Out of line as before the lazy error: inlined into the decode grid
+    // loops it costs more instructions than the call (op-metrics
+    // head-to-head: aruco_decode -21% out of line, -17% inlined).
+    #[inline(never)]
+    #[allow(clippy::unnecessary_lazy_evaluations)]
+    pub fn row(&self, index: usize) -> EidosResult<LumaRow<'_>> {
+        let outside = || EidosError::InvalidFrameDescriptor {
             reason: "luma row is outside plane data",
         };
         if index >= self.rows {
-            return Err(outside);
+            return Err(outside());
         }
-        let row = self.visible.row(self.row_start + index).ok_or(outside)?;
+        let row = self
+            .visible
+            .row(self.row_start + index)
+            .ok_or_else(outside)?;
         let data = if self.windowed() {
             let bpp = self.source_bytes_per_pixel();
             let start = self.col_start * bpp;
-            row.data().get(start..start + self.width * bpp).ok_or(
-                EidosError::InvalidFrameDescriptor {
+            row.data()
+                .get(start..start + self.width * bpp)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "luma window is outside the row",
-                },
-            )?
+                })?
         } else {
             row.data()
         };
@@ -667,8 +682,7 @@ impl<'a> LumaRows<'a> {
         })
     }
 
-    #[allow(unsafe_code)]
-    pub fn contiguous_data(&self) -> Option<&'a [u8]> {
+    pub fn contiguous_data(&self) -> Option<&[u8]> {
         if self.windowed() {
             return None;
         }
@@ -678,12 +692,8 @@ impl<'a> LumaRows<'a> {
         if self.visible.is_empty() {
             return Some(&[]);
         }
-        let first = self.visible.row(0)?.data();
         let len = self.visible.visible_len();
-        // SAFETY: VisibleRows validated that every visible row lies inside the
-        // backing plane. When stride equals row_bytes, the visible rows form one
-        // contiguous byte range starting at row 0.
-        Some(unsafe { core::slice::from_raw_parts(first.as_ptr(), len) })
+        self.visible.as_bytes().get(..len)
     }
 
     /// Returns the complete tight first-plane source bytes in their native
@@ -692,8 +702,7 @@ impl<'a> LumaRows<'a> {
     /// Unlike [`Self::contiguous_data`], this includes packed-color or YUYV
     /// bytes rather than promising one byte per luma sample. Callers retain
     /// [`Self::kind`] to interpret the returned storage.
-    #[allow(unsafe_code)]
-    pub fn contiguous_source_data(&self) -> Option<&'a [u8]> {
+    pub fn contiguous_source_data(&self) -> Option<&[u8]> {
         let bytes_per_pixel = match self.kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => 1usize,
             LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => 2usize,
@@ -709,12 +718,69 @@ impl<'a> LumaRows<'a> {
         if self.visible.is_empty() {
             return Some(&[]);
         }
-        let first = self.visible.row(0)?.data();
         let len = row_bytes.checked_mul(self.visible.len())?;
-        // SAFETY: VisibleRows validated that every visible row lies inside the
-        // backing plane. Equal stride and row width make those rows one
-        // contiguous source-encoded byte range starting at row 0.
-        Some(unsafe { core::slice::from_raw_parts(first.as_ptr(), len) })
+        self.visible.as_bytes().get(..len)
+    }
+
+    /// These rows over one strided plane, checked here once, so that
+    /// reading a row is one slice; `None` when the plane is too small for
+    /// them.
+    pub fn plane_rows(&self) -> Option<LumaPlaneRows<'_>> {
+        let (data, stride, row_bytes) = self.strided_source_plane()?;
+        Some(LumaPlaneRows {
+            data,
+            stride,
+            row_bytes,
+            rows: self.rows,
+            width: self.width,
+            kind: self.kind,
+        })
+    }
+
+    /// Returns `(data, stride, row_bytes)` starting at row `0`, column `0` of
+    /// this (possibly windowed) luma view when backed by a single strided plane.
+    ///
+    /// Row `y` (`0 <= y < self.len()`) resides at
+    /// `&data[y * stride..y * stride + row_bytes]`, allowing tight row-scanning
+    /// kernels to avoid per-row [`Self::row`] calls and `Result` checks.
+    #[inline]
+    pub fn strided_source_plane(&self) -> Option<(&[u8], usize, usize)> {
+        let bpp = self.source_bytes_per_pixel();
+        let row_bytes = self.width.checked_mul(bpp)?;
+        let stride = self.visible.stride();
+        if self.rows == 0 {
+            return Some((&[], stride, row_bytes));
+        }
+        if stride < row_bytes {
+            return None;
+        }
+        let col_off = self.col_start.checked_mul(bpp)?;
+        if col_off.checked_add(row_bytes)? > self.visible.row_bytes() {
+            return None;
+        }
+        let start = self.row_start.checked_mul(stride)?.checked_add(col_off)?;
+        let needed = (self.rows - 1)
+            .checked_mul(stride)?
+            .checked_add(row_bytes)?;
+        let end = start.checked_add(needed)?;
+        let data = self.visible.as_bytes().get(start..end)?;
+        Some((data, stride, row_bytes))
+    }
+}
+
+impl<'a> LumaPlaneRows<'a> {
+    /// Row `y`, as [`LumaRows::row`] gives it; `None` past the last row.
+    #[inline]
+    pub fn row(&self, y: usize) -> Option<LumaRow<'a>> {
+        if y >= self.rows {
+            return None;
+        }
+        let start = y * self.stride;
+        Some(LumaRow {
+            data: self.data.get(start..start + self.row_bytes)?,
+            width: self.width,
+            kind: self.kind,
+        })
     }
 }
 
@@ -731,16 +797,19 @@ impl<'a> LumaRow<'a> {
         self.kind
     }
 
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub fn copy_luma_to(&self, dst: &mut [u8]) -> EidosResult<usize> {
         let len = self.width.min(dst.len());
         match self.kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-                let src = self
-                    .data
-                    .get(..len)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "native luma row is shorter than visible width",
-                    })?;
+                let src =
+                    self.data
+                        .get(..len)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "native luma row is shorter than visible width",
+                        })?;
                 dst[..len].copy_from_slice(src);
             }
             LumaSourceKind::Yuyv => {
@@ -778,23 +847,25 @@ impl<'a> LumaRow<'a> {
             }
             LumaSourceKind::PackedColor(channels) => {
                 let bpp = channels.bytes_per_pixel();
-                let required = len
-                    .checked_mul(bpp)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "packed luma row byte count overflowed",
-                    })?;
-                let src = self
-                    .data
-                    .get(..required)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                let required =
+                    len.checked_mul(bpp)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "packed luma row byte count overflowed",
+                        })?;
+                let src = self.data.get(..required).ok_or_else(|| {
+                    EidosError::InvalidFrameDescriptor {
                         reason: "packed color row is shorter than visible width",
-                    })?;
+                    }
+                })?;
                 packed_luma_row(channels, len, src, &mut dst[..len]);
             }
         }
         Ok(len)
     }
 
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub fn value(&self, x: usize) -> EidosResult<u8> {
         if x >= self.width {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -806,7 +877,7 @@ impl<'a> LumaRow<'a> {
                 self.data
                     .get(x)
                     .copied()
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "native luma byte is outside row data",
                     })
             }
@@ -814,30 +885,27 @@ impl<'a> LumaRow<'a> {
                 self.data
                     .get(x * 2)
                     .copied()
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "YUYV luma byte is outside row data",
                     })
             }
-            LumaSourceKind::Uyvy => {
-                self.data
-                    .get(x * 2 + 1)
-                    .copied()
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "UYVY luma byte is outside row data",
-                    })
-            }
+            LumaSourceKind::Uyvy => self.data.get(x * 2 + 1).copied().ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "UYVY luma byte is outside row data",
+                }
+            }),
             LumaSourceKind::PackedColor(channels) => {
                 let bpp = channels.bytes_per_pixel();
-                let start = x
-                    .checked_mul(bpp)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "packed color byte offset overflowed",
-                    })?;
-                let pixel = self.data.get(start..start + bpp).ok_or(
+                let start =
+                    x.checked_mul(bpp)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "packed color byte offset overflowed",
+                        })?;
+                let pixel = self.data.get(start..start + bpp).ok_or_else(|| {
                     EidosError::InvalidFrameDescriptor {
                         reason: "packed color pixel is outside row data",
-                    },
-                )?;
+                    }
+                })?;
                 Ok(packed_luma(pixel, channels))
             }
         }

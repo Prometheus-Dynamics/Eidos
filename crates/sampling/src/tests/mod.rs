@@ -1,7 +1,9 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::{LumaPolicy, luma_source, packed_color_source};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod color_patches;
+mod edge_coordinates;
 
 pub(super) fn luma_rows(pattern: FixturePattern) -> LumaRows<'static> {
     let frame = FrameFixture::new(FixtureSize {
@@ -46,22 +48,22 @@ pub(super) fn sample_luma_applies_border_policy() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
 
     assert_eq!(
-        sample_luma(BorderMode::Clamp, rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Clamp, &rows, 4, 3, -1, 1).unwrap(),
         0
     );
     assert_eq!(
-        sample_luma(BorderMode::Mirror, rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Mirror, &rows, 4, 3, -1, 1).unwrap(),
         1
     );
     assert_eq!(
-        sample_luma(BorderMode::Constant(99), rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Constant(99), &rows, 4, 3, -1, 1).unwrap(),
         99
     );
     assert_eq!(
-        sample_luma(BorderMode::Transparent, rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Transparent, &rows, 4, 3, -1, 1).unwrap(),
         0
     );
-    assert!(sample_luma(BorderMode::Skip, rows, 4, 3, -1, 1).is_err());
+    assert!(sample_luma(BorderMode::Skip, &rows, 4, 3, -1, 1).is_err());
 }
 
 #[test]
@@ -73,7 +75,7 @@ pub(super) fn sample_luma_bilinear_interpolates_neighbor_pixels() {
     });
 
     assert_eq!(
-        sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 0.5, 0.5).unwrap(),
+        sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 0.5, 0.5).unwrap(),
         50
     );
 }
@@ -83,7 +85,7 @@ pub(super) fn extract_luma_patch_samples_axis_aligned_region() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let patch = extract_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -104,7 +106,7 @@ pub(super) fn extract_luma_patch_samples_axis_aligned_region() {
     let mut borrowed = [0u8; 4];
     fill_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -144,17 +146,17 @@ pub(super) fn extract_luma_patch_handles_one_column_padded_sources() {
         .expect("rows");
 
     assert_eq!(
-        sample_luma(BorderMode::Clamp, rows, 1, 5, -1, 3).unwrap(),
+        sample_luma(BorderMode::Clamp, &rows, 1, 5, -1, 3).unwrap(),
         80
     );
     assert_eq!(
-        sample_luma_bilinear(BorderMode::Clamp, rows, 1, 5, 0.0, 2.5).unwrap(),
+        sample_luma_bilinear(BorderMode::Clamp, &rows, 1, 5, 0.0, 2.5).unwrap(),
         60
     );
 
     let patch = extract_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 1,
             height: 5,
@@ -171,7 +173,7 @@ pub(super) fn extract_luma_patch_handles_one_column_padded_sources() {
     let mut borrowed = [0u8; 3];
     fill_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 1,
             height: 5,
@@ -201,7 +203,7 @@ pub(super) fn extract_quad_luma_patch_samples_cell_centers() {
 
     let patch = extract_quad_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -228,7 +230,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     assert_eq!(
         sample_luma_roi(
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             FrameRoi {
                 x: 1,
@@ -243,14 +245,14 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
         2
     );
     assert_eq!(
-        sample_luma_area(BorderMode::Clamp, rows, source, 0.0, 0.0, 2.0, 1.0).unwrap(),
+        sample_luma_area(BorderMode::Clamp, &rows, source, 0.0, 0.0, 2.0, 1.0).unwrap(),
         1
     );
     assert_eq!(
         sample_cell_luma(
             CellSamplerMode::Max,
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             PatchOrigin { x: 0, y: 0 },
             SampleSize {
@@ -265,7 +267,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
         sample_cell_luma(
             CellSamplerMode::Majority { threshold: 1 },
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             PatchOrigin { x: 0, y: 0 },
             SampleSize {
@@ -280,7 +282,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
         sample_cell_luma(
             CellSamplerMode::AdaptiveThreshold { offset: 0 },
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             PatchOrigin { x: 0, y: 0 },
             SampleSize {
@@ -325,7 +327,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     let mut direct = vec![0; 2];
     sample_grid_luma_centers_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         GridSampler {
             origin: SamplePoint { x: 0.0, y: 0.0 },
@@ -342,7 +344,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
 
     sample_grid_luma_centers_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         GridSampler {
             origin: SamplePoint { x: 0.0, y: 0.0 },
@@ -361,7 +363,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     sample_cell_grid_luma_into(
         CellSamplerMode::Mean,
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         GridSampler {
             origin: SamplePoint { x: 0.0, y: 0.0 },
@@ -382,7 +384,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     let identity_homography = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     sample_homography_grid_luma_centers_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         identity_homography,
         GridSampler {
@@ -401,7 +403,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     let mut patch = [0u8; 2];
     fill_homography_luma_patch_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         identity_homography,
         SampleSize {
@@ -419,7 +421,7 @@ pub(super) fn subpixel_luma_patch_and_dense_remap_have_owned_contracts() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let patch = extract_luma_patch_subpixel(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -469,7 +471,7 @@ pub(super) fn dense_nearest_luma_remap_fills_borrowed_output() {
 
     fill_luma_remap_nearest(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -505,14 +507,14 @@ pub(super) fn dense_bilinear_luma_remap_fills_borrowed_output() {
     .unwrap();
     let mut dst = [0u8; 3];
 
-    fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut dst).unwrap();
+    fill_luma_remap_bilinear(BorderMode::Clamp, &rows, source, &map, &mut dst).unwrap();
 
     assert_eq!(
         dst,
         [
-            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 0.25, 0.25).unwrap(),
-            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 1.5, 0.5).unwrap(),
-            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 2.75, 0.75).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 0.25, 0.25).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 1.5, 0.5).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 2.75, 0.75).unwrap(),
         ]
     );
 }
@@ -537,7 +539,7 @@ pub(super) fn dense_luma_remap_rejects_wrong_output_length_without_touching_outp
 
     let mut nearest_dst = [0xA5; 2];
     let nearest_err =
-        fill_luma_remap_nearest(BorderMode::Clamp, rows, source, &map, &mut nearest_dst)
+        fill_luma_remap_nearest(BorderMode::Clamp, &rows, source, &map, &mut nearest_dst)
             .expect_err("wrong nearest remap output length should fail");
 
     assert!(matches!(
@@ -548,7 +550,7 @@ pub(super) fn dense_luma_remap_rejects_wrong_output_length_without_touching_outp
 
     let mut bilinear_dst = [0x5A; 2];
     let bilinear_err =
-        fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut bilinear_dst)
+        fill_luma_remap_bilinear(BorderMode::Clamp, &rows, source, &map, &mut bilinear_dst)
             .expect_err("wrong bilinear remap output length should fail");
 
     assert!(matches!(
@@ -589,10 +591,12 @@ pub(super) fn dense_bilinear_luma_remap_matches_oracle_across_vector_width() {
     let map = DenseRemapMap::new(20, 1, points).unwrap();
     let mut dst = [0u8; 20];
 
-    fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut dst).unwrap();
+    fill_luma_remap_bilinear(BorderMode::Clamp, &rows, source, &map, &mut dst).unwrap();
 
     let expected = (0..20)
-        .map(|x| sample_luma_bilinear(BorderMode::Clamp, rows, 20, 2, x as f32 + 0.5, 0.5).unwrap())
+        .map(|x| {
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 20, 2, x as f32 + 0.5, 0.5).unwrap()
+        })
         .collect::<Vec<_>>();
     assert_eq!(dst.as_slice(), expected.as_slice());
 }
@@ -653,7 +657,7 @@ pub(super) fn dense_bilinear_remap_of_derived_sources_matches_per_sample_luma() 
                 .map(|point| {
                     sample_luma_bilinear(
                         BorderMode::Clamp,
-                        rows,
+                        &rows,
                         source.width,
                         source.height,
                         point.x,
@@ -672,7 +676,7 @@ pub(super) fn patch_extraction_rejects_empty_output_size() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let err = extract_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -694,7 +698,7 @@ pub(super) fn borrowed_luma_patch_rejects_wrong_buffer_length_without_touching_o
     let mut dst = [0xA5; 3];
     let err = fill_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -730,7 +734,7 @@ pub(super) fn borrowed_color_patch_rejects_wrong_buffer_length_without_touching_
     let mut dst = vec![stale];
     let err = fill_color_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -811,7 +815,7 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
         .collect::<Vec<_>>();
     let map = DenseRemapMap::new(20, 2, half_pixel).unwrap();
     let mut expected = [0u8; 40];
-    fill_luma_remap_bilinear(BorderMode::Clamp, rows, size, &map, &mut expected).unwrap();
+    fill_luma_remap_bilinear(BorderMode::Clamp, &rows, size, &map, &mut expected).unwrap();
     let mut remapper = LumaRemapper::new().with_metrics_level(CvMetricsLevel::Summary);
     let mut actual = [0u8; 40];
     remapper
@@ -854,7 +858,7 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
     sample_cell_grid_luma_into(
         CellSamplerMode::Mean,
         BorderMode::Clamp,
-        rows,
+        &rows,
         size,
         grid,
         cell,
@@ -893,76 +897,78 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
 /// the luma `sample_luma` reads, also where packed sources derive it.
 #[test]
 fn copied_remap_and_patch_rows_match_per_sample_luma() {
-    let (width, height) = (37usize, 9usize);
-    for format in [FixtureFormat::R8, FixtureFormat::Rgb3, FixtureFormat::Rgba] {
-        let frame = FrameFixture::new(FixtureSize {
-            width: width as u32,
-            height: height as u32,
-        })
-        .format(format)
-        .stride_padding(3)
-        .pattern(FixturePattern::DeterministicNoise {
-            seed: 29,
-            low: 0,
-            high: 255,
-        })
-        .build()
-        .expect("frame");
-        let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
-        let rows = source.rows().expect("rows");
-        let size = SampleSize { width, height };
-        let expected = |border: BorderMode, x: i32, y: i32| {
-            sample_luma(border, rows, width, height, x, y).expect("sample")
-        };
-        let points = (0..height)
-            .flat_map(|y| {
-                (0..width).map(move |x| RemapPoint {
-                    x: x as f32,
-                    y: y as f32,
-                })
+    crate::accel::conform_scalar(&["eidos.sampling.sample_remap"], || {
+        let (width, height) = (37usize, 9usize);
+        for format in [FixtureFormat::R8, FixtureFormat::Rgb3, FixtureFormat::Rgba] {
+            let frame = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
             })
-            .collect::<Vec<_>>();
-        let map = DenseRemapMap::new(width, height, points).unwrap();
-        let mut out = vec![0u8; width * height];
-        fill_luma_remap_nearest(BorderMode::Clamp, rows, size, &map, &mut out).unwrap();
-        for (index, &value) in out.iter().enumerate() {
-            let (x, y) = ((index % width) as i32, (index / width) as i32);
-            assert_eq!(
-                value,
-                expected(BorderMode::Clamp, x, y),
-                "{format:?} ({x}, {y})"
-            );
-        }
-        // Patches inside, across each edge and outside the frame.
-        let patch = SampleSize {
-            width: 11,
-            height: 4,
-        };
-        for (origin_x, origin_y) in [(0, 0), (26, 5), (-3, 2), (30, -2), (5, 7), (-20, -9)] {
-            for border in [BorderMode::Clamp, BorderMode::Constant(7)] {
-                let mut out = vec![0u8; patch.width * patch.height];
-                fill_luma_patch(
-                    border,
-                    rows,
-                    size,
-                    PatchOrigin {
-                        x: origin_x,
-                        y: origin_y,
-                    },
-                    patch,
-                    &mut out,
-                )
-                .unwrap();
-                for (index, &value) in out.iter().enumerate() {
-                    let (x, y) = (
-                        origin_x + (index % patch.width) as i32,
-                        origin_y + (index / patch.width) as i32,
-                    );
-                    assert_eq!(value, expected(border, x, y), "{format:?} ({x}, {y})");
+            .format(format)
+            .stride_padding(3)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 29,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("frame");
+            let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+            let rows = source.rows().expect("rows");
+            let size = SampleSize { width, height };
+            let expected = |border: BorderMode, x: i32, y: i32| {
+                sample_luma(border, &rows, width, height, x, y).expect("sample")
+            };
+            let points = (0..height)
+                .flat_map(|y| {
+                    (0..width).map(move |x| RemapPoint {
+                        x: x as f32,
+                        y: y as f32,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let map = DenseRemapMap::new(width, height, points).unwrap();
+            let mut out = vec![0u8; width * height];
+            fill_luma_remap_nearest(BorderMode::Clamp, &rows, size, &map, &mut out).unwrap();
+            for (index, &value) in out.iter().enumerate() {
+                let (x, y) = ((index % width) as i32, (index / width) as i32);
+                assert_eq!(
+                    value,
+                    expected(BorderMode::Clamp, x, y),
+                    "{format:?} ({x}, {y})"
+                );
+            }
+            // Patches inside, across each edge and outside the frame.
+            let patch = SampleSize {
+                width: 11,
+                height: 4,
+            };
+            for (origin_x, origin_y) in [(0, 0), (26, 5), (-3, 2), (30, -2), (5, 7), (-20, -9)] {
+                for border in [BorderMode::Clamp, BorderMode::Constant(7)] {
+                    let mut out = vec![0u8; patch.width * patch.height];
+                    fill_luma_patch(
+                        border,
+                        &rows,
+                        size,
+                        PatchOrigin {
+                            x: origin_x,
+                            y: origin_y,
+                        },
+                        patch,
+                        &mut out,
+                    )
+                    .unwrap();
+                    for (index, &value) in out.iter().enumerate() {
+                        let (x, y) = (
+                            origin_x + (index % patch.width) as i32,
+                            origin_y + (index / patch.width) as i32,
+                        );
+                        assert_eq!(value, expected(border, x, y), "{format:?} ({x}, {y})");
+                    }
                 }
             }
         }
-    }
+    });
 }
 
 /// Dense remaps run their independent rows on Rayon once the output clears
@@ -1099,7 +1105,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
                 .map(|point| {
                     sample_luma_bilinear(
                         BorderMode::Clamp,
-                        rows,
+                        &rows,
                         size.width,
                         size.height,
                         point.x,
@@ -1111,7 +1117,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             for count in (0..70).chain([255, 256, 257, 600]) {
                 let mut actual = vec![0xa5; count];
                 let mut next = points.iter();
-                let backend = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+                let backend = sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                     Ok(*next.next().expect("point"))
                 })
                 .expect("samples");
@@ -1131,13 +1137,13 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             }; 3];
             let mut actual = [0u8; 3];
             let mut next = far.iter();
-            sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+            sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                 Ok(*next.next().expect("point"))
             })
             .expect("far points");
             let far_expected = sample_luma_bilinear(
                 BorderMode::Clamp,
-                rows,
+                &rows,
                 size.width,
                 size.height,
                 8_388_608.0,
@@ -1149,7 +1155,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             // contract: earlier samples are written, then the error returns.
             let mut actual = [0xa5u8; 300];
             let mut index = 0usize;
-            let result = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+            let result = sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                 index += 1;
                 Ok(if index == 290 {
                     SamplePoint {
@@ -1165,7 +1171,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             assert_eq!(actual[256..289], expected[257..290]);
             let mut actual = [0xa5u8; 10];
             let mut index = 0usize;
-            let result = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+            let result = sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                 index += 1;
                 if index == 7 {
                     return Err(EidosError::InvalidFrameDescriptor { reason: "stop" });
@@ -1181,98 +1187,142 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
 
 #[test]
 fn clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes() {
-    use eidos_core::{CvBackendKind, CvInstrumentedOp, CvMetricsLevel};
-    let frame = noise_luma_frame(37, 23, 0);
-    let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
-    let rows = source.rows().expect("rows");
-    let size = SampleSize {
-        width: 37,
-        height: 23,
-    };
-    let grid = GridSampler {
-        origin: SamplePoint { x: -2.3, y: 1.7 },
-        step_x: 1.37,
-        step_y: 0.61,
-        cells_x: 33,
-        cells_y: 41,
-    };
-    let mut expected = vec![0u8; grid.cells_x * grid.cells_y];
-    for y in 0..grid.cells_y {
-        for x in 0..grid.cells_x {
-            expected[y * grid.cells_x + x] = sample_luma_bilinear(
-                BorderMode::Clamp,
-                rows,
-                size.width,
-                size.height,
-                grid.origin.x + (x as f32 + 0.5) * grid.step_x,
-                grid.origin.y + (y as f32 + 0.5) * grid.step_y,
-            )
-            .expect("point");
-        }
-    }
-    let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
-    let mut actual = vec![0u8; expected.len()];
-    sampler
-        .sample_centers(
-            BorderMode::Clamp,
-            source,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut actual,
-        )
-        .expect("grid");
-    assert_eq!(actual, expected);
-    let lanes = luma_sampling_lanes_backend();
-    assert_eq!(sampler.metrics().selected_backend, lanes);
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::Neon32,
+            ),
+            ("eidos.sampling.sample_grid", daedalus_accel::Backend::Rvv),
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            use eidos_core::{CvBackendKind, CvInstrumentedOp, CvMetricsLevel};
+            let frame = noise_luma_frame(37, 23, 0);
+            let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+            let rows = source.rows().expect("rows");
+            let size = SampleSize {
+                width: 37,
+                height: 23,
+            };
+            let grid = GridSampler {
+                origin: SamplePoint { x: -2.3, y: 1.7 },
+                step_x: 1.37,
+                step_y: 0.61,
+                cells_x: 33,
+                cells_y: 41,
+            };
+            let mut expected = vec![0u8; grid.cells_x * grid.cells_y];
+            for y in 0..grid.cells_y {
+                for x in 0..grid.cells_x {
+                    expected[y * grid.cells_x + x] = sample_luma_bilinear(
+                        BorderMode::Clamp,
+                        &rows,
+                        size.width,
+                        size.height,
+                        grid.origin.x + (x as f32 + 0.5) * grid.step_x,
+                        grid.origin.y + (y as f32 + 0.5) * grid.step_y,
+                    )
+                    .expect("point");
+                }
+            }
+            let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
+            let mut actual = vec![0u8; expected.len()];
+            sampler
+                .sample_centers(
+                    BorderMode::Clamp,
+                    source,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut actual,
+                )
+                .expect("grid");
+            assert_eq!(actual, expected);
+            let lanes = luma_sampling_lanes_backend();
+            assert_eq!(sampler.metrics().selected_backend, lanes);
 
-    let points = sample_grid_cell_centers(grid).expect("points");
-    sampler
-        .sample_points_bilinear(BorderMode::Clamp, source, &points, &mut actual)
-        .expect("points");
-    assert_eq!(actual, expected);
-    assert_eq!(sampler.metrics().selected_backend, lanes);
+            let points = sample_grid_cell_centers(grid).expect("points");
+            sampler
+                .sample_points_bilinear(BorderMode::Clamp, source, &points, &mut actual)
+                .expect("points");
+            assert_eq!(actual, expected);
+            assert_eq!(sampler.metrics().selected_backend, lanes);
 
-    // The homography grid samples the stepper's points on the lanes; the
-    // same pixels behind a padded stride take the per-point route.
-    let homography = [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.0002, 0.0001, 1.0]];
-    let padded = noise_luma_frame(37, 23, 5);
-    let padded_source = luma_source(&padded, LumaPolicy::PreferNative).expect("padded luma");
-    let mut scalar = vec![0u8; expected.len()];
-    sampler
-        .sample_homography_centers(
-            BorderMode::Clamp,
-            padded_source,
-            homography,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut scalar,
-        )
-        .expect("padded homography");
-    assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
-    sampler
-        .sample_homography_centers(
-            BorderMode::Clamp,
-            source,
-            homography,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut actual,
-        )
-        .expect("clamp homography");
-    assert_eq!(actual, scalar);
-    assert_eq!(sampler.metrics().selected_backend, lanes);
-    // Mirror borders keep the scalar route.
-    sampler
-        .sample_homography_centers(
-            BorderMode::Mirror,
-            source,
-            homography,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut actual,
-        )
-        .expect("mirror homography");
-    assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+            // The homography grid samples the stepper's points on the lanes; the
+            // same pixels behind a padded stride take the per-point route.
+            let homography = [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.0002, 0.0001, 1.0]];
+            let padded = noise_luma_frame(37, 23, 5);
+            let padded_source =
+                luma_source(&padded, LumaPolicy::PreferNative).expect("padded luma");
+            let mut scalar = vec![0u8; expected.len()];
+            sampler
+                .sample_homography_centers(
+                    BorderMode::Clamp,
+                    padded_source,
+                    homography,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut scalar,
+                )
+                .expect("padded homography");
+            assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+            sampler
+                .sample_homography_centers(
+                    BorderMode::Clamp,
+                    source,
+                    homography,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut actual,
+                )
+                .expect("clamp homography");
+            assert_eq!(actual, scalar);
+            assert_eq!(sampler.metrics().selected_backend, lanes);
+            // Mirror borders keep the scalar route.
+            sampler
+                .sample_homography_centers(
+                    BorderMode::Mirror,
+                    source,
+                    homography,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut actual,
+                )
+                .expect("mirror homography");
+            assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+        },
+    );
 }
 
 /// Clamp bilinear grid samples on the lanes (a tight plane) against the
@@ -1306,7 +1356,7 @@ fn time_clamp_bilinear_grid_lanes_against_the_point_route() {
             let start = std::time::Instant::now();
             sample_grid_luma_centers_into(
                 BorderMode::Clamp,
-                rows,
+                &rows,
                 size,
                 grid,
                 InterpolationKernel::Bilinear,
@@ -1317,4 +1367,89 @@ fn time_clamp_bilinear_grid_lanes_against_the_point_route() {
         }
     }
     println!("grid ns: lanes {} points {}", best[0], best[1]);
+}
+
+/// Homography grids, bilinear and clamped, over grids of every lane tail and
+/// odd sources: the lanes (a tight plane) against the per-point route (the
+/// same pixels behind a padded stride).
+#[test]
+fn clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail() {
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            use eidos_core::CvMetricsLevel;
+            let homographies = [
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.0002, 0.0001, 1.0]],
+                [[0.7, -0.3, 4.5], [0.2, 1.3, -2.25], [-0.001, 0.0005, 1.0]],
+            ];
+            let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
+            for (width, height) in [(1u32, 1u32), (2, 3), (7, 9), (33, 2), (70, 5)] {
+                let tight = noise_luma_frame(width, height, 0);
+                let padded = noise_luma_frame(width, height, 5);
+                let tight = luma_source(&tight, LumaPolicy::PreferNative).expect("luma");
+                let padded = luma_source(&padded, LumaPolicy::PreferNative).expect("padded luma");
+                for cells_x in [1usize, 2, 7, 15, 16, 17, 31, 32, 33, 65] {
+                    for cells_y in [1usize, 3] {
+                        let grid = GridSampler {
+                            origin: SamplePoint { x: -2.3, y: 1.7 },
+                            step_x: 1.37,
+                            step_y: 0.61,
+                            cells_x,
+                            cells_y,
+                        };
+                        for homography in homographies {
+                            let mut expected = vec![0u8; cells_x * cells_y];
+                            sampler
+                                .sample_homography_centers(
+                                    BorderMode::Clamp,
+                                    padded,
+                                    homography,
+                                    grid,
+                                    InterpolationKernel::Bilinear,
+                                    &mut expected,
+                                )
+                                .expect("per-point homography");
+                            let mut actual = vec![0xa5u8; expected.len()];
+                            sampler
+                                .sample_homography_centers(
+                                    BorderMode::Clamp,
+                                    tight,
+                                    homography,
+                                    grid,
+                                    InterpolationKernel::Bilinear,
+                                    &mut actual,
+                                )
+                                .expect("lane homography");
+                            assert_eq!(
+                                actual, expected,
+                                "{width}x{height} cells {cells_x}x{cells_y} {homography:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        },
+    );
 }

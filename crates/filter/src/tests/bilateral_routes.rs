@@ -4,11 +4,16 @@ use super::*;
 /// the vector layer (see `bilateral_vector_route`).
 fn vector_route() -> bool {
     let (_, lanes) = dispatched_vector_backend();
-    cfg!(all(feature = "neon", target_arch = "aarch64"))
-        || (cfg!(all(
-            feature = "x86",
-            any(target_arch = "x86", target_arch = "x86_64")
-        )) && lanes >= 32)
+    cfg!(all(
+        feature = "neon",
+        any(
+            target_arch = "aarch64",
+            all(target_arch = "arm", target_os = "linux")
+        )
+    )) || (cfg!(all(
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    )) && lanes >= 32)
 }
 
 /// Every layout matches the same filter on its materialized luma, and the
@@ -61,8 +66,11 @@ fn bilateral_radius_one_matches_luma_route_and_label_for_every_layout() {
                     let mut dst = luma_dst(width as u32, height as u32, 2);
                     let mut op =
                         BilateralFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
-                    op.apply(FrameToFrameArgs { src, dst: &mut dst })
-                        .expect("bilateral");
+                    op.apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst: &mut dst,
+                    })
+                    .expect("bilateral");
                     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
                     (
                         visible_luma_bytes(dst.as_frame(), width, height),

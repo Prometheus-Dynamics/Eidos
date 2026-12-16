@@ -14,12 +14,13 @@
 //! `cv::findEssentialMat` at the same outlier ratio.
 
 use super::linalg::{
-    IDENTITY, Mat3, SampleRng, column, compose_svd, cross, det, dot, finite, frobenius, mat_vec,
-    norm, ransac_iterations, scale, skew, svd3, transpose,
+    IDENTITY, SampleRng, column, compose_svd, cross, det, dot, finite, frobenius, mat_vec, norm,
+    ransac_iterations, scale, skew, svd3,
 };
 use crate::camera::bundle::{
     LeastSquaresProblem, apply_norm, levenberg_marquardt, normalizing, smallest_eigenvector,
 };
+use crate::lie::{Matrix3, transpose3};
 use crate::types::mat3_mul;
 use crate::{
     CalibrationSolveError, CameraCalibration, CameraIntrinsics, EssentialMatrix3,
@@ -152,7 +153,7 @@ pub fn fundamental_from_essential(
     right: CameraIntrinsics,
 ) -> FundamentalMatrix3 {
     let f = mat3_mul(
-        mat3_mul(transpose(intrinsics_inverse(right)), essential.m),
+        mat3_mul(transpose3(intrinsics_inverse(right)), essential.m),
         intrinsics_inverse(left),
     );
     FundamentalMatrix3 {
@@ -301,9 +302,9 @@ pub fn decompose_essential(essential: EssentialMatrix3) -> EssentialDecompositio
         v = v.map(|row| row.map(|x| -x));
     }
     let w = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
-    let vt = transpose(v);
+    let vt = transpose3(v);
     let r1 = mat3_mul(mat3_mul(u, w), vt);
-    let r2 = mat3_mul(mat3_mul(u, transpose(w)), vt);
+    let r2 = mat3_mul(mat3_mul(u, transpose3(w)), vt);
     let t = column(u, 2);
     EssentialDecomposition {
         r1: RotationMatrix3 { m: r1 },
@@ -341,7 +342,7 @@ pub fn recover_pose(
         (decomposition.r2.m, t),
         (decomposition.r2.m, scale(t, -1.0)),
     ];
-    let mut best: Option<(Mat3, [f64; 3], Vec<usize>)> = None;
+    let mut best: Option<(Matrix3, [f64; 3], Vec<usize>)> = None;
     for (rotation, translation) in candidates {
         let good = cheirality_inliers(rotation, translation, left, right, distance_limit);
         if best.as_ref().is_none_or(|b| good.len() > b.2.len()) {
@@ -466,11 +467,11 @@ fn normalized_matches(
 fn ransac(
     candidates: &[usize],
     config: EpipolarRansacConfig,
-    fit_sample: impl Fn(&[usize]) -> Option<Mat3>,
-    fit_set: impl Fn(&[usize]) -> Option<Mat3>,
+    fit_sample: impl Fn(&[usize]) -> Option<Matrix3>,
+    fit_set: impl Fn(&[usize]) -> Option<Matrix3>,
     threshold2: f64,
-    error: impl Fn(&Mat3, usize) -> f64,
-) -> Result<(Mat3, Vec<usize>, usize), CalibrationSolveError> {
+    error: impl Fn(&Matrix3, usize) -> f64,
+) -> Result<(Matrix3, Vec<usize>, usize), CalibrationSolveError> {
     let n = candidates.len();
     if n < SAMPLE {
         return Err(CalibrationSolveError::InsufficientPoints {
@@ -481,7 +482,7 @@ fn ransac(
     if !(config.threshold.is_finite() && config.threshold > 0.0) {
         return Err(CalibrationSolveError::DegenerateGeometry);
     }
-    let count = |model: &Mat3| -> Vec<usize> {
+    let count = |model: &Matrix3| -> Vec<usize> {
         candidates
             .iter()
             .copied()
@@ -489,7 +490,7 @@ fn ransac(
             .collect()
     };
     let mut rng = SampleRng::new(config.seed);
-    let mut best: Option<(Mat3, Vec<usize>)> = None;
+    let mut best: Option<(Matrix3, Vec<usize>)> = None;
     // Local optimisation runs when a sample beats the best *sample* so far
     // (LO-RANSAC's trigger), so a refined wrong model cannot shut out
     // clean but noisy samples whose refits would beat it.
@@ -540,11 +541,11 @@ fn ransac(
 /// Local optimisation of a sample model: refit on its inliers and recount,
 /// while the inlier set grows (at most a few rounds).
 fn local_refit(
-    mut model: Mat3,
+    mut model: Matrix3,
     mut inliers: Vec<usize>,
-    fit_set: &impl Fn(&[usize]) -> Option<Mat3>,
-    count: &impl Fn(&Mat3) -> Vec<usize>,
-) -> (Mat3, Vec<usize>) {
+    fit_set: &impl Fn(&[usize]) -> Option<Matrix3>,
+    count: &impl Fn(&Matrix3) -> Vec<usize>,
+) -> (Matrix3, Vec<usize>) {
     for _ in 0..LOCAL_REFITS {
         let Some(refit) = fit_set(&inliers) else {
             break;
@@ -561,7 +562,7 @@ fn local_refit(
 
 /// The normalised 8-point solution over `indices` of `x_right^T F x_left =
 /// 0`, in the input coordinates, scaled to unit norm.
-fn eight_point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Mat3> {
+fn eight_point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Matrix3> {
     let f = linear_8point(left, right, indices)?;
     let norm = frobenius(f);
     (norm > 1e-300 && finite(&f)).then(|| f.map(|row| row.map(|x| x / norm)))
@@ -569,7 +570,7 @@ fn eight_point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Opti
 
 /// The 8-point solution projected onto the essential manifold: singular
 /// values `(1, 1, 0)`.
-fn essential_8point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Mat3> {
+fn essential_8point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Matrix3> {
     let e = linear_8point(left, right, indices)?;
     let (u, s, v) = svd3(e);
     if s[1] <= 1e-12 * s[0] {
@@ -583,7 +584,7 @@ fn essential_8point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) ->
 /// normalised coordinates, made rank 2 there (as OpenCV does; enforcing the
 /// rank after mapping back fits the matches worse), then mapped back:
 /// `F = T_right^T F_n T_left`.
-fn linear_8point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Mat3> {
+fn linear_8point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Matrix3> {
     if indices.len() < SAMPLE {
         return None;
     }
@@ -614,17 +615,17 @@ fn linear_8point(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Op
             [0.0, 0.0, 1.0],
         ]
     };
-    let out = mat3_mul(mat3_mul(transpose(t(tr)), fn_), t(tl));
+    let out = mat3_mul(mat3_mul(transpose3(t(tr)), fn_), t(tl));
     finite(&out).then_some(out)
 }
 
 /// OpenCV's fundamental-matrix error: the larger squared distance of each
 /// point to the other's epipolar line.
-fn point_line_error(f: &Mat3, left: [f64; 2], right: [f64; 2]) -> f64 {
+fn point_line_error(f: &Matrix3, left: [f64; 2], right: [f64; 2]) -> f64 {
     let xl = [left[0], left[1], 1.0];
     let xr = [right[0], right[1], 1.0];
     let line_right = mat_vec(*f, xl);
-    let line_left = mat_vec(transpose(*f), xr);
+    let line_left = mat_vec(transpose3(*f), xr);
     let d_right = xr[0] * line_right[0] + xr[1] * line_right[1] + line_right[2];
     let d_left = xl[0] * line_left[0] + xl[1] * line_left[1] + line_left[2];
     let s_right = line_right[0] * line_right[0] + line_right[1] * line_right[1];
@@ -640,7 +641,7 @@ const POSE_REFINE_ITERATIONS: u32 = 30;
 
 /// The essential matrix of an index set: the 8-point solution, then
 /// [`refine_essential`] (kept only when it lowers the Sampson error).
-fn fit_essential(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Mat3> {
+fn fit_essential(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Option<Matrix3> {
     let e = essential_8point(left, right, indices)?;
     Some(refine_essential(e, left, right, indices).unwrap_or(e))
 }
@@ -651,11 +652,11 @@ fn fit_essential(left: &[[f64; 2]], right: &[[f64; 2]], indices: &[usize]) -> Op
 /// applied on the left of `e`'s rotation and two steps across its
 /// translation. `None` when the refinement does not lower the error.
 fn refine_essential(
-    e: Mat3,
+    e: Matrix3,
     left: &[[f64; 2]],
     right: &[[f64; 2]],
     indices: &[usize],
-) -> Option<Mat3> {
+) -> Option<Matrix3> {
     let decomposition = decompose_essential(EssentialMatrix3 { m: e });
     let t = decomposition.translation;
     let t0 = [t.x, t.y, t.z];
@@ -695,14 +696,14 @@ struct SampsonPose<'a> {
     left: &'a [[f64; 2]],
     right: &'a [[f64; 2]],
     indices: &'a [usize],
-    r0: Mat3,
+    r0: Matrix3,
     t0: [f64; 3],
     b1: [f64; 3],
     b2: [f64; 3],
 }
 
 impl SampsonPose<'_> {
-    fn essential(&self, params: &[f64]) -> Mat3 {
+    fn essential(&self, params: &[f64]) -> Matrix3 {
         let turn = rodrigues_to_matrix(RodriguesVector {
             x: params[0],
             y: params[1],
@@ -734,18 +735,18 @@ impl LeastSquaresProblem for SampsonPose<'_> {
 }
 
 /// `|(M x_left)_xy|^2 + |(M^T x_right)_xy|^2`, floored away from zero.
-fn sampson_denominator(m: &Mat3, left: [f64; 2], right: [f64; 2]) -> f64 {
+fn sampson_denominator(m: &Matrix3, left: [f64; 2], right: [f64; 2]) -> f64 {
     let ex = mat_vec(*m, [left[0], left[1], 1.0]);
-    let etx = mat_vec(transpose(*m), [right[0], right[1], 1.0]);
+    let etx = mat_vec(transpose3(*m), [right[0], right[1], 1.0]);
     (ex[0] * ex[0] + ex[1] * ex[1] + etx[0] * etx[0] + etx[1] * etx[1]).max(1e-300)
 }
 
 /// The squared Sampson distance of a match under `e`.
-fn sampson_error(e: &Mat3, left: [f64; 2], right: [f64; 2]) -> f64 {
+fn sampson_error(e: &Matrix3, left: [f64; 2], right: [f64; 2]) -> f64 {
     let xl = [left[0], left[1], 1.0];
     let xr = [right[0], right[1], 1.0];
     let ex = mat_vec(*e, xl);
-    let etx = mat_vec(transpose(*e), xr);
+    let etx = mat_vec(transpose3(*e), xr);
     let r = xr[0] * ex[0] + xr[1] * ex[1] + ex[2];
     let denom = ex[0] * ex[0] + ex[1] * ex[1] + etx[0] * etx[0] + etx[1] * etx[1];
     if denom < 1e-300 {
@@ -757,7 +758,7 @@ fn sampson_error(e: &Mat3, left: [f64; 2], right: [f64; 2]) -> f64 {
 /// Matches that triangulate in front of both cameras under `X_right = R
 /// X_left + t`, nearer than `limit`.
 fn cheirality_inliers(
-    rotation: Mat3,
+    rotation: Matrix3,
     translation: [f64; 3],
     left: &[Point2],
     right: &[Point2],
@@ -790,7 +791,7 @@ fn cheirality_inliers(
 }
 
 /// `K^-1` with skew.
-fn intrinsics_inverse(k: CameraIntrinsics) -> Mat3 {
+fn intrinsics_inverse(k: CameraIntrinsics) -> Matrix3 {
     [
         [
             1.0 / k.fx,
@@ -803,7 +804,7 @@ fn intrinsics_inverse(k: CameraIntrinsics) -> Mat3 {
 }
 
 /// `F[2][2] = 1` when that entry is not negligible, else unit norm.
-pub(crate) fn normalize_fundamental(f: Mat3) -> Mat3 {
+pub(crate) fn normalize_fundamental(f: Matrix3) -> Matrix3 {
     let norm = frobenius(f);
     if norm < 1e-300 {
         return f;

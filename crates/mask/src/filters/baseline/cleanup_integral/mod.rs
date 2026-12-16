@@ -50,14 +50,16 @@ fn fill_small_holes_in_place(
     let (visited, queue) =
         scratch.named_bytes_and_u32_stack_buffer("small-hole-visited", visited_bytes);
     visited.fill(0);
-    let mut planes = mask.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "small-hole mask has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = mask.as_frame().mutability();
+    let mut write = mask
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "small-hole mask has no writable plane",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     let Some(bounds) = foreground_bounds(data, width, height, stride) else {
         return Ok(());
     };
@@ -121,6 +123,44 @@ fn foreground_bounds(
     let mut max_x = 0usize;
     let mut min_y = height;
     let mut max_y = 0usize;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::filters::neon::available() {
+        for y in 0..height {
+            let row = &data[y * stride..y * stride + width];
+            let Some(Some((first, last))) = crate::filters::neon::nonzero_extent(row) else {
+                continue;
+            };
+            min_x = min_x.min(first);
+            max_x = max_x.max(last);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        return (min_y != height).then_some(HoleScanBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        });
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if eidos_frame::rvv::available() {
+        for y in 0..height {
+            let row = &data[y * stride..y * stride + width];
+            let Some(Some((first, last))) = crate::filters::rvv::nonzero_extent(row) else {
+                continue;
+            };
+            min_x = min_x.min(first);
+            max_x = max_x.max(last);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        return (min_y != height).then_some(HoleScanBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        });
+    }
     for y in 0..height {
         let row = &data[y * stride..y * stride + width];
         let Some(first) = eidos_frame::first_nonzero_u8(row) else {
@@ -370,6 +410,32 @@ pub(crate) fn enqueue_mask_neighbor_runs_in_place(
     target_on: bool,
     fill_value: u8,
 ) -> u32 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(filled) = crate::filters::neon::neighbor_runs_in_place(
+        &mut data[y * stride..],
+        y,
+        width,
+        queue,
+        left,
+        right,
+        target_on,
+        fill_value,
+    ) {
+        return filled;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(filled) = crate::filters::rvv::neighbor_runs_in_place(
+        &mut data[y * stride..],
+        y,
+        width,
+        queue,
+        left,
+        right,
+        target_on,
+        fill_value,
+    ) {
+        return filled;
+    }
     let mut filled = 0u32;
     let mut x = left;
     while x <= right {
@@ -392,7 +458,7 @@ pub(crate) fn enqueue_mask_neighbor_runs_in_place(
 }
 
 pub(crate) fn enqueue_matching_luma_output(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     dst_data: &mut [u8],
     dst_stride: usize,
@@ -410,7 +476,7 @@ pub(crate) fn enqueue_matching_luma_output(
 }
 
 pub(crate) fn enqueue_luma_neighbor_runs(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     dst_data: &mut [u8],
     dst_stride: usize,
@@ -456,7 +522,7 @@ pub(crate) fn output_marked_row(dst_row: &[u8], x: usize) -> bool {
 
 #[inline(always)]
 pub(crate) fn mark_matching_luma_output(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst_data: &mut [u8],
     dst_stride: usize,
     x: usize,
@@ -495,7 +561,7 @@ pub(crate) fn mark_matching_luma_output_row(
 
 #[inline(always)]
 pub(crate) fn luma_pixel_matches(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     x: usize,
     y: usize,
     seed_value: u8,
@@ -535,7 +601,7 @@ pub(crate) fn luma_rgb(r: u8, g: u8, b: u8) -> u8 {
 }
 
 pub(crate) fn build_integral(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     integral: &mut Vec<u32>,

@@ -9,7 +9,7 @@ use core::any::Any;
 use eidos_contour::Contours;
 use eidos_contour::catalog::EnclosingCircles;
 use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs, ParamValue};
-use eidos_core::{EidosResult, FrameLease, MaskFrame};
+use eidos_core::{EidosResult, FrameLease, FrameLeaseCompat as _, MaskFrame};
 
 use crate::{Digest, digest_bytes, find};
 

@@ -57,7 +57,6 @@ fn tile_normalize_f32(
     let tile_width = config.tile_width.max(1) as usize;
     let tile_height = config.tile_height.max(1) as usize;
     let tiles_x = width.div_ceil(tile_width);
-    let tiles_y = height.div_ceil(tile_height);
     let grid = TileGrid {
         width,
         height,
@@ -73,17 +72,45 @@ fn tile_normalize_f32(
         executor.merge(bands.map_rows(frame.as_frame_mut(), grid, |_, _| {})?);
         return Ok(executor);
     }
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "tile mean/stddev normalize frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    tile_normalize_f32_rows(
+        config,
+        grid,
+        plane.data,
+        plane.stride,
+        bands.serial_maps(tiles_x),
+    )?;
+    Ok(ExecutionSummary::serial())
+}
 
+/// [`tile_normalize_f32`]'s serial pass over the luma plane `data`: the
+/// frame access stays in the caller, so the tile loops hold only the plane.
+#[inline(never)]
+fn tile_normalize_f32_rows(
+    config: TileMeanStddevNormalizeConfig,
+    grid: TileGrid,
+    data: &mut [u8],
+    stride: usize,
+    maps: &mut Vec<Option<AffineF32>>,
+) -> EidosResult<()> {
+    let TileGrid {
+        width,
+        height,
+        tile_width,
+        tile_height,
+    } = grid;
+    let tiles_x = width.div_ceil(tile_width);
+    let tiles_y = height.div_ceil(tile_height);
     // Each band of tiles gathers its statistics, then maps its rows.
-    let maps = bands.serial_maps(tiles_x);
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
         let y1 = y0.saturating_add(tile_height).min(height);
@@ -109,7 +136,7 @@ fn tile_normalize_f32(
             map_tiles_row(&mut row[..width], tile_width, maps);
         }
     }
-    Ok(ExecutionSummary::serial())
+    Ok(())
 }
 
 /// The map of a tile of `count` pixels summing to `sum` and `squares`.
@@ -228,14 +255,18 @@ fn tile_normalize_fixed_point(
         })?);
         return Ok(executor);
     }
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "fixed-point tile mean/stddev normalize frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let stride = plane.stride;
+    let data = plane.data;
 
     // Each band of tiles gathers its statistics, then maps its rows; tiles
     // whose fixed-point products could overflow `i32` stay scalar.
@@ -320,6 +351,9 @@ fn apply_fixed_point_normalize(value: u8, scale_q16: i64, offset_q16: i64) -> u8
     ((normalized_q16 + 32_768) >> 16).clamp(0, 255) as u8
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn tile_row<'a>(
     data: &'a [u8],
     stride: usize,
@@ -327,15 +361,14 @@ fn tile_row<'a>(
     phase: &'static str,
 ) -> EidosResult<&'a [u8]> {
     let row_start = y.saturating_mul(stride);
-    data.get(row_start..row_start.saturating_add(stride)).ok_or(
-        EidosError::InvalidFrameDescriptor {
+    data.get(row_start..row_start.saturating_add(stride))
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: if phase == "source" {
                 "tile mean/stddev normalize source row is outside frame data"
             } else {
                 "tile mean/stddev normalize row is outside frame data"
             },
-        },
-    )
+        })
 }
 
 fn tile_row_mut<'a>(

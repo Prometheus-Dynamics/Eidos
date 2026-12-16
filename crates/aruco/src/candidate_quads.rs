@@ -8,6 +8,8 @@ use eidos_contour::{
     ContourCandidateQuadRunsReport, ContourCandidateQuadTiming, PointF, QuadCandidate,
     RunQuadSlices,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvMetricsLevel, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_geometry::HalfOpenBoxU;
@@ -73,14 +75,20 @@ impl CandidateQuadFinder {
     /// Replaces `dst` with the candidate quads of the foreground runs
     /// `runs`, as produced by [`crate::ArucoMaskPrep::apply_runs_into`].
     ///
-    /// With `solid_max_side` 0 the quads are the ones
-    /// [`CandidateQuadFinder::apply`] returns for a byte mask holding the
-    /// same foreground, in the same order; no mask or label map is built.
-    /// Components whose bounding box is below the configured
-    /// `min_width`/`min_height` are dropped before tracing, and with a
-    /// non-zero `solid_max_side` (the default, 12) so are components without
-    /// a hole whose bounding box reaches that size: the quads are then a
-    /// subset of the byte-mask ones, in the same order. Needs
+    /// No mask or label map is built. Components whose bounding box is
+    /// below the configured `min_width`/`min_height` are dropped before
+    /// tracing, and with a non-zero `solid_max_side` (the default, 12) so
+    /// are components without a hole whose bounding box reaches that size.
+    /// Components at least `dp_hull_fallback_min_side` across are judged
+    /// from their runs first (run proposals,
+    /// `eidos_contour::ContourCandidateQuadFinder::apply_runs_quads_into`):
+    /// the quads then cover the ones [`CandidateQuadFinder::apply`] returns
+    /// for a byte mask holding the same foreground (each has a quad of the
+    /// same outline here, to within the sum of the two routes'
+    /// simplification tolerances) and may
+    /// add more. With `dp_hull_fallback_min_side` 0 and `solid_max_side` 0
+    /// they are exactly the byte-mask quads, in the same order; with a
+    /// non-zero `solid_max_side` a subset of them, in order. Needs
     /// the default external-only Suzuki-Abe contour algorithm. Scratch lives
     /// in the finder and `dst` is reused, so steady state makes no heap
     /// allocations.
@@ -96,6 +104,57 @@ impl CandidateQuadFinder {
         dst.items.clear();
         append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
         Ok(report)
+    }
+
+    /// Parallel [`Self::apply_runs_into`]: dispatches run-proposal
+    /// classification and Suzuki-Abe contour tracing + Douglas-Peucker quad
+    /// extraction across `exec`, producing bit-identical quads in serial order.
+    pub fn apply_runs_into_with_executor(
+        &mut self,
+        runs: &CompactRunImage,
+        dst: &mut ArucoQuads,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<CandidateQuadRunsReport> {
+        if exec.worker_count() <= 1 {
+            return self.apply_runs_into(runs, dst);
+        }
+        self.candidate_buffer.clear();
+        let report = self.inner.apply_runs_quads_into_with_executor(
+            runs,
+            &mut self.candidate_buffer,
+            exec,
+        )?;
+        dst.items.clear();
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok(report)
+    }
+
+    /// Parallel [`Self::apply_runs_into`] with optional pre-walk component
+    /// pruning (`skip_boxes` for already-tracked tags + `max_kept` clutter cap).
+    pub fn apply_runs_filtered_into_with_executor(
+        &mut self,
+        runs: &CompactRunImage,
+        filter: eidos_contour::RunComponentFilter<'_>,
+        dst: &mut ArucoQuads,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<CandidateQuadRunsReport> {
+        self.candidate_buffer.clear();
+        let report = self.inner.apply_runs_quads_filtered_into_with_executor(
+            runs,
+            filter,
+            &mut self.candidate_buffer,
+            exec,
+        )?;
+        dst.items.clear();
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok(report)
+    }
+
+    /// The settings of [`CandidateQuadFinder::apply_runs_into`]'s run route
+    /// (a GPU route's), `None` where it refuses the run route.
+    #[doc(hidden)]
+    pub fn run_quad_route(&self) -> Option<eidos_contour::RunQuadRoute> {
+        self.inner.run_quad_route()
     }
 
     /// Starts [`CandidateQuadFinder::apply_runs_into`] over a run image

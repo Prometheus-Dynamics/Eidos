@@ -1,11 +1,18 @@
 use super::*;
+
+/// Set at build time (`EIDOS_ISOLATION_PROBE=1`) by
+/// `scripts/op-icount-check.sh` only. The probe build drops the frame rows
+/// from this dispatcher, and every other case's count must stay the same
+/// (docs/op-metrics.md#case-isolation).
+const ISOLATION_PROBE: bool = option_env!("EIDOS_ISOLATION_PROBE").is_some();
+
 pub(crate) fn run_support_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
     iterations: u64,
 ) -> Result<BenchReport, EidosError> {
     match (row.crate_name, row.operation) {
-        ("frame", _) => run_frame_catalog_row(row, size, iterations),
+        ("frame", _) if !ISOLATION_PROBE => run_frame_catalog_row(row, size, iterations),
         ("mask", "threshold") => run_threshold_row(row, size, iterations),
         ("mask", _) => run_mask_catalog_row(row, size, iterations),
         ("filter", "blur_box") => run_box_blur_row(row, size, iterations),

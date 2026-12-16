@@ -215,24 +215,66 @@ mod tests {
 
     #[test]
     fn in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value() {
-        for width in (0..70).chain([257, 1000]) {
-            let src: Vec<u8> = (0..width).map(|i| (i * 97 + 13 + width) as u8).collect();
-            for level in [0u8, 1, 2, 128, 254, 255] {
-                let mut at_least = src.clone();
-                map_in_place(AtLeast(level), &mut at_least);
-                let expected: Vec<u8> = src
-                    .iter()
-                    .map(|&v| if v >= level { 255 } else { 0 })
-                    .collect();
-                assert_eq!(at_least, expected, "at least width={width} level={level}");
-                let mut equal = src.clone();
-                map_in_place(EqualTo(level), &mut equal);
-                let expected: Vec<u8> = src
-                    .iter()
-                    .map(|&v| if v == level { 255 } else { 0 })
-                    .collect();
-                assert_eq!(equal, expected, "equal width={width} level={level}");
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.threshold", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.threshold", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.threshold", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.threshold", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.threshold", daedalus_accel::Backend::X86Sse2),
+                ("eidos.mask.threshold_otsu", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.threshold_otsu", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.threshold_otsu", daedalus_accel::Backend::Neon64),
+                (
+                    "eidos.mask.threshold_otsu",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.threshold_otsu",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in (0..70).chain([257, 1000]) {
+                    let src: Vec<u8> = (0..width).map(|i| (i * 97 + 13 + width) as u8).collect();
+                    for level in [0u8, 1, 2, 128, 254, 255] {
+                        let mut at_least = src.clone();
+                        map_in_place(AtLeast(level), &mut at_least);
+                        let expected: Vec<u8> = src
+                            .iter()
+                            .map(|&v| if v >= level { 255 } else { 0 })
+                            .collect();
+                        assert_eq!(at_least, expected, "at least width={width} level={level}");
+                        let mut equal = src.clone();
+                        map_in_place(EqualTo(level), &mut equal);
+                        let expected: Vec<u8> = src
+                            .iter()
+                            .map(|&v| if v == level { 255 } else { 0 })
+                            .collect();
+                        assert_eq!(equal, expected, "equal width={width} level={level}");
+                    }
+                }
+            },
+        );
     }
 }

@@ -205,37 +205,60 @@ mod tests {
 
     #[test]
     fn vertical_pass_and_rounding_match_the_scalar_recursion() {
-        for (width, height) in [
-            (1, 1),
-            (1, 9),
-            (2, 3),
-            (3, 2),
-            (7, 5),
-            (8, 4),
-            (9, 3),
-            (15, 6),
-            (16, 2),
-            (17, 9),
-            (33, 4),
-            (65, 7),
-            (257, 3),
-            (640, 5),
-        ] {
-            for alpha in [0.05f32, 0.4, 0.9] {
-                let src: Vec<u8> = (0..width * height)
-                    .map(|i| match i % 11 {
-                        0 => 0,
-                        1 => 255,
-                        _ => ((i * 37 + width) % 256) as u8,
-                    })
-                    .collect();
-                assert_eq!(
-                    vector_pipeline(&src, width, height, alpha),
-                    reference(&src, width, height, alpha),
-                    "{width}x{height} alpha={alpha}"
-                );
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.filter.blur_gaussian", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for (width, height) in [
+                    (1, 1),
+                    (1, 9),
+                    (2, 3),
+                    (3, 2),
+                    (7, 5),
+                    (8, 4),
+                    (9, 3),
+                    (15, 6),
+                    (16, 2),
+                    (17, 9),
+                    (33, 4),
+                    (65, 7),
+                    (257, 3),
+                    (640, 5),
+                ] {
+                    for alpha in [0.05f32, 0.4, 0.9] {
+                        let src: Vec<u8> = (0..width * height)
+                            .map(|i| match i % 11 {
+                                0 => 0,
+                                1 => 255,
+                                _ => ((i * 37 + width) % 256) as u8,
+                            })
+                            .collect();
+                        assert_eq!(
+                            vector_pipeline(&src, width, height, alpha),
+                            reference(&src, width, height, alpha),
+                            "{width}x{height} alpha={alpha}"
+                        );
+                    }
+                }
+            },
+        );
     }
 
     #[test]

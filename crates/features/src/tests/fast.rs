@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 use super::scene::{fnv, scene};
 use crate::fast::detect_fast;
 use crate::route::Route;
-use crate::{FastConfig, FastDetector, FastType, GreyImage, KeyPoint};
+use crate::{FastConfig, FastDetector, FastType, KeyPoint};
+use eidos_frame::BorrowedLuma;
 
 fn kind_named(name: &str) -> FastType {
     match name {
@@ -17,42 +18,44 @@ fn kind_named(name: &str) -> FastType {
 /// `FastFeatureDetector` (`data/fast_digests.txt`, from the reference script).
 #[test]
 fn fast_matches_opencv_digests() {
-    let data = include_str!("data/fast_digests.txt");
-    let mut checked = 0;
-    for line in data.lines().filter(|line| !line.is_empty()) {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        let (w, h, seed): (usize, usize, u32) = (
-            f[0].parse().unwrap(),
-            f[1].parse().unwrap(),
-            f[2].parse().unwrap(),
-        );
-        let config = FastConfig {
-            threshold: f[3].parse().unwrap(),
-            nonmax_suppression: f[4] == "1",
-            kind: kind_named(f[5]),
-        };
-        let count: usize = f[6].parse().unwrap();
-        let digest = u64::from_str_radix(f[7], 16).unwrap();
-        let img = scene(w, h, seed);
-        let image = GreyImage::tight(&img, w, h).unwrap();
-        for route in Route::all() {
-            let mut out = Vec::new();
-            let mut scratch = Default::default();
-            detect_fast(image, config, &mut scratch, route, &mut out);
-            let got = fnv(out
-                .iter()
-                .flat_map(|k| [k.x as i64, k.y as i64, k.response as i64]));
-            assert_eq!((out.len(), got), (count, digest), "{line} ({route:?})");
+    crate::accel::conform_scalar(&["eidos.features.fast"], || {
+        let data = include_str!("data/fast_digests.txt");
+        let mut checked = 0;
+        for line in data.lines().filter(|line| !line.is_empty()) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let (w, h, seed): (usize, usize, u32) = (
+                f[0].parse().unwrap(),
+                f[1].parse().unwrap(),
+                f[2].parse().unwrap(),
+            );
+            let config = FastConfig {
+                threshold: f[3].parse().unwrap(),
+                nonmax_suppression: f[4] == "1",
+                kind: kind_named(f[5]),
+            };
+            let count: usize = f[6].parse().unwrap();
+            let digest = u64::from_str_radix(f[7], 16).unwrap();
+            let img = scene(w, h, seed);
+            let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+            for route in Route::all() {
+                let mut out = Vec::new();
+                let mut scratch = Default::default();
+                detect_fast(&image, config, &mut scratch, route, &mut out);
+                let got = fnv(out
+                    .iter()
+                    .flat_map(|k| [k.x as i64, k.y as i64, k.response as i64]));
+                assert_eq!((out.len(), got), (count, digest), "{line} ({route:?})");
+            }
+            checked += 1;
         }
-        checked += 1;
-    }
-    assert_eq!(checked, 48);
+        assert_eq!(checked, 48);
+    });
 }
 
 #[test]
 fn fast_keypoints_follow_opencv() {
     let img = scene(320, 240, 1);
-    let image = GreyImage::tight(&img, 320, 240).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
     let mut detector = FastDetector::new(FastConfig {
         threshold: 20,
         ..FastConfig::default()
@@ -78,13 +81,13 @@ fn fast_finds_the_corners_of_a_square() {
             img[y * w + x] = 200;
         }
     }
-    let image = GreyImage::tight(&img, w, h).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
     let mut out = Vec::new();
     let mut detector = FastDetector::new(FastConfig {
         nonmax_suppression: false,
         ..FastConfig::default()
     });
-    detector.detect(image, &mut out).unwrap();
+    detector.detect(image.as_borrowed(), &mut out).unwrap();
     let mut points: Vec<(u32, u32)> = out.iter().map(|k| (k.x as u32, k.y as u32)).collect();
     points.sort_unstable();
     let mut expected = Vec::new();
@@ -110,7 +113,7 @@ fn fast_finds_the_corners_of_a_square() {
 #[test]
 fn fast_tiny_images_have_no_corners() {
     let img = [0u8; 36];
-    let image = GreyImage::tight(&img, 6, 6).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 6, 6).unwrap();
     let mut out = alloc::vec![KeyPoint::default()];
     FastDetector::new(FastConfig::default())
         .detect(image, &mut out)

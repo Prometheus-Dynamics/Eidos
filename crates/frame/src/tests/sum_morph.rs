@@ -2,18 +2,20 @@ use super::*;
 
 #[test]
 fn sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths() {
-    let prev: Vec<u8> = (0..45)
-        .map(|index| ((index * 31 + 13) & 0xff) as u8)
-        .collect();
-    let current: Vec<u8> = (0..45)
-        .map(|index| ((index * 7 + 101) & 0xff) as u8)
-        .collect();
-    let expected = prev
-        .iter()
-        .zip(current.iter())
-        .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
-        .sum::<u64>();
-    assert_eq!(sum_abs_diff_native_row(&prev, &current), expected);
+    crate::accel::conform_scalar_and_neon(&["eidos.frame.source_stats"], || {
+        let prev: Vec<u8> = (0..45)
+            .map(|index| ((index * 31 + 13) & 0xff) as u8)
+            .collect();
+        let current: Vec<u8> = (0..45)
+            .map(|index| ((index * 7 + 101) & 0xff) as u8)
+            .collect();
+        let expected = prev
+            .iter()
+            .zip(current.iter())
+            .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
+            .sum::<u64>();
+        assert_eq!(sum_abs_diff_native_row(&prev, &current), expected);
+    });
 }
 
 #[test]
@@ -84,9 +86,15 @@ fn abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,
@@ -120,9 +128,15 @@ fn neon_sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,

@@ -222,3 +222,26 @@ fn corner_score_16(base: &[*const u8; 7], x: usize, threshold: u8) -> u8 {
     let best = vmaxvq_u8(vmaxq_u8(arcs(vqsubq_u8(v, c)), arcs(vqsubq_u8(c, v))));
     best.max(threshold).wrapping_sub(1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fast::tests::kernel_matches_scalar_before_its_tail;
+
+    /// The NEON row kernel (16 lanes) matches the scalar corners before the
+    /// column it leaves, on widths that are not multiples of 16 or 32.
+    #[test]
+    fn neon_fast_matches_scalar_corners_before_tail() {
+        crate::accel::conform(
+            "eidos.features.fast",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let covered =
+                    kernel_matches_scalar_before_its_tail(&|rows, width, threshold, kind, out| {
+                        row_candidates(rows, width, threshold, kind, out, None).0
+                    });
+                assert!(covered > 0, "the NEON kernel covered no columns");
+            },
+        );
+    }
+}

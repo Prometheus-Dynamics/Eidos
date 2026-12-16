@@ -1,4 +1,19 @@
 #![allow(unsafe_code)]
+// The plan stays compiled for every backend feature so dependents can name it;
+// on an architecture with no leaf for the enabled features (`neon` on 32-bit
+// ARM, `x86` on ARM) the shared schedule has no caller.
+#![cfg_attr(
+    not(any(
+        feature = "simd",
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
+        all(feature = "rvv", target_arch = "riscv64")
+    )),
+    allow(dead_code, unused_imports)
+)]
 
 //! Shared contract and correctness oracle for feature-gated Speckle leaves.
 
@@ -29,6 +44,8 @@ pub enum Speckle3x3RowPairBackend {
     X86Sse2,
     X86Avx2,
     Neon,
+    /// RVV 1.0, when the running core has V.
+    Rvv,
     PortableSimd,
 }
 
@@ -64,13 +81,22 @@ impl Speckle3x3RowPairInteriorPlan {
             }
         }
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if width >= 18
-            && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-        {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if width >= 18 && crate::neon_ready() {
             return Some(Self {
                 kernel: super::neon::speckle_3x3_row_pair_interior,
                 backend: Speckle3x3RowPairBackend::Neon,
+            });
+        }
+
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if width >= 18 && crate::rvv::available() {
+            return Some(Self {
+                kernel: super::rvv::speckle_3x3_row_pair_interior,
+                backend: Speckle3x3RowPairBackend::Rvv,
             });
         }
 
@@ -363,8 +389,11 @@ mod tests {
             }
         }
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if crate::neon_ready() {
             assert_eq!(
                 Speckle3x3RowPairInteriorPlan::detect(18)
                     .expect("NEON Speckle plan")
@@ -374,8 +403,22 @@ mod tests {
         }
 
         // The remaining backends are only compiled where NEON is not.
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )))]
         {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::rvv::available() {
+                assert_eq!(
+                    Speckle3x3RowPairInteriorPlan::detect(18)
+                        .expect("RVV Speckle plan")
+                        .backend(),
+                    Speckle3x3RowPairBackend::Rvv
+                );
+                return;
+            }
+
             #[cfg(feature = "simd")]
             if super::super::simd::is_hardware_accelerated() {
                 assert_eq!(
@@ -450,12 +493,40 @@ mod tests {
         ));
     }
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    #[test]
+    fn rvv_speckle_pair_matches_oracle() {
+        crate::accel::conform(
+            "eidos.frame.speckle_rows",
+            daedalus_accel::Backend::Rvv,
+            || {
+                if crate::rvv::available() {
+                    exercise_backend(
+                        super::super::rvv::speckle_3x3_row_pair_interior,
+                        super::super::rvv::U8_LANES,
+                    );
+                }
+            },
+        );
+    }
+
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     #[test]
     fn neon_speckle_pair_matches_oracle() {
-        exercise_backend(
-            super::super::neon::speckle_3x3_row_pair_interior,
-            super::super::neon::U8_LANES,
+        crate::accel::conform_all(
+            &[
+                ("eidos.frame.speckle_rows", daedalus_accel::Backend::Neon32),
+                ("eidos.frame.speckle_rows", daedalus_accel::Backend::Neon64),
+            ],
+            || {
+                exercise_backend(
+                    super::super::neon::speckle_3x3_row_pair_interior,
+                    super::super::neon::U8_LANES,
+                );
+            },
         );
     }
 }

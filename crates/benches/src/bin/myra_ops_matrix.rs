@@ -31,8 +31,8 @@ use eidos_color::{
     YcbcrToRgbFrame,
 };
 use eidos_core::{
-    CvInstrumentedOp, CvOperationMetrics, EdgeFrame, FourCc, FrameLease, HeatMapFrame, LumaFrame,
-    MaskFrame, MotionMask,
+    CvInstrumentedOp, CvOperationMetrics, EdgeFrame, FourCc, FrameLease, FrameLeaseCompat as _,
+    HeatMapFrame, LumaFrame, MaskFrame, MotionMask,
 };
 use eidos_filter::{
     ApplyLut, BilateralConfig, BilateralFilter, BilateralSpatialSupport, BlurConfig, BorderMode,
@@ -369,6 +369,7 @@ impl SharpenFacade {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 enum ExpandedFilterFacade {
     ConvolveF32(ConvolveLumaF32),
     Local(LocalFilter),
@@ -428,7 +429,10 @@ impl ExpandedFilterFacade {
     }
 
     fn apply(&mut self, src: &FrameLease, dst: &mut LumaFrame) -> eidos_filter::EidosResult<()> {
-        let args = FrameToFrameArgs { src, dst };
+        let args = FrameToFrameArgs {
+            src: src.into(),
+            dst,
+        };
         match self {
             Self::ConvolveF32(op) => op.apply(args),
             Self::Local(op) => op.apply(args),
@@ -482,7 +486,10 @@ impl PackedColorspaceFacade {
     }
 
     fn apply(&mut self, src: &FrameLease, dst: &mut FrameLease) -> eidos_color::EidosResult<()> {
-        let args = ColorConvertArgs { src, dst };
+        let args = ColorConvertArgs {
+            src: src.into(),
+            dst,
+        };
         match self {
             Self::RgbToHsv(op) => op.apply(args),
             Self::HsvToRgb(op) => op.apply(args),
@@ -933,7 +940,10 @@ fn run_luma_cell(
                 Dimensions::full(width, height),
                 |action| match action {
                     BenchAction::Run => {
-                        op.apply(ThresholdArgs { src, dst: &mut dst })?;
+                        op.apply(ThresholdArgs {
+                            src: src.into(),
+                            dst: &mut dst,
+                        })?;
                         black_box(dst.as_frame());
                         Ok(0)
                     }
@@ -951,7 +961,10 @@ fn run_luma_cell(
                 Dimensions::full(width, height),
                 |action| match action {
                     BenchAction::Run => {
-                        let _ = op.apply(OtsuThresholdArgs { src, dst: &mut dst })?;
+                        let _ = op.apply(OtsuThresholdArgs {
+                            src: src.into(),
+                            dst: &mut dst,
+                        })?;
                         black_box(dst.as_frame());
                         Ok(0)
                     }
@@ -969,7 +982,10 @@ fn run_luma_cell(
                 Dimensions::full(width, height),
                 |action| match action {
                     BenchAction::Run => {
-                        let _ = op.apply(OtsuThresholdArgs { src, dst: &mut dst })?;
+                        let _ = op.apply(OtsuThresholdArgs {
+                            src: src.into(),
+                            dst: &mut dst,
+                        })?;
                         black_box(dst.as_frame());
                         Ok(0)
                     }
@@ -997,7 +1013,10 @@ fn run_luma_cell(
                 Dimensions::full(width, height),
                 |action| match action {
                     BenchAction::Run => {
-                        let threshold_args = ThresholdArgs { src, dst: &mut dst };
+                        let threshold_args = ThresholdArgs {
+                            src: src.into(),
+                            dst: &mut dst,
+                        };
                         if operation.starts_with("threshold_adaptive_mean") {
                             mean.apply(threshold_args)?;
                         } else {
@@ -1023,7 +1042,10 @@ fn run_luma_cell(
             });
             let mut dst = allocate_luma(width, height, output_format.fourcc)?;
             measure_luma_filter(args, metadata, src, &mut dst, rows, |src, dst| {
-                op.apply(FrameToFrameArgs { src, dst })
+                op.apply(FrameToFrameArgs {
+                    src: src.into(),
+                    dst,
+                })
             })
         }
         "gaussian_binomial_3x3" | "gaussian_binomial_5x5" | "gaussian_binomial_7x7" => {
@@ -1038,7 +1060,10 @@ fn run_luma_cell(
             });
             let mut dst = allocate_luma(width, height, output_format.fourcc)?;
             measure_luma_filter(args, metadata, src, &mut dst, rows, |src, dst| {
-                op.apply(FrameToFrameArgs { src, dst })
+                op.apply(FrameToFrameArgs {
+                    src: src.into(),
+                    dst,
+                })
             })
         }
         "median_3x3_clamp" | "median_5x5_clamp" | "median_7x7_clamp" => {
@@ -1053,7 +1078,10 @@ fn run_luma_cell(
             });
             let mut dst = allocate_luma(width, height, output_format.fourcc)?;
             measure_luma_filter(args, metadata, src, &mut dst, rows, |src, dst| {
-                op.apply(FrameToFrameArgs { src, dst })
+                op.apply(FrameToFrameArgs {
+                    src: src.into(),
+                    dst,
+                })
             })?;
             if operation == "median_5x5_clamp" {
                 record_post_sample_route_metrics(route_sidecar, metadata, op.metrics())?;
@@ -1072,7 +1100,10 @@ fn run_luma_cell(
             });
             let mut dst = allocate_luma(width, height, output_format.fourcc)?;
             measure_luma_filter(args, metadata, src, &mut dst, rows, |src, dst| {
-                op.apply(FrameToFrameArgs { src, dst })
+                op.apply(FrameToFrameArgs {
+                    src: src.into(),
+                    dst,
+                })
             })
         }
         "sobel_l1_div4" => {
@@ -1084,7 +1115,10 @@ fn run_luma_cell(
                 Dimensions::full(width, height),
                 |action| match action {
                     BenchAction::Run => {
-                        op.apply(EdgeArgs { src, dst: &mut dst })?;
+                        op.apply(EdgeArgs {
+                            src: src.into(),
+                            dst: &mut dst,
+                        })?;
                         black_box(dst.as_frame());
                         Ok(0)
                     }
@@ -1112,7 +1146,10 @@ fn run_luma_cell(
                 Dimensions::full(width, height),
                 |action| match action {
                     BenchAction::Run => {
-                        op.apply(EdgeArgs { src, dst: &mut dst })?;
+                        op.apply(EdgeArgs {
+                            src: src.into(),
+                            dst: &mut dst,
+                        })?;
                         black_box(dst.as_frame());
                         Ok(0)
                     }
@@ -1131,7 +1168,10 @@ fn run_luma_cell(
             });
             let mut dst = allocate_luma(width, height, output_format.fourcc)?;
             measure_luma_filter(args, metadata, src, &mut dst, rows, |src, dst| {
-                op.apply(FrameToFrameArgs { src, dst })
+                op.apply(FrameToFrameArgs {
+                    src: src.into(),
+                    dst,
+                })
             })
         }
         _ => Err(invalid_input(format!("unknown luma operation {operation}")).into()),
@@ -1220,7 +1260,7 @@ fn run_filter_matrix(
                         |action| match action {
                             BenchAction::Run => {
                                 op.apply(EdgeArgs {
-                                    src: &src,
+                                    src: (&src).into(),
                                     dst: &mut dst,
                                 })?;
                                 black_box(dst.as_frame());
@@ -1336,8 +1376,8 @@ fn run_luma_arithmetic_matrix(
                     |action| match action {
                         BenchAction::Run => {
                             op.apply(GrayscaleArithmeticArgs {
-                                lhs: &lhs,
-                                rhs: &rhs,
+                                lhs: (&lhs).into(),
+                                rhs: (&rhs).into(),
                                 dst: &mut dst,
                             })?;
                             black_box(dst.as_frame());
@@ -1630,7 +1670,7 @@ fn run_color_to_luma_matrix(
                 |action| match action {
                     BenchAction::Run => {
                         op.apply(ColorToLumaArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })?;
                         black_box(dst.as_frame());
@@ -1767,7 +1807,7 @@ fn run_pyramid_matrix(
             Dimensions::output(width, height, output_width, output_height),
             |action| match action {
                 BenchAction::Run => {
-                    op.apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)?;
+                    op.apply_into(FrameToOwnedPyramidArgs { src: (&src).into() }, &mut output)?;
                     black_box(output.levels.last().map(|level| level.as_frame()));
                     Ok(0)
                 }
@@ -1958,7 +1998,7 @@ fn run_geometry_cell(
             let mut dst = eidos_frame::allocate(format.fourcc, output_width, output_height)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.apply(ResizeArgs {
-                    src,
+                    src: src.into(),
                     dst,
                     interpolation,
                 })
@@ -1974,7 +2014,11 @@ fn run_geometry_cell(
             let mut op = FrameFlipper::new();
             let mut dst = eidos_frame::allocate(format.fourcc, width, height)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
-                op.apply(FlipArgs { src, dst, axis })
+                op.apply(FlipArgs {
+                    src: src.into(),
+                    dst,
+                    axis,
+                })
             })
         }
         "rotate_90" | "rotate_180" | "rotate_270" => {
@@ -1987,7 +2031,11 @@ fn run_geometry_cell(
             let mut op = FrameRotator::new();
             let mut dst = FrameRotator::allocate_output(src, rotation)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
-                op.apply(RotateArgs { src, dst, rotation })
+                op.apply(RotateArgs {
+                    src: src.into(),
+                    dst,
+                    rotation,
+                })
             })
         }
         "center_crop_half" => {
@@ -1995,7 +2043,11 @@ fn run_geometry_cell(
             let mut op = FrameCropper::new();
             let mut dst = eidos_frame::allocate(format.fourcc, output_width, output_height)?;
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
-                op.apply(CropArgs { src, dst, rect })
+                op.apply(CropArgs {
+                    src: src.into(),
+                    dst,
+                    rect,
+                })
             })
         }
         "warp_affine_translate_nearest_replicate"
@@ -2013,7 +2065,7 @@ fn run_geometry_cell(
             let interpolation = warp_interpolation(operation);
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.warp_affine(WarpAffineArgs {
-                    src,
+                    src: src.into(),
                     dst,
                     dst_to_src,
                     interpolation,
@@ -2029,7 +2081,7 @@ fn run_geometry_cell(
             let interpolation = warp_interpolation(operation);
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.warp_perspective(WarpPerspectiveArgs {
-                    src,
+                    src: src.into(),
                     dst,
                     dst_to_src: PERSPECTIVE_KEYSTONE,
                     interpolation,
@@ -2046,7 +2098,7 @@ fn run_geometry_cell(
             let interpolation = warp_interpolation(operation);
             measure_frame_geometry(args, metadata, dimensions, &mut dst, rows, |dst| {
                 op.apply(RemapArgs {
-                    src,
+                    src: src.into(),
                     dst,
                     map,
                     interpolation,
@@ -2252,7 +2304,7 @@ fn run_mask_matrix(
                     |action| match action {
                         BenchAction::Run => {
                             op.apply(GrayscaleMorphology3x3Args {
-                                src: &grayscale_src,
+                                src: (&grayscale_src).into(),
                                 dst: &mut dst,
                             })?;
                             black_box(&dst);
@@ -2338,8 +2390,8 @@ fn run_motion_matrix(
                         |action| match action {
                             BenchAction::Run => {
                                 op.apply(AbsoluteDifferenceArgs {
-                                    prev: &prev,
-                                    current: &current,
+                                    prev: (&prev).into(),
+                                    current: (&current).into(),
                                     dst: &mut dst,
                                 })?;
                                 black_box(dst.as_frame());
@@ -2371,8 +2423,8 @@ fn run_motion_matrix(
                         |action| match action {
                             BenchAction::Run => {
                                 op.apply(FrameDifferenceArgs {
-                                    prev: &prev,
-                                    current: &current,
+                                    prev: (&prev).into(),
+                                    current: (&current).into(),
                                     dst: &mut dst,
                                 })?;
                                 black_box(dst.as_frame());
@@ -2403,8 +2455,8 @@ fn run_motion_matrix(
                         |action| match action {
                             BenchAction::Run => {
                                 op.apply(FrameDifferenceArgs {
-                                    prev: &prev,
-                                    current: &current,
+                                    prev: (&prev).into(),
+                                    current: (&current).into(),
                                     dst: &mut dst,
                                 })?;
                                 black_box(dst.as_frame());
@@ -2471,7 +2523,7 @@ fn run_motion_matrix(
                                     )
                                 })?;
                                 model.apply(RunningAverageBackgroundArgs {
-                                    frame: &current,
+                                    frame: (&current).into(),
                                     dst: output,
                                 })?;
                                 black_box(&*model);
@@ -2481,7 +2533,7 @@ fn run_motion_matrix(
                             InPlaceBenchAction::Checksum => {
                                 reset_running_average_bank(&prev, &mut models, &mut outputs, 1)?;
                                 models[0].apply(RunningAverageBackgroundArgs {
-                                    frame: &current,
+                                    frame: (&current).into(),
                                     dst: &mut outputs[0],
                                 })?;
                                 black_box(&models[0]);
@@ -2539,7 +2591,7 @@ fn run_motion_matrix(
                                     )
                                 })?;
                                 model.apply(RunningVarianceBackgroundArgs {
-                                    frame: &current,
+                                    frame: (&current).into(),
                                     dst: output,
                                 })?;
                                 black_box(&*model);
@@ -2549,7 +2601,7 @@ fn run_motion_matrix(
                             InPlaceBenchAction::Checksum => {
                                 reset_running_variance_bank(&prev, &mut models, &mut outputs, 1)?;
                                 models[0].apply(RunningVarianceBackgroundArgs {
-                                    frame: &current,
+                                    frame: (&current).into(),
                                     dst: &mut outputs[0],
                                 })?;
                                 black_box(&models[0]);
@@ -2818,7 +2870,7 @@ fn run_color_mask_matrix(
                 |action| match action {
                     BenchAction::Run => {
                         op.apply(ColorMaskArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })?;
                         black_box(dst.as_frame());
@@ -3188,7 +3240,7 @@ fn run_channel_swap_matrix(
                 |action| match action {
                     BenchAction::Run => {
                         op.apply(ColorConvertArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })?;
                         black_box(&dst);
@@ -3750,17 +3802,21 @@ fn binary_mask_from_luma(format: FormatSpec, luma: &GrayImage) -> BenchResult<Ma
 
 fn copy_first_plane_storage(src: &FrameLease, dst: &mut FrameLease) -> BenchResult<()> {
     let source = src
-        .planes()
-        .pop()
+        .read()
+        .ok_or_else(|| invalid_input("source frame is not readable"))?;
+    let source_plane = source
+        .plane(0)
         .ok_or_else(|| invalid_input("source frame has no first plane"))?;
     let mut destination = dst
-        .planes_mut()
-        .pop()
+        .write()
+        .ok_or_else(|| invalid_input("destination frame is not writable"))?;
+    let destination_plane = destination
+        .plane(0)
         .ok_or_else(|| invalid_input("destination frame has no first plane"))?;
-    if source.data().len() != destination.data().len() {
+    if source_plane.data.len() != destination_plane.data.len() {
         return Err(invalid_input("frame storage lengths differ").into());
     }
-    destination.data().copy_from_slice(source.data());
+    destination_plane.data.copy_from_slice(source_plane.data);
     Ok(())
 }
 
@@ -3921,7 +3977,7 @@ fn reset_running_average_bank(
     for (model, output) in models[..count].iter_mut().zip(&mut outputs[..count]) {
         model.reset();
         model.apply(RunningAverageBackgroundArgs {
-            frame: initial_frame,
+            frame: initial_frame.into(),
             dst: output,
         })?;
     }
@@ -3940,7 +3996,7 @@ fn reset_running_variance_bank(
     for (model, output) in models[..count].iter_mut().zip(&mut outputs[..count]) {
         model.reset();
         model.apply(RunningVarianceBackgroundArgs {
-            frame: initial_frame,
+            frame: initial_frame.into(),
             dst: output,
         })?;
     }

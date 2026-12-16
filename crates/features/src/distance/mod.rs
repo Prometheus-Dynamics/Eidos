@@ -12,12 +12,74 @@ use eidos_core::CvBackendKind;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(feature = "simd")]
 mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
+
+/// The two nearest four-word rows of `train` to `query` on the route's vector
+/// backend, with the backend that counted; `None` where the route has none
+/// (the caller then counts every distance).
+pub(crate) fn top2_words4(
+    route: Route,
+    query: &[u64],
+    train: &[u64],
+) -> Option<([(u32, u32); 2], CvBackendKind)> {
+    match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::top2_words4(query, train),
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        Route::Neon => Some((neon::top2_words4(query, train), CvBackendKind::Neon)),
+        // Zbb's scalar `cpop` (eidos labels have no Zbb tier).
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::top2_words4(query, train).map(|t| (t, CvBackendKind::Rvv)),
+        #[allow(unreachable_patterns)]
+        _ => {
+            let _ = (query, train);
+            None
+        }
+    }
+}
+
+/// The single nearest four-word row of `train` to `query`, returning
+/// `((distance, row), backend)`, or `None` when the route has no fused kernel
+/// (falls back to `hamming_to_all` + `first_min`).
+pub(crate) fn top1_words4(
+    route: Route,
+    query: &[u64],
+    train: &[u64],
+) -> Option<((u32, u32), CvBackendKind)> {
+    match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::top1_words4(query, train),
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        Route::Neon => Some((neon::top1_words4(query, train), CvBackendKind::Neon)),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::top2_words4(query, train).map(|t| (t[0], CvBackendKind::Rvv)),
+        Route::Scalar => {
+            let q: [u64; 4] = query.try_into().ok()?;
+            let mut best = (u32::MAX, u32::MAX);
+            for (row, t) in train.chunks_exact(4).enumerate() {
+                let d = popcount4([q[0] ^ t[0], q[1] ^ t[1], q[2] ^ t[2], q[3] ^ t[3]]);
+                if d < best.0 {
+                    best = (d, row as u32);
+                }
+            }
+            Some((best, CvBackendKind::Scalar))
+        }
+        #[allow(unreachable_patterns)]
+        _ => {
+            let _ = (query, train);
+            None
+        }
+    }
+}
 
 /// Hamming distances from `query` (`words` 64-bit words) to every row of
 /// `train` into `out` (one per row). Returns the backend that counted.
@@ -35,10 +97,17 @@ pub(crate) fn hamming_to_all(
             simd::hamming_to_all(query, train, out),
             route::portable_simd_backend(),
         ),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => (rvv::hamming_to_all(query, train, out), CvBackendKind::Rvv),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::hamming_to_all(query, train, out),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (neon::hamming_to_all(query, train, out), CvBackendKind::Neon),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => (
+            armv7::hamming_to_all(query, train, out),
+            CvBackendKind::NeonArmv7,
+        ),
     };
     if words == 4 {
         let q: [u64; 4] = query.try_into().expect("4 words");
@@ -109,10 +178,22 @@ pub(crate) fn l2_to_all(
             simd::l2_to_all(query, train, out),
             route::portable_simd_backend(),
         ),
+        // L2 on rvv: the portable kernel (its partial order is the scalar
+        // one; an RVV form is a later port).
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => (
+            simd::l2_to_all(query, train, out),
+            route::portable_simd_backend(),
+        ),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::l2_to_all(query, train, out),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (neon::l2_to_all(query, train, out), CvBackendKind::Neon),
+        // L2 keeps the route this build had before the ARMv7 one: ARMv7
+        // NEON's f32 lanes flush denormals to zero, where the scalar sum
+        // keeps them.
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => return l2_to_all(query, train, out, Route::armv7_fallback()),
     };
     for (row, distance) in out.iter_mut().enumerate().skip(done) {
         *distance = l2_squared_scalar(query, &train[row * dims..(row + 1) * dims]).sqrt();

@@ -4,22 +4,30 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Feature detectors, binary descriptors and descriptor matching for Eidos."
 
 [dependencies]
 eidos-core.workspace = true
 eidos-frame.workspace = true
+rayon = { workspace = true, optional = true }
 wide = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 
 [features]
 default = ["std"]
 std = ["eidos-core/std", "eidos-frame/std"]
+rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
 metrics = ["eidos-core/metrics"]
 simd = ["dep:wide", "eidos-frame/simd"]
 neon = ["eidos-frame/neon"]
+rvv = ["simd", "eidos-frame/rvv"]
 x86 = ["eidos-frame/x86"]
+backend-test-override = ["eidos-frame/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

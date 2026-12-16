@@ -184,7 +184,7 @@ fn color_box_gaussian_median_match_opencv() {
         let config = BlurConfig { radius, border };
         let mut dst = color_dst_like(&src, FixtureFormat::Rgb3, 3);
         let args = ColorFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         };
         match label {
@@ -209,7 +209,7 @@ fn color_bilateral_matches_opencv() {
         spatial_support: BilateralSpatialSupport::Disc,
     })
     .apply_color(ColorFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("colour bilateral");
@@ -258,7 +258,7 @@ fn color_output_equals_luma_filter_per_channel() {
                 for kind in ["box", "gaussian", "median"] {
                     let mut dst = color_dst_like(&src, format, 1);
                     let args = ColorFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     };
                     let mut run_luma: LumaRun = match kind {
@@ -266,22 +266,33 @@ fn color_output_equals_luma_filter_per_channel() {
                             BoxBlur::new(config).apply_color(args).expect("box");
                             let mut op = BoxBlur::new(config);
                             Box::new(move |src, dst| {
-                                op.apply(FrameToFrameArgs { src, dst }).expect("box luma")
+                                op.apply(FrameToFrameArgs {
+                                    src: src.into(),
+                                    dst,
+                                })
+                                .expect("box luma")
                             })
                         }
                         "gaussian" => {
                             GaussianBlur::new(config).apply_color(args).expect("gauss");
                             let mut op = GaussianBlur::new(config);
                             Box::new(move |src, dst| {
-                                op.apply(FrameToFrameArgs { src, dst }).expect("gauss luma")
+                                op.apply(FrameToFrameArgs {
+                                    src: src.into(),
+                                    dst,
+                                })
+                                .expect("gauss luma")
                             })
                         }
                         _ => {
                             MedianBlur::new(config).apply_color(args).expect("median");
                             let mut op = MedianBlur::new(config);
                             Box::new(move |src, dst| {
-                                op.apply(FrameToFrameArgs { src, dst })
-                                    .expect("median luma")
+                                op.apply(FrameToFrameArgs {
+                                    src: src.into(),
+                                    dst,
+                                })
+                                .expect("median luma")
                             })
                         }
                     };
@@ -312,13 +323,13 @@ fn color_filters_reuse_planes_and_reject_mismatched_formats() {
     });
     let mut first = color_dst_like(&src, FixtureFormat::Rgb3, 0);
     blur.apply_color(ColorFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut first,
     })
     .expect("first");
     let mut second = color_dst_like(&src, FixtureFormat::Rgb3, 0);
     blur.apply_color(ColorFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut second,
     })
     .expect("second");
@@ -327,7 +338,7 @@ fn color_filters_reuse_planes_and_reject_mismatched_formats() {
     let mut bgr = color_dst_like(&src, FixtureFormat::Bgr3, 0);
     assert!(matches!(
         blur.apply_color(ColorFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut bgr,
         }),
         Err(EidosError::UnsupportedFormat { .. })
@@ -336,7 +347,7 @@ fn color_filters_reuse_planes_and_reject_mismatched_formats() {
     let mut grey_dst = luma_src(WIDTH, HEIGHT, 0, &[0; (WIDTH * HEIGHT) as usize]);
     assert!(matches!(
         blur.apply_color(ColorFrameArgs {
-            src: &grey,
+            src: (&grey).into(),
             dst: &mut grey_dst,
         }),
         Err(EidosError::UnsupportedFormat { .. })
@@ -356,7 +367,7 @@ fn color_bilateral_rgba_weighs_by_colour_and_averages_alpha() {
         spatial_support: BilateralSpatialSupport::Square,
     })
     .apply_color(ColorFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("rgba bilateral");

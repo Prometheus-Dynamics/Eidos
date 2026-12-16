@@ -5,9 +5,11 @@ use crate::{
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
-    CvRun, EidosError, FourCc, MotionMask,
+    CvRun, EidosError, FourCc, FrameLeaseCompat as _, MotionMask,
 };
 use eidos_mask::{Component, Components};
+
+mod runs;
 
 use crate::types::MotionRun;
 use crate::validation::validate_motion_dst;
@@ -20,23 +22,23 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
     let total_pixels = width.saturating_mul(height);
     let mut active_pixels = 0usize;
     let mut energy_sum = 0u64;
-    let mut weighted_x = 0f64;
-    let mut weighted_y = 0f64;
+    let mut weighted_x = 0u64;
+    let mut weighted_y = 0u64;
     let mut bounds: Option<MotionBounds> = None;
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "motion energy row is outside mask data",
         })?;
+        let mut row_energy = 0u64;
         for (x, &value) in row.data().iter().enumerate().take(width) {
             if value == 0 {
                 continue;
             }
             let energy = u64::from(value);
             active_pixels += 1;
-            energy_sum += energy;
-            weighted_x += x as f64 * energy as f64;
-            weighted_y += y as f64 * energy as f64;
+            row_energy += energy;
+            weighted_x += x as u64 * energy;
             bounds = Some(match bounds {
                 Some(bounds) => MotionBounds {
                     min_x: bounds.min_x.min(x),
@@ -52,6 +54,8 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
                 },
             });
         }
+        energy_sum += row_energy;
+        weighted_y += y as u64 * row_energy;
     }
 
     let active_fraction = if total_pixels == 0 {
@@ -68,8 +72,8 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
         None
     } else {
         Some((
-            (weighted_x / energy_sum as f64) as f32,
-            (weighted_y / energy_sum as f64) as f32,
+            (weighted_x as f64 / energy_sum as f64) as f32,
+            (weighted_y as f64 / energy_sum as f64) as f32,
         ))
     };
 
@@ -144,13 +148,30 @@ const MOTION_REGION_PATHS: &[CvPathDeclaration] = &CvPathDeclaration::native_for
     0,
 );
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub fn motion_regions_into(
     mask: &MotionMask,
     output: &mut Components,
     workspace: &mut MotionRegionWorkspace,
 ) -> EidosResult<()> {
     validate_motion_dst(mask)?;
-    let rows = mask.as_frame().visible_rows(0)?;
+    // The read bracket stays open here, around the scan; the scan holds only
+    // the rows' `Copy` view, so the bracket's guard (dropped on every return)
+    // is not live in the scan's loops.
+    let guard = mask.as_frame().visible_rows(0)?;
+    motion_regions_rows(guard.slice(), output, workspace)
+}
+
+/// [`motion_regions_into`] over the mask's rows.
+#[inline(never)]
+#[allow(clippy::unnecessary_lazy_evaluations)]
+fn motion_regions_rows(
+    rows: eidos_core::RowSlice<'_>,
+    output: &mut Components,
+    workspace: &mut MotionRegionWorkspace,
+) -> EidosResult<()> {
     let width = rows.row_bytes();
     let height = rows.len();
     output.items.clear();
@@ -158,24 +179,14 @@ pub fn motion_regions_into(
     workspace.parents.push(0);
     let mut next_label = 1usize;
     for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "motion region row is outside mask data",
-        })?;
+        let row = rows
+            .row(y)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "motion region row is outside mask data",
+            })?;
         workspace.current_row.clear();
-        let data = row.data();
-        let mut x = 0usize;
-        while x < width {
-            while x < width && data[x] == 0 {
-                x += 1;
-            }
-            if x == width {
-                break;
-            }
-            let start_x = x;
-            while x < width && data[x] != 0 {
-                x += 1;
-            }
-            let end_x = x - 1;
+        let data = &row.data()[..width];
+        runs::for_each_run(data, |start_x, end_x| {
             let label = next_label;
             next_label = next_label.saturating_add(1);
             let run = MotionRun {
@@ -192,7 +203,7 @@ pub fn motion_regions_into(
             }
             workspace.current_row.push(run);
             workspace.runs.push(run);
-        }
+        });
         core::mem::swap(&mut workspace.prev_row, &mut workspace.current_row);
     }
 
@@ -217,13 +228,11 @@ pub fn motion_regions_into(
         } else {
             workspace.root_to_component[root]
         };
-        let component =
-            output
-                .items
-                .get_mut(component_index)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "motion region component index is outside component table",
-                })?;
+        let component = output.items.get_mut(component_index).ok_or_else(|| {
+            EidosError::InvalidFrameDescriptor {
+                reason: "motion region component index is outside component table",
+            }
+        })?;
         let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1) as u32;
         component.area = component.area.saturating_add(run_area);
         component.min_x = component.min_x.min(run.start_x as u32);

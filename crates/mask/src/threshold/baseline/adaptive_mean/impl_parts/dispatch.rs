@@ -185,7 +185,7 @@ pub(crate) fn adaptive_mean_threshold_compact_runs(
         dst.reserve_runs(src.width().saturating_mul(src.len()).saturating_div(32));
         let buffer = scratch.named_bytes(
             "adaptive-mean-run-window",
-            window_threshold_runs_buffer_len(src),
+            window_threshold_runs_buffer_len(&src),
         );
         box_threshold_compact_runs(rule, config.radius, src, dst, buffer, diagnostics)?;
         dst.finish_rows();
@@ -284,7 +284,7 @@ pub(crate) enum SlicedRunsRoute {
 
 impl SlicedRunsRoute {
     /// The route for `src`, mirroring [`adaptive_mean_threshold_compact_runs`].
-    pub(crate) fn select(config: AdaptiveThresholdConfig, polarity: ThresholdPolarity, src: eidos_frame::LumaRows<'_>) -> Self {
+    pub(crate) fn select(config: AdaptiveThresholdConfig, polarity: ThresholdPolarity, src: &eidos_frame::LumaRows<'_>) -> Self {
         let rule = MeanRule {
             offset: config.offset,
             polarity,
@@ -343,7 +343,7 @@ pub(crate) fn adaptive_mean_threshold_compact_runs_advance(
                 offset: config.offset,
                 polarity,
             };
-            let len = window_threshold_runs_buffer_len(src);
+            let len = window_threshold_runs_buffer_len(&src);
             if window.len() < len {
                 window.resize(len, 0);
             }
@@ -591,7 +591,7 @@ pub(crate) fn adaptive_mean_threshold_rows_range(
         && vector_backend
         && box_threshold_supported(rule, radius)
     {
-        let buffer = scratch.named_bytes("adaptive-mean-column-planes", window_threshold_buffer_len(src));
+        let buffer = scratch.named_bytes("adaptive-mean-column-planes", window_threshold_buffer_len(&src));
         return box_threshold_rows(rule, radius, src, dst, row_start..row_end, buffer);
     }
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
@@ -836,7 +836,7 @@ pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let threshold_start = eidos_core::time::Instant::now();
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         {
             adaptive_mean_radius3_threshold_luma_row_runs_u16::<STRIDE>(
                 src_row.data(),
@@ -850,7 +850,7 @@ pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
                 &mut dst.runs,
             );
         }
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))))]
         {
             adaptive_mean_radius3_threshold_luma_row_runs_u16::<STRIDE>(
                 src_row.data(),

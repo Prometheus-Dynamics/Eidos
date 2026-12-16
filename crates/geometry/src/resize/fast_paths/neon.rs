@@ -1,25 +1,41 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use core::arch::aarch64::{
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon as neon_arch;
+use neon_arch::{
     uint8x16x2_t, uint8x16x3_t, uint32x4x2_t, vaddq_u16, vcombine_u8, vdupq_n_u16, vget_high_u8,
     vget_low_u8, vld2q_u8, vld2q_u32, vld3q_u8, vmovl_u8, vshrn_n_u16, vst1q_u8, vst1q_u32,
     vst3q_u8, vuzp1q_u8,
 };
 
 pub(super) fn resize_nearest_half_row_u8(src: &[u8], dst: &mut [u8]) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     unsafe { resize_nearest_half_row_u8_neon(src, dst) }
 }
 
 pub(super) fn resize_nearest_half_row_packed4(src: &[u8], dst: &mut [u8]) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     unsafe { resize_nearest_half_row_packed4_neon(src, dst) }
 }
 
 pub(super) fn resize_nearest_half_row_rgb3(src: &[u8], dst: &mut [u8]) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     unsafe { resize_nearest_half_row_rgb3_neon(src, dst) }
 }
 
 pub(super) fn resize_area_half_row_u8(row0: &[u8], row1: &[u8], dst: &mut [u8]) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     unsafe { resize_area_half_row_u8_neon(row0, row1, dst) }
 }
 
@@ -57,8 +73,8 @@ unsafe fn resize_area_half_row_u8_neon(row0: &[u8], row1: &[u8], dst: &mut [u8])
             ),
         );
         let out = vcombine_u8(
-            vshrn_n_u16(vaddq_u16(lo, round), 2),
-            vshrn_n_u16(vaddq_u16(hi, round), 2),
+            vshrn_n_u16::<2>(vaddq_u16(lo, round)),
+            vshrn_n_u16::<2>(vaddq_u16(hi, round)),
         );
         vst1q_u8(dst.as_mut_ptr().add(x), out);
         x += 16;

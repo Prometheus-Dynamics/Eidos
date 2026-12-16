@@ -10,6 +10,10 @@ use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::validate_writable;
 use eidos_frame::worker_scratch::WorkerScratchPool;
 mod kernel;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 
 use eidos_core::time::Instant;
 use kernel::*;
@@ -158,14 +162,19 @@ impl Clahe {
             )?;
             ExecutionSummary::from(report)
         } else {
-            let mut planes = args.frame.as_frame_mut().planes_mut();
-            let Some(mut plane) = planes.pop() else {
+            let mutability = args.frame.as_frame().mutability();
+            let mut write = args
+                .frame
+                .as_frame_mut()
+                .write()
+                .ok_or(EidosError::FrameNotWritable { mutability })?;
+            let Some(plane) = write.plane(0) else {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "CLAHE frame has no luma plane",
                 });
             };
-            let stride = plane.stride();
-            let data = plane.data();
+            let stride = plane.stride;
+            let data = plane.data;
             for tile_y in 0..tiles_y {
                 let y0 = tile_y * tile_height;
                 clahe_band(
@@ -298,14 +307,19 @@ impl Clahe64 {
             )?;
             ExecutionSummary::from(report)
         } else {
-            let mut planes = args.frame.as_frame_mut().planes_mut();
-            let Some(mut plane) = planes.pop() else {
+            let mutability = args.frame.as_frame().mutability();
+            let mut write = args
+                .frame
+                .as_frame_mut()
+                .write()
+                .ok_or(EidosError::FrameNotWritable { mutability })?;
+            let Some(plane) = write.plane(0) else {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "CLAHE 64-bin frame has no luma plane",
                 });
             };
-            let stride = plane.stride();
-            let data = plane.data();
+            let stride = plane.stride;
+            let data = plane.data;
             for tile_y in 0..tiles_y {
                 let y0 = tile_y * tile_height;
                 clahe_64_band(
@@ -447,6 +461,10 @@ impl Default for Clahe64Scratch {
 }
 
 /// [`clahe_band`] for the 64-bin variant.
+// Out of line, so the metrics code of the op's `apply` does not share
+// its register allocation: inlined, a change in eidos-core's metrics spilled
+// a loop constant here (op-metrics head-to-head).
+#[inline(never)]
 fn clahe_64_band(
     clip_limit: u32,
     data: &mut [u8],

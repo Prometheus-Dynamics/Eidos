@@ -18,8 +18,9 @@ use eidos_core::{
 };
 use eidos_frame::{
     Gradient3x3MagnitudeMode, LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels,
-    gradient_3x3_magnitude_u8_clamp_row, luma_source, row_execution, validate_no_alias_if_required,
-    validate_same_dimensions, validate_writable,
+    gradient_3x3_magnitude_u8_clamp_row, luma_source_ref, row_execution,
+    validate_no_alias_if_required, validate_no_alias_if_required_ref, validate_same_dimensions,
+    validate_same_dimensions_ref, validate_writable,
 };
 use eidos_sampling::sample_luma;
 
@@ -77,7 +78,10 @@ mod dog;
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -85,7 +89,10 @@ pub(crate) type DogSum = i16;
 #[cfg(not(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 )))]
@@ -164,7 +171,10 @@ pub(crate) use dog::dog_work_hint;
 pub(crate) use edge_luma::{EDGE_DERIVED_DECODE_HINT, edge_3x3_vector_route_applies};
 mod gradient_output;
 mod log;
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 pub(crate) mod neon;
 mod non_max;
 mod sobel;

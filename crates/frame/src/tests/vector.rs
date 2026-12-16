@@ -77,25 +77,27 @@ fn operands(len: usize) -> (Vec<u8>, Vec<u8>) {
 
 #[test]
 fn every_backend_matches_the_scalar_reference_for_every_operation() {
-    for len in [0, 1, 15, 16, 17, 31, 32, 33, 63, 100, 65_536] {
-        let (lhs, rhs) = operands(len);
-        let expected: Vec<Vec<u8>> = (0..OPS)
-            .map(|op| {
-                lhs.iter()
-                    .zip(&rhs)
-                    .map(|(&a, &b)| reference(a, b)[op])
-                    .collect()
-            })
-            .collect();
-        for (backend, results) in for_each_backend(|| Job {
-            lhs: lhs.clone(),
-            rhs: rhs.clone(),
-        }) {
-            for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
-                assert_eq!(got, want, "backend {backend:?}, op {op}, len {len}");
+    crate::accel::conform_scalar(&["eidos.frame.vector_layer"], || {
+        for len in [0, 1, 15, 16, 17, 31, 32, 33, 63, 100, 65_536] {
+            let (lhs, rhs) = operands(len);
+            let expected: Vec<Vec<u8>> = (0..OPS)
+                .map(|op| {
+                    lhs.iter()
+                        .zip(&rhs)
+                        .map(|(&a, &b)| reference(a, b)[op])
+                        .collect()
+                })
+                .collect();
+            for (backend, results) in for_each_backend(|| Job {
+                lhs: lhs.clone(),
+                rhs: rhs.clone(),
+            }) {
+                for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
+                    assert_eq!(got, want, "backend {backend:?}, op {op}, len {len}");
+                }
             }
         }
-    }
+    });
 }
 
 #[test]
@@ -123,12 +125,40 @@ fn dispatch_reports_the_backend_that_ran() {
         ));
     } else if cfg!(all(feature = "neon", target_arch = "aarch64")) {
         assert_eq!(backend, CvBackendKind::Neon);
+    } else if armv7_neon() {
+        assert_eq!(backend, CvBackendKind::NeonArmv7);
+    } else if rvv_lanes() {
+        assert_eq!(backend, CvBackendKind::Rvv);
     } else if cfg!(feature = "simd") {
         assert_eq!(backend, CvBackendKind::PortableSimd);
     } else {
         assert_eq!(backend, CvBackendKind::ScalarSpecialized);
     }
     assert_eq!(AllOps(9).apply(Lane1(3), Lane1(10)), Lane1(7));
+}
+
+/// Whether this build and core run the armv7 NEON lanes.
+fn armv7_neon() -> bool {
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    {
+        crate::armv7::available()
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+/// Whether this build and core run the RVV lanes.
+fn rvv_lanes() -> bool {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        crate::rvv::available()
+    }
+    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    {
+        false
+    }
 }
 
 use crate::vector::{I16x, I32x};
@@ -638,6 +668,126 @@ fn every_backend_matches_the_scalar_reference_for_f32_lanes() {
     }) {
         for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
             assert_eq!(got, want, "backend {backend:?}, f32 op {op}");
+        }
+    }
+}
+
+use crate::vector::{F64Of, F64x};
+
+const F64_OPS: usize = 6;
+
+/// Scalar reference for every `F64x` operation, as bit patterns; the last
+/// row narrows to `f32` (stored widened back so every row is `u64`).
+fn f64_reference(a: f64, b: f64) -> [u64; F64_OPS] {
+    [
+        (a + b).to_bits(),
+        (a - b).to_bits(),
+        (a * b).to_bits(),
+        (a / b).to_bits(),
+        (a * 3.0 + b).to_bits(),
+        u64::from(((a / b) as f32).to_bits()),
+    ]
+}
+
+struct F64Job {
+    lhs: Vec<f64>,
+    rhs: Vec<f64>,
+}
+
+impl F64Job {
+    #[inline(always)]
+    fn op<F: F64x>(op: usize, a: F, b: F) -> [u64; 4] {
+        let mut out = [0u64; 4];
+        if op == 5 {
+            let mut narrow = [0f32; 4];
+            a.div(b).store_f32(&mut narrow);
+            for (out, value) in out.iter_mut().zip(narrow) {
+                *out = u64::from(value.to_bits());
+            }
+            return out;
+        }
+        let value = match op {
+            0 => a.add(b),
+            1 => a.sub(b),
+            2 => a.mul(b),
+            3 => a.div(b),
+            _ => a.mul(F::splat(3.0)).add(b),
+        };
+        let mut wide = [0f64; 4];
+        value.store(&mut wide);
+        for (out, value) in out.iter_mut().zip(wide) {
+            *out = value.to_bits();
+        }
+        out
+    }
+}
+
+impl U8Kernel for F64Job {
+    type Output = Vec<Vec<u64>>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = F64Of::<V>::LANES;
+        let mut results = Vec::new();
+        for op in 0..F64_OPS {
+            let mut row = Vec::new();
+            for (a, b) in self
+                .lhs
+                .chunks_exact(lanes)
+                .zip(self.rhs.chunks_exact(lanes))
+            {
+                let bits = F64Job::op(op, F64Of::<V>::load(a), F64Of::<V>::load(b));
+                row.extend_from_slice(&bits[..lanes]);
+            }
+            results.push(row);
+        }
+        results
+    }
+}
+
+/// `f64` lanes are IEEE binary64 and never fused on every backend, and
+/// `store_f32` narrows like `as f32`: ties to even, subnormals, overflow to
+/// infinity and signed zeros included.
+#[test]
+fn every_backend_matches_the_scalar_reference_for_f64_lanes() {
+    let len = 96;
+    let lhs: Vec<f64> = (0..len)
+        .map(|i| match i % 8 {
+            0 => (i as f64) * 1.75 - 60.0,
+            1 => -(i as f64) / 3.0,
+            2 => 1.0 + f64::EPSILON * i as f64,
+            3 => (i as f64).sqrt() * 1e300,
+            4 => -0.0,
+            5 => 1e-40 * i as f64,
+            6 => 1.0 + 2f64.powi(-24) * (1 + i % 3) as f64,
+            _ => core::f64::consts::PI * i as f64,
+        })
+        .collect();
+    let rhs: Vec<f64> = (0..len)
+        .map(|i| match i % 8 {
+            0 => (i as f64) * -0.5 + 3.0,
+            1 => -(i as f64) / 3.0 - 1.0,
+            2 => 3.0,
+            3 => 1e-10,
+            4 => -2.0,
+            5 => 1.0,
+            6 => 1.0,
+            _ => -7.0,
+        })
+        .collect();
+    let expected: Vec<Vec<u64>> = (0..F64_OPS)
+        .map(|op| {
+            lhs.iter()
+                .zip(&rhs)
+                .map(|(&a, &b)| f64_reference(a, b)[op])
+                .collect()
+        })
+        .collect();
+    for (backend, results) in for_each_backend(|| F64Job {
+        lhs: lhs.clone(),
+        rhs: rhs.clone(),
+    }) {
+        for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
+            assert_eq!(got, want, "backend {backend:?}, f64 op {op}");
         }
     }
 }
@@ -1414,6 +1564,108 @@ fn gather_pairs_rejects_data_without_a_window() {
     assert!(dispatched.is_err());
 }
 
+struct Le32Job {
+    data: Vec<u8>,
+    offsets: Vec<i32>,
+}
+
+impl U8Kernel for Le32Job {
+    type Output = Vec<i32>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = <I32Of<V> as I32x>::LANES;
+        let mut out = vec![0i32; self.offsets.len()];
+        let mut i = 0;
+        while i + lanes <= self.offsets.len() {
+            let off = I32Of::<V>::load(&self.offsets[i..]);
+            I32Of::<V>::gather_le32(&self.data, off).store(&mut out[i..]);
+            i += lanes;
+        }
+        out
+    }
+}
+
+#[test]
+fn every_backend_matches_scalar_for_gather_le32() {
+    for len in [4usize, 5, 7, 8, 17, 64] {
+        let data: Vec<u8> = (0..len).map(|i| (i * 37 + 13) as u8).collect();
+        let last = (len - 4) as u32;
+        let offsets = vec![
+            0,
+            1,
+            2,
+            last as i32,
+            len as i32,
+            len as i32 + 100,
+            -1,
+            i32::MIN,
+        ];
+        let want: Vec<i32> = offsets
+            .iter()
+            .map(|&off| {
+                let start = (off as u32).min(last) as usize;
+                i32::from_le_bytes(data[start..start + 4].try_into().unwrap())
+            })
+            .collect();
+        for (backend, got) in each_backend_and_lane1(|| Le32Job {
+            data: data.clone(),
+            offsets: offsets.clone(),
+        }) {
+            assert_eq!(got, want, "gather_le32 backend {backend:?}, len {len}");
+        }
+    }
+    let panicked = std::panic::catch_unwind(|| {
+        dispatch(Le32Job {
+            data: vec![1; 3],
+            offsets: vec![0; 8],
+        })
+    });
+    assert!(panicked.is_err());
+}
+
+struct StoreU8ClampedJob(Vec<i32>);
+
+impl U8Kernel for StoreU8ClampedJob {
+    type Output = Vec<u8>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = <I32Of<V> as I32x>::LANES;
+        let mut out = vec![0u8; self.0.len()];
+        let mut i = 0;
+        while i + lanes <= self.0.len() {
+            I32Of::<V>::load(&self.0[i..]).store_u8_clamped(&mut out[i..i + lanes]);
+            i += lanes;
+        }
+        out
+    }
+}
+
+#[test]
+fn every_backend_matches_scalar_for_store_u8_clamped() {
+    let inputs = vec![
+        i32::MIN,
+        -65_536,
+        -1,
+        0,
+        1,
+        127,
+        128,
+        255,
+        256,
+        65_535,
+        65_536,
+        i32::MAX,
+        42,
+        -42,
+        254,
+        300,
+    ];
+    let want: Vec<u8> = inputs.iter().map(|&v| v.clamp(0, 255) as u8).collect();
+    for (backend, got) in each_backend_and_lane1(|| StoreU8ClampedJob(inputs.clone())) {
+        assert_eq!(got, want, "store_u8_clamped backend {backend:?}");
+    }
+}
+
 #[test]
 fn gathers_reject_indices_outside_the_table() {
     for bad in [-1, 300, i32::MIN] {
@@ -1815,4 +2067,142 @@ fn every_backend_shifts_register_pairs_by_whole_lanes() {
 #[should_panic(expected = "concat shift past the register")]
 fn concat_shift_rejects_shifts_past_the_register() {
     let _ = Lane1::concat_shift::<2>(Lane1(1), Lane1(2));
+}
+
+#[test]
+fn every_backend_popcounts_packs_masks_and_stores_u16() {
+    struct PackPopJob {
+        bytes: Vec<u8>,
+        masks: [Vec<u8>; 8],
+    }
+    impl U8Kernel for PackPopJob {
+        type Output = (Vec<u8>, Vec<u8>, Vec<u16>);
+        #[inline(always)]
+        fn run<V: U8x>(self) -> Self::Output {
+            let lanes = V::LANES;
+            let len = self.bytes.len();
+            let mut pop = vec![0u8; len];
+            let mut packed = vec![0u8; len];
+            let mut wide = vec![0u16; len];
+            let mut i = 0;
+            while i + lanes <= len {
+                let v = V::load(&self.bytes[i..]);
+                v.popcount().store(&mut pop[i..]);
+                let m = core::array::from_fn(|k| V::load(&self.masks[k][i..]));
+                let p = V::pack_mask_bits(m);
+                p.store(&mut packed[i..]);
+                v.store_u16(&mut wide[i..]);
+                i += lanes;
+            }
+            (pop, packed, wide)
+        }
+    }
+    let bytes: Vec<u8> = (0..256).map(|i| i as u8).collect();
+    let masks: [Vec<u8>; 8] = core::array::from_fn(|k| {
+        (0..256)
+            .map(|i| {
+                if ((i >> (7 - k)) & 1) != 0 {
+                    0xFF
+                } else {
+                    0x00
+                }
+            })
+            .collect()
+    });
+    let expected_pop: Vec<u8> = bytes.iter().map(|&b| b.count_ones() as u8).collect();
+    let expected_wide: Vec<u16> = bytes.iter().map(|&b| u16::from(b)).collect();
+    for (backend, (pop, packed, wide)) in for_each_backend(|| PackPopJob {
+        bytes: bytes.clone(),
+        masks: masks.clone(),
+    }) {
+        assert_eq!(pop, expected_pop, "popcount on {backend:?}");
+        assert_eq!(packed, bytes, "pack_mask_bits on {backend:?}");
+        assert_eq!(wide, expected_wide, "store_u16 on {backend:?}");
+    }
+}
+
+/// Every comparison above: the vector layer's check on the backend the
+/// test's process runs. Builds without a native backend have no conform test.
+#[allow(dead_code, reason = "only the native backends' conform tests call it")]
+fn vector_layer_checks() -> [fn(); 27] {
+    [
+        every_backend_matches_the_scalar_reference_for_every_operation,
+        dispatch_reports_the_backend_that_ran,
+        every_backend_matches_the_scalar_reference_through_the_integer_tower,
+        every_backend_splits_and_merges_packed_channels,
+        every_backend_matches_the_scalar_reference_for_masks_and_select,
+        every_backend_reverses_lanes,
+        every_backend_loads_and_stores_widened_lanes_in_order,
+        every_backend_matches_the_scalar_reference_for_f32_lanes,
+        every_backend_matches_the_scalar_reference_for_byte_primitives,
+        every_backend_matches_the_scalar_reference_for_16_bit_multiplies,
+        every_backend_reverses_four_byte_groups,
+        every_backend_looks_every_byte_up_in_a_256_entry_table,
+        every_backend_splits_merges_and_pairs_bytes_exactly,
+        every_backend_shifts_16_bit_lanes_logically,
+        every_backend_finds_the_first_non_zero_lane,
+        every_backend_loads_and_stores_widened_floats_in_order,
+        every_backend_fuses_mul_add_and_rounds_half_away_exactly,
+        every_backend_gathers_from_tables_of_every_length,
+        every_backend_gathers_tap_pairs_inside_the_data,
+        every_backend_casts_bytes_to_32_bit_lanes_and_back,
+        every_backend_reverses_three_byte_pixels,
+        every_backend_zips_and_unzips_four_byte_groups,
+        every_backend_transposes_byte_and_quad_tiles,
+        every_backend_transposes_tiles_between_buffers,
+        every_backend_casts_words_to_and_from_bytes,
+        every_backend_shifts_register_pairs_by_whole_lanes,
+        every_backend_popcounts_packs_masks_and_stores_u16,
+    ]
+}
+
+#[allow(dead_code, reason = "only the native backends' conform tests call it")]
+fn run_vector_layer_checks() {
+    for check in vector_layer_checks() {
+        check();
+    }
+}
+
+/// Conformance evidence for the x86 lanes (SSE2 and AVX2, each recorded when
+/// the CPU runs it), the NEON lanes (aarch64 and armv7) and the vector layer.
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[test]
+fn x86_lanes_match_the_scalar_arrays() {
+    crate::accel::conform_all(
+        &[
+            ("eidos.frame.vector_layer", daedalus_accel::Backend::X86Sse2),
+            ("eidos.frame.vector_layer", daedalus_accel::Backend::X86Avx2),
+        ],
+        run_vector_layer_checks,
+    );
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_lanes_match_the_scalar_arrays() {
+    crate::accel::conform(
+        "eidos.frame.vector_layer",
+        daedalus_accel::Backend::Neon64,
+        run_vector_layer_checks,
+    );
+}
+
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+#[test]
+fn armv7_lanes_match_the_scalar_arrays() {
+    crate::accel::conform(
+        "eidos.frame.vector_layer",
+        daedalus_accel::Backend::Neon32,
+        run_vector_layer_checks,
+    );
+}
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_lanes_match_the_scalar_arrays() {
+    crate::accel::conform(
+        "eidos.frame.vector_layer",
+        daedalus_accel::Backend::Rvv,
+        run_vector_layer_checks,
+    );
 }

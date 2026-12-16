@@ -14,6 +14,16 @@ use crate::mesh::TriangleMesh;
 /// vertices) of fewer than `min_triangles` triangles, then the vertices no
 /// triangle names. Returns the number of triangles removed.
 pub fn remove_small_components(mesh: &mut TriangleMesh, min_triangles: usize) -> usize {
+    remove_small_components_labelled(mesh, min_triangles, &mut Vec::new())
+}
+
+/// As [`remove_small_components`], and `labels` (one per vertex, when it has
+/// that many) follows the vertices that are kept.
+pub(crate) fn remove_small_components_labelled(
+    mesh: &mut TriangleMesh,
+    min_triangles: usize,
+    labels: &mut Vec<u32>,
+) -> usize {
     let vertices = mesh.positions.len();
     let mut parent: Vec<u32> = (0..vertices as u32).collect();
     for t in &mesh.triangles {
@@ -32,7 +42,10 @@ pub fn remove_small_components(mesh: &mut TriangleMesh, min_triangles: usize) ->
         .retain(|t| size[find(&mut parent, t[0]) as usize] >= min_triangles);
     let removed = before - mesh.triangles.len();
     if removed > 0 {
-        compact_vertices(mesh);
+        let kept = compact_vertices(mesh);
+        if labels.len() == vertices {
+            *labels = kept.iter().map(|&v| labels[v as usize]).collect();
+        }
     }
     removed
 }
@@ -48,7 +61,8 @@ fn find(parent: &mut [u32], mut v: u32) -> u32 {
 }
 
 /// Drops the vertices no triangle names and renumbers the rest in order.
-fn compact_vertices(mesh: &mut TriangleMesh) {
+/// Returns the old index of each kept vertex, in its new order.
+pub(crate) fn compact_vertices(mesh: &mut TriangleMesh) -> Vec<u32> {
     let mut used = vec![u32::MAX; mesh.positions.len()];
     for t in &mesh.triangles {
         for &v in t {
@@ -58,11 +72,13 @@ fn compact_vertices(mesh: &mut TriangleMesh) {
     let grey = mesh.grey.len() == mesh.positions.len();
     let normals = mesh.normals.len() == mesh.positions.len();
     let mut next = 0u32;
+    let mut kept = Vec::with_capacity(mesh.positions.len());
     for (old, slot) in used.iter_mut().enumerate() {
         if *slot == u32::MAX {
             continue;
         }
         *slot = next;
+        kept.push(old as u32);
         mesh.positions[next as usize] = mesh.positions[old];
         if normals {
             mesh.normals[next as usize] = mesh.normals[old];
@@ -84,6 +100,7 @@ fn compact_vertices(mesh: &mut TriangleMesh) {
             *v = used[*v as usize];
         }
     }
+    kept
 }
 
 #[cfg(test)]

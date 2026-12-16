@@ -662,7 +662,6 @@ def source_candidates(repo_root: Path) -> list[Path]:
     for directory in (
         repo_root / ".cargo",
         repo_root / "crates",
-        repo_root / "tools" / "fastedge-env",
     ):
         if directory.is_dir():
             candidates.update(

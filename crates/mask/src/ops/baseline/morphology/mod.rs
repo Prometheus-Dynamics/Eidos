@@ -23,6 +23,7 @@ pub(crate) fn morphology_single(
             reason: "morphology source and destination shapes differ",
         });
     }
+    drop(dst_rows);
     let height = src_rows.len();
     let width = src_rows.row_bytes();
     let row_report = eidos_frame::row_execution::for_each_visible_row_mut(
@@ -30,7 +31,7 @@ pub(crate) fn morphology_single(
         0,
         |y, dst_data| {
             for (x, dst) in dst_data.iter_mut().enumerate().take(width) {
-                *dst = morphology_value(src_rows, width, height, x, y, radius, dilate)?;
+                *dst = morphology_value(&src_rows, width, height, x, y, radius, dilate)?;
             }
             Ok(())
         },
@@ -88,6 +89,7 @@ pub(crate) fn morphology_kernel_single(
             reason: "morphology source and destination shapes differ",
         });
     }
+    drop(dst_rows);
     let height = src_rows.len();
     let width = src_rows.row_bytes();
     let row_report = eidos_frame::row_execution::for_each_visible_row_mut(
@@ -95,7 +97,7 @@ pub(crate) fn morphology_kernel_single(
         0,
         |y, dst_row| {
             for (x, dst) in dst_row.iter_mut().enumerate().take(width) {
-                *dst = morphology_kernel_value(src_rows, width, height, x, y, offsets, dilate)?;
+                *dst = morphology_kernel_value(&src_rows, width, height, x, y, offsets, dilate)?;
             }
             Ok(())
         },
@@ -106,7 +108,7 @@ pub(crate) fn morphology_kernel_single(
 }
 
 pub(crate) fn morphology_kernel_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     x: usize,
@@ -230,7 +232,7 @@ pub(crate) fn kernel_offsets_into(
 }
 
 pub(crate) fn morphology_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     x: usize,

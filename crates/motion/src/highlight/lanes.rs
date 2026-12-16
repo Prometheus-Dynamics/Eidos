@@ -158,71 +158,100 @@ mod tests {
 
     #[test]
     fn lane_highlight_matches_packed_plans_for_every_layout_blend_and_width() {
-        let layouts = [
-            PackedChannels::Rgb,
-            PackedChannels::Bgr,
-            PackedChannels::Rgba,
-            PackedChannels::Bgra,
-        ];
-        let blends = [
-            MotionHighlightBlendMode::Replace,
-            MotionHighlightBlendMode::SourceOver,
-            MotionHighlightBlendMode::Additive,
-        ];
-        let colors = [
-            HighlightColor { r: 255, g: 0, b: 7 },
-            HighlightColor {
-                r: 0,
-                g: 255,
-                b: 128,
-            },
-            HighlightColor {
-                r: 255,
-                g: 255,
-                b: 255,
-            },
-        ];
-        for channels in layouts {
-            let bpp = channels.bytes_per_pixel();
-            for width in (0..70).chain([127, 257, 1000]) {
-                let mask: Vec<u8> = (0..width)
-                    .map(|x| match (x * 7 + x / 5) % 4 {
-                        0 => 0,
-                        1 => 1,
-                        2 => 255,
-                        _ => 0,
-                    })
-                    .collect();
-                let row: Vec<u8> = (0..width * bpp)
-                    .map(|index| match index % 9 {
-                        0 => 0,
-                        1 => 255,
-                        _ => (index * 61 + width) as u8,
-                    })
-                    .collect();
-                for blend in blends {
-                    for color in colors {
-                        let mut expected = row.clone();
-                        let plan = match blend {
-                            MotionHighlightBlendMode::Replace => {
-                                eidos_frame::MaskHighlightPackedRowPlan::replace
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.motion.highlight_motion",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.motion.highlight_motion",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.motion.highlight_motion",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.motion.highlight_motion",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.motion.highlight_motion",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let layouts = [
+                    PackedChannels::Rgb,
+                    PackedChannels::Bgr,
+                    PackedChannels::Rgba,
+                    PackedChannels::Bgra,
+                ];
+                let blends = [
+                    MotionHighlightBlendMode::Replace,
+                    MotionHighlightBlendMode::SourceOver,
+                    MotionHighlightBlendMode::Additive,
+                ];
+                let colors = [
+                    HighlightColor { r: 255, g: 0, b: 7 },
+                    HighlightColor {
+                        r: 0,
+                        g: 255,
+                        b: 128,
+                    },
+                    HighlightColor {
+                        r: 255,
+                        g: 255,
+                        b: 255,
+                    },
+                ];
+                for channels in layouts {
+                    let bpp = channels.bytes_per_pixel();
+                    for width in (0..70).chain([127, 257, 1000]) {
+                        let mask: Vec<u8> = (0..width)
+                            .map(|x| match (x * 7 + x / 5) % 4 {
+                                0 => 0,
+                                1 => 1,
+                                2 => 255,
+                                _ => 0,
+                            })
+                            .collect();
+                        let row: Vec<u8> = (0..width * bpp)
+                            .map(|index| match index % 9 {
+                                0 => 0,
+                                1 => 255,
+                                _ => (index * 61 + width) as u8,
+                            })
+                            .collect();
+                        for blend in blends {
+                            for color in colors {
+                                let mut expected = row.clone();
+                                let plan = match blend {
+                                    MotionHighlightBlendMode::Replace => {
+                                        eidos_frame::MaskHighlightPackedRowPlan::replace
+                                    }
+                                    MotionHighlightBlendMode::SourceOver => {
+                                        eidos_frame::MaskHighlightPackedRowPlan::average
+                                    }
+                                    MotionHighlightBlendMode::Additive => {
+                                        eidos_frame::MaskHighlightPackedRowPlan::additive
+                                    }
+                                }(
+                                    channels, width, color.r, color.g, color.b
+                                );
+                                plan.apply(&mask, &mut expected);
+                                let mut actual = row.clone();
+                                highlight_row(channels, blend, color, width, &mask, &mut actual);
+                                assert_eq!(
+                                    actual, expected,
+                                    "{channels:?} {blend:?} width {width}"
+                                );
                             }
-                            MotionHighlightBlendMode::SourceOver => {
-                                eidos_frame::MaskHighlightPackedRowPlan::average
-                            }
-                            MotionHighlightBlendMode::Additive => {
-                                eidos_frame::MaskHighlightPackedRowPlan::additive
-                            }
-                        }(
-                            channels, width, color.r, color.g, color.b
-                        );
-                        plan.apply(&mask, &mut expected);
-                        let mut actual = row.clone();
-                        highlight_row(channels, blend, color, width, &mask, &mut actual);
-                        assert_eq!(actual, expected, "{channels:?} {blend:?} width {width}");
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 }

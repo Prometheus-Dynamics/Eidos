@@ -1,0 +1,35 @@
+#!/bin/sh
+# Refuses a push to dev or main that the landing gate has not stamped.
+#
+# Git runs this before every push from a worktree of this repository once
+# scripts/setup-workarea.sh has set `core.hooksPath scripts/hooks`. For each
+# ref pushed to refs/heads/dev or refs/heads/main it runs
+# `scripts/gate.py verify-push`: the tip (or the nearest commit under it, with
+# only docs and notes above) must carry Gate-Lanes/Gate-Tree trailers that
+# match a green gate record of the pushed tree, and that record must have
+# passed every lane the change touches. Deleting dev or main is refused too.
+# Other branches push unchecked.
+set -u
+root=$(git rev-parse --show-toplevel) || exit 1
+zero=0000000000000000000000000000000000000000
+refused=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$remote_ref" in
+        refs/heads/dev|refs/heads/main) ;;
+        *) continue ;;
+    esac
+    if [ "$local_sha" = "$zero" ]; then
+        echo "pre-push: REFUSED: deleting $remote_ref" >&2
+        refused=1
+        continue
+    fi
+    onto=$remote_sha
+    if [ "$onto" = "$zero" ]; then
+        onto=$local_sha
+    fi
+    if ! python3 "$root/scripts/gate.py" verify-push "$local_sha" --onto "$onto"; then
+        echo "pre-push: REFUSED: $local_ref -> $remote_ref is not stamped by a green gate (scripts/gate.sh, then commit with scripts/gate.sh --trailer)" >&2
+        refused=1
+    fi
+done
+exit $refused

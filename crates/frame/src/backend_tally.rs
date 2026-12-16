@@ -18,11 +18,28 @@
 
 use core::cell::RefCell;
 
-use eidos_core::sync::{Arc, AtomicU64, Ordering};
+use eidos_core::sync::{Arc, AtomicU64, AtomicUsize, Ordering};
 
 use eidos_core::CvBackendKind;
 
-const KINDS: [CvBackendKind; 9] = [
+/// Number of active [`tally_summary`] / [`TallyContext`] scopes across all
+/// cores/threads. When `0` (100% of untallied production frames), [`note`] and
+/// [`capture`] return in a single relaxed load without touching `CURRENT`'s
+/// spinlock or 64-bit atomic counters (critical on 32-bit `no_std` targets).
+static ACTIVE_TALLIES: AtomicUsize = AtomicUsize::new(0);
+
+type ActiveTallyGuard = core::mem::DropGuard<(), fn(())>;
+
+#[inline]
+fn enter_active_tally() -> ActiveTallyGuard {
+    ACTIVE_TALLIES.fetch_add(1, Ordering::Relaxed);
+    core::mem::DropGuard::new((), |_| {
+        ACTIVE_TALLIES.fetch_sub(1, Ordering::Relaxed);
+    })
+}
+
+/// Every kind, in id order (`kind as usize` indexes the counts).
+const KINDS: [CvBackendKind; 11] = [
     CvBackendKind::Unknown,
     CvBackendKind::Scalar,
     CvBackendKind::ScalarSpecialized,
@@ -32,6 +49,8 @@ const KINDS: [CvBackendKind; 9] = [
     CvBackendKind::X86Avx2,
     CvBackendKind::Neon,
     CvBackendKind::PortableSimd,
+    CvBackendKind::Rvv,
+    CvBackendKind::NeonArmv7,
 ];
 
 /// Output pixels written per backend during one operation call.
@@ -131,6 +150,7 @@ pub fn tally<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, CvBack
 
 /// [`tally`], also returning how many output pixels were noted.
 pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, TallySummary) {
+    let _active = enter_active_tally();
     let counts = fresh_counts();
     let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&counts))));
     let value = work();
@@ -148,11 +168,19 @@ pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T
 
 /// Records that `backend` wrote `pixels` output pixels, for the enclosing
 /// [`tally`] if there is one.
-#[inline]
+#[inline(always)]
 pub fn note(backend: CvBackendKind, pixels: usize) {
-    if pixels == 0 {
+    if pixels == 0 || ACTIVE_TALLIES.load(Ordering::Relaxed) == 0 {
         return;
     }
+    note_active(backend, pixels);
+}
+
+// Most image operations open a tally and note each row, so with threads this
+// is the usual path. Without them it takes a lock, and stays out of line.
+#[cfg_attr(feature = "std", inline)]
+#[cfg_attr(not(feature = "std"), cold, inline(never))]
+fn note_active(backend: CvBackendKind, pixels: usize) {
     CURRENT.with(|current| {
         if let Some(counts) = current.borrow().as_ref() {
             counts.add(backend, pixels as u64);
@@ -169,6 +197,7 @@ pub struct TallyTask<'a> {
     captured: Option<&'a Arc<Counts>>,
     local: Option<Arc<Counts>>,
     outer: Option<Arc<Counts>>,
+    _active: Option<ActiveTallyGuard>,
 }
 
 impl Drop for TallyTask<'_> {
@@ -183,7 +212,11 @@ impl Drop for TallyTask<'_> {
 }
 
 /// Captures the active tally so work run on other threads is counted.
+#[inline]
 pub fn capture() -> TallyContext {
+    if ACTIVE_TALLIES.load(Ordering::Relaxed) == 0 {
+        return TallyContext(None);
+    }
     TallyContext(CURRENT.with(|current| current.borrow().clone()))
 }
 
@@ -200,14 +233,17 @@ impl TallyContext {
                 captured: None,
                 local: None,
                 outer: None,
+                _active: None,
             };
         };
+        let active = enter_active_tally();
         let local = fresh_counts();
         let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&local))));
         TallyTask {
             captured: Some(captured),
             local: Some(local),
             outer,
+            _active: Some(active),
         }
     }
 
@@ -216,9 +252,38 @@ impl TallyContext {
         if self.0.is_none() {
             return work();
         }
+        let _active = enter_active_tally();
         let outer = CURRENT.with(|current| current.replace(self.0.clone()));
         let value = work();
         CURRENT.with(|current| *current.borrow_mut() = outer);
         value
+    }
+}
+
+/// Fails to compile when a kind is added without a slot in [`KINDS`].
+#[cfg(test)]
+const fn kind_slot(kind: CvBackendKind) -> usize {
+    match kind {
+        CvBackendKind::Unknown
+        | CvBackendKind::Scalar
+        | CvBackendKind::ScalarSpecialized
+        | CvBackendKind::X86Sse2
+        | CvBackendKind::X86Ssse3
+        | CvBackendKind::X86Sse41
+        | CvBackendKind::X86Avx2
+        | CvBackendKind::Neon
+        | CvBackendKind::PortableSimd
+        | CvBackendKind::Rvv
+        | CvBackendKind::NeonArmv7 => kind as usize,
+    }
+}
+
+#[cfg(test)]
+mod kind_table_tests {
+    #[test]
+    fn every_kind_has_its_slot() {
+        for (slot, kind) in super::KINDS.into_iter().enumerate() {
+            assert_eq!(super::kind_slot(kind), slot);
+        }
     }
 }

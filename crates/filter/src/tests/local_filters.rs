@@ -29,7 +29,10 @@ fn local_filters_cover_rank_min_max_mean_and_range_modes() {
             mode,
             border: BorderMode::Clamp,
         })
-        .apply(FrameToFrameArgs { src: &src, dst })
+        .apply(FrameToFrameArgs {
+            src: (&src).into(),
+            dst,
+        })
         .expect("local filter");
     }
 
@@ -94,7 +97,7 @@ fn local_filter_metrics_report_native_path_and_scratch() {
 
     filter
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("local filter");
@@ -131,37 +134,75 @@ fn local_filter_metrics_report_native_path_and_scratch() {
 
 #[test]
 fn local_filters_match_full_frame_clamp_oracles() {
-    let source = [
-        5, 30, 80, 120, 160, 20, 45, 90, 140, 180, 15, 60, 110, 150, 210, 35, 70, 100, 170, 220,
-    ];
-    let src = luma_src(5, 4, 2, &source);
+    crate::accel::conform_all(
+        &[
+            ("eidos.filter.filter_local", daedalus_accel::Backend::Neon32),
+            ("eidos.filter.filter_local", daedalus_accel::Backend::Rvv),
+            ("eidos.filter.filter_local", daedalus_accel::Backend::Neon64),
+            (
+                "eidos.filter.filter_local",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.filter_local",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            let source = [
+                5, 30, 80, 120, 160, 20, 45, 90, 140, 180, 15, 60, 110, 150, 210, 35, 70, 100, 170,
+                220,
+            ];
+            let src = luma_src(5, 4, 2, &source);
 
-    for mode in [
-        LocalFilterMode::Min,
-        LocalFilterMode::Max,
-        LocalFilterMode::Mean,
-        LocalFilterMode::Range,
-        LocalFilterMode::Median,
-        LocalFilterMode::Rank { rank: 75 },
-    ] {
-        let mut dst = luma_dst(5, 4, 3);
-        LocalFilter::new(LocalFilterConfig {
-            radius: 1,
-            mode,
-            border: BorderMode::Clamp,
-        })
-        .apply(FrameToFrameArgs {
-            src: &src,
-            dst: &mut dst,
-        })
-        .expect("local filter");
+            for mode in [
+                LocalFilterMode::Min,
+                LocalFilterMode::Max,
+                LocalFilterMode::Mean,
+                LocalFilterMode::Range,
+                LocalFilterMode::Median,
+                LocalFilterMode::Rank { rank: 75 },
+            ] {
+                let mut dst = luma_dst(5, 4, 3);
+                LocalFilter::new(LocalFilterConfig {
+                    radius: 1,
+                    mode,
+                    border: BorderMode::Clamp,
+                })
+                .apply(FrameToFrameArgs {
+                    src: (&src).into(),
+                    dst: &mut dst,
+                })
+                .expect("local filter");
 
-        assert_eq!(
-            visible_luma_bytes(dst.as_frame(), 5, 4),
-            local_filter_clamp_oracle(&source, 5, 4, 1, mode),
-            "mode {mode:?}"
-        );
-    }
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), 5, 4),
+                    local_filter_clamp_oracle(&source, 5, 4, 1, mode),
+                    "mode {mode:?}"
+                );
+            }
+        },
+    );
 }
 
 #[test]
@@ -185,7 +226,7 @@ fn generic_local_min_max_mean_range_stream_without_window_scratch() {
         });
         filter
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("local filter");
@@ -270,7 +311,7 @@ fn local_5x5_extrema_match_materialized_luma_oracle_for_every_supported_source()
                     .with_metrics_level(CvMetricsLevel::Summary);
                     filter
                         .apply(FrameToFrameArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })
                         .expect("local 5x5 extrema");
@@ -344,7 +385,7 @@ fn local_5x5_rolling_refill_populates_only_missing_rows_across_source_kinds() {
                 let second_dst = (y + 1 < height).then_some(second.as_mut_slice());
                 local_filter_5x5_min_max_range_row_pair(
                     mode,
-                    rows,
+                    &rows,
                     y,
                     &mut first,
                     second_dst,
@@ -376,75 +417,107 @@ fn local_5x5_rolling_refill_populates_only_missing_rows_across_source_kinds() {
 
 #[test]
 fn local_5x5_native_extrema_specializations_match_oracles_and_roll_once() {
-    use crate::blur::baseline::{Local5x5RowScratch, local_filter_5x5_native_extrema_row_pair};
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.filter_local_range_radius2",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            use crate::blur::baseline::{
+                Local5x5RowScratch, local_filter_5x5_native_extrema_row_pair,
+            };
 
-    for (format, width, height) in [
-        (FixtureFormat::R8, 17u32, 9u32),
-        (FixtureFormat::Nv12, 18, 10),
-    ] {
-        let src = FrameFixture::new(FixtureSize { width, height })
-            .format(format)
-            .stride_padding(7)
-            .pattern(FixturePattern::DeterministicNoise {
-                seed: 0x51EC_1A17 ^ width ^ height.rotate_left(5),
-                low: 0,
-                high: 255,
-            })
-            .build()
-            .expect("native specialized source");
-        let materialized = materialized_luma_bytes(&src);
-        let luma =
-            luma_source(&src, LumaPolicy::PreferNative).expect("native specialized source luma");
-        let rows = luma.rows().expect("native specialized source rows");
-        let width = width as usize;
-        let height = height as usize;
+            for (format, width, height) in [
+                (FixtureFormat::R8, 17u32, 9u32),
+                (FixtureFormat::Nv12, 18, 10),
+            ] {
+                let src = FrameFixture::new(FixtureSize { width, height })
+                    .format(format)
+                    .stride_padding(7)
+                    .pattern(FixturePattern::DeterministicNoise {
+                        seed: 0x51EC_1A17 ^ width ^ height.rotate_left(5),
+                        low: 0,
+                        high: 255,
+                    })
+                    .build()
+                    .expect("native specialized source");
+                let materialized = materialized_luma_bytes(&src);
+                let luma = luma_source(&src, LumaPolicy::PreferNative)
+                    .expect("native specialized source luma");
+                let rows = luma.rows().expect("native specialized source rows");
+                let width = width as usize;
+                let height = height as usize;
 
-        for mode in [LocalFilterMode::Min, LocalFilterMode::Max] {
-            let expected = local_filter_clamp_oracle(&materialized, width, height, 2, mode);
-            let mut scratch = Local5x5RowScratch::new(width, mode, rows.kind());
-            for y in (0..height).step_by(2) {
-                let mut first = vec![0; width];
-                let mut second = vec![0; width];
-                let second_dst = (y + 1 < height).then_some(second.as_mut_slice());
-                match mode {
-                    LocalFilterMode::Min => local_filter_5x5_native_extrema_row_pair::<false>(
-                        rows,
-                        y,
-                        &mut first,
-                        second_dst,
-                        &mut scratch,
-                    ),
-                    LocalFilterMode::Max => local_filter_5x5_native_extrema_row_pair::<true>(
-                        rows,
-                        y,
-                        &mut first,
-                        second_dst,
-                        &mut scratch,
-                    ),
-                    _ => unreachable!(),
-                }
-                .expect("native specialized row pair");
-                assert_eq!(
-                    first,
-                    expected[y * width..(y + 1) * width],
-                    "{format:?} {mode:?} first row {y}"
-                );
-                if y + 1 < height {
+                for mode in [LocalFilterMode::Min, LocalFilterMode::Max] {
+                    let expected = local_filter_clamp_oracle(&materialized, width, height, 2, mode);
+                    let mut scratch = Local5x5RowScratch::new(width, mode, rows.kind());
+                    for y in (0..height).step_by(2) {
+                        let mut first = vec![0; width];
+                        let mut second = vec![0; width];
+                        let second_dst = (y + 1 < height).then_some(second.as_mut_slice());
+                        match mode {
+                            LocalFilterMode::Min => {
+                                local_filter_5x5_native_extrema_row_pair::<false>(
+                                    &rows,
+                                    y,
+                                    &mut first,
+                                    second_dst,
+                                    &mut scratch,
+                                )
+                            }
+                            LocalFilterMode::Max => {
+                                local_filter_5x5_native_extrema_row_pair::<true>(
+                                    &rows,
+                                    y,
+                                    &mut first,
+                                    second_dst,
+                                    &mut scratch,
+                                )
+                            }
+                            _ => unreachable!(),
+                        }
+                        .expect("native specialized row pair");
+                        assert_eq!(
+                            first,
+                            expected[y * width..(y + 1) * width],
+                            "{format:?} {mode:?} first row {y}"
+                        );
+                        if y + 1 < height {
+                            assert_eq!(
+                                second,
+                                expected[(y + 1) * width..(y + 2) * width],
+                                "{format:?} {mode:?} second row {}",
+                                y + 1
+                            );
+                        }
+                    }
                     assert_eq!(
-                        second,
-                        expected[(y + 1) * width..(y + 2) * width],
-                        "{format:?} {mode:?} second row {}",
-                        y + 1
+                        scratch.horizontal_rows_populated(),
+                        height,
+                        "{format:?} {mode:?} should horizontally filter each direct-luma row once"
                     );
                 }
             }
-            assert_eq!(
-                scratch.horizontal_rows_populated(),
-                height,
-                "{format:?} {mode:?} should horizontally filter each direct-luma row once"
-            );
-        }
-    }
+        },
+    );
 }
 
 #[test]
@@ -480,7 +553,7 @@ fn local_5x5_rolling_refill_resets_for_noncontiguous_worker_bands() {
         let second_dst = (y + 1 < HEIGHT).then_some(second.as_mut_slice());
         local_filter_5x5_min_max_range_row_pair(
             LocalFilterMode::Min,
-            rows,
+            &rows,
             y,
             &mut first,
             second_dst,
@@ -542,7 +615,7 @@ fn local_5x5_extrema_metrics_report_mode_and_source_aware_scratch() {
         .with_metrics_level(CvMetricsLevel::Detailed);
         filter
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("local 5x5 metrics filter");
@@ -583,7 +656,7 @@ fn large_local_min_max_range_use_separable_clamp_path() {
         });
         filter
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("large local min/max filter");
@@ -612,7 +685,7 @@ fn local_window_filters_match_oracles_for_one_row_and_one_column() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &row_src,
+        src: (&row_src).into(),
         dst: &mut gaussian_row,
     })
     .expect("one-row gaussian blur");
@@ -628,7 +701,7 @@ fn local_window_filters_match_oracles_for_one_row_and_one_column() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &row_src,
+        src: (&row_src).into(),
         dst: &mut local_row,
     })
     .expect("one-row local range");
@@ -645,7 +718,7 @@ fn local_window_filters_match_oracles_for_one_row_and_one_column() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &column_src,
+        src: (&column_src).into(),
         dst: &mut median_column,
     })
     .expect("one-column median blur");
@@ -724,7 +797,7 @@ fn local_filter_parallel_rows_match_serial_for_formats_modes_radii_and_borders()
             serial_pool
                 .install(|| {
                     serial.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -732,7 +805,7 @@ fn local_filter_parallel_rows_match_serial_for_formats_modes_radii_and_borders()
             parallel_pool
                 .install(|| {
                     parallel.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -852,7 +925,7 @@ fn local_5x5_derived_extrema_rayon_matches_serial_and_reports_worker_scratch() {
             serial_pool
                 .install(|| {
                     serial.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -860,7 +933,7 @@ fn local_5x5_derived_extrema_rayon_matches_serial_and_reports_worker_scratch() {
             parallel_pool
                 .install(|| {
                     parallel.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -907,4 +980,79 @@ fn local_5x5_derived_extrema_rayon_matches_serial_and_reports_worker_scratch() {
 #[cfg(feature = "rayon")]
 fn expected_local_median_3x3_backend() -> CvBackendKind {
     crate::lanes::dispatched_lanes().1
+}
+
+/// A rank is a percentile. Past 100 the 3x3 Clamp route indexed outside its
+/// nine-value window (a panic from rank 107) and the other routes read a
+/// different order statistic each; every route now refuses it.
+#[test]
+fn local_filter_rejects_a_rank_above_100_on_every_route() {
+    let (width, height) = (12u32, 9u32);
+    for format in [FixtureFormat::R8, FixtureFormat::Yuyv, FixtureFormat::Rgb3] {
+        let src = FrameFixture::new(FixtureSize { width, height })
+            .format(format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x0107,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("src");
+        for radius in [0u32, 1, 2, 3, 7] {
+            for border in [
+                BorderMode::Clamp,
+                BorderMode::Constant(3),
+                BorderMode::Reflect101,
+                BorderMode::Transparent,
+            ] {
+                for rank in [101u8, 106, 107, 200, 255] {
+                    let mut dst = luma_dst(width, height, 1);
+                    let result = LocalFilter::new(LocalFilterConfig {
+                        radius,
+                        mode: LocalFilterMode::Rank { rank },
+                        border,
+                    })
+                    .apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    });
+                    assert!(
+                        matches!(result, Err(EidosError::OperationFailed { .. })),
+                        "{format:?} radius {radius} {border:?} rank {rank}: {result:?}"
+                    );
+                }
+                let mut top = luma_dst(width, height, 1);
+                let mut max = luma_dst(width, height, 1);
+                for (mode, dst) in [
+                    (
+                        LocalFilterMode::Rank {
+                            rank: eidos_filter_max_rank(),
+                        },
+                        &mut top,
+                    ),
+                    (LocalFilterMode::Max, &mut max),
+                ] {
+                    LocalFilter::new(LocalFilterConfig {
+                        radius,
+                        mode,
+                        border,
+                    })
+                    .apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst,
+                    })
+                    .expect("local filter");
+                }
+                assert_eq!(
+                    visible_luma_bytes(top.as_frame(), width as usize, height as usize),
+                    visible_luma_bytes(max.as_frame(), width as usize, height as usize),
+                    "{format:?} radius {radius} {border:?}"
+                );
+            }
+        }
+    }
+}
+
+fn eidos_filter_max_rank() -> u8 {
+    crate::LOCAL_FILTER_MAX_RANK
 }

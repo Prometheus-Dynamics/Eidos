@@ -60,7 +60,7 @@ fn median_blur_reads_packed_bgr_luma_through_row_cache() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("median blur");
@@ -125,7 +125,7 @@ fn median_3x3_matches_luma_oracle_for_every_declared_source_layout() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("median blur");
@@ -141,6 +141,25 @@ fn median_3x3_matches_luma_oracle_for_every_declared_source_layout() {
 
 #[test]
 fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases() {
+    crate::accel::conform_scalar_and_neon(
+        &["eidos.filter.denoise_speckles", "eidos.frame.speckle_rows"],
+        speckle_3x3_row_pair_cases,
+    );
+}
+
+/// The paired route on RVV (eidos-frame's RVV Speckle leaf), checked by the
+/// same cases; their backend assertion proves the leaf ran.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_speckle_row_pairs_match_oracle() {
+    crate::accel::conform(
+        "eidos.filter.denoise_speckles",
+        daedalus_accel::Backend::Rvv,
+        speckle_3x3_row_pair_cases,
+    );
+}
+
+fn speckle_3x3_row_pair_cases() {
     for (format_index, format) in [
         FixtureFormat::R8,
         FixtureFormat::Grey,
@@ -210,7 +229,7 @@ fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliase
                     });
                     speckle
                         .apply(FrameToFrameArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })
                         .expect("speckle row-pair facade");
@@ -219,7 +238,7 @@ fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliase
                         visible_luma_bytes(dst.as_frame(), width, height),
                         expected,
                         "source {format:?}, destination {output_format:?}, \
-                         {width}x{height}, threshold {threshold}"
+                 {width}x{height}, threshold {threshold}"
                     );
                     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
                     assert_eq!(
@@ -234,7 +253,7 @@ fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliase
                         speckle.metrics().selected_backend,
                         expected_speckle_3x3_backend(width, height, threshold),
                         "backend metrics for source {format:?}, destination {output_format:?}, \
-                         {width}x{height}, threshold {threshold}"
+                 {width}x{height}, threshold {threshold}"
                     );
                 }
             }
@@ -299,7 +318,7 @@ fn speckle_packed_aliases_and_luma_outputs_use_the_paired_route() {
 
             speckle
                 .apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("packed Speckle");
@@ -335,24 +354,30 @@ fn speckle_packed_aliases_and_luma_outputs_use_the_paired_route() {
 #[test]
 fn speckle_facade_rejects_shared_external_backing() {
     use eidos_core::{
-        ColorSpace, ExternalBacking, FrameMeta, MediaFormat, PlaneLayout, Resolution,
+        BufferMemory, BufferSize, ColorRange, ColorSpace, FrameEntry, FramePool, HostMemory,
+        Layouts, MediaFormat, MemoryKind, PlaneLayout, Resolution,
     };
     use std::sync::Arc;
 
-    struct HostBacking(Vec<u8>);
+    struct HostBacking(Arc<HostMemory>);
 
-    impl ExternalBacking for HostBacking {
-        fn plane_data(&self, index: usize) -> Option<&[u8]> {
-            (index == 0).then_some(self.0.as_slice())
+    // SAFETY: `self.0` is an `Arc<HostMemory>` kept alive by `HostBacking`; used in aliasing tests.
+    #[allow(unsafe_code)]
+    unsafe impl BufferMemory for HostBacking {
+        fn kind(&self) -> MemoryKind {
+            MemoryKind::Host
         }
 
-        fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-            span(self.0.as_ptr() as usize, self.0.len());
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+            self.0.cpu_ptr()
+        }
+
+        fn cpu_writable(&self) -> bool {
             true
-        }
-
-        fn backing_bytes(&self) -> Option<usize> {
-            Some(self.0.len())
         }
     }
 
@@ -362,30 +387,34 @@ fn speckle_facade_rejects_shared_external_backing() {
         FourCc::R8,
         Resolution::new(WIDTH as u32, HEIGHT as u32).expect("Speckle alias resolution"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    let backing: Arc<dyn ExternalBacking> = Arc::new(HostBacking(vec![17; WIDTH * HEIGHT]));
-    let src = FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        [PlaneLayout {
-            offset: 0,
-            len: WIDTH * HEIGHT,
-            stride: WIDTH,
-        }]
-        .into_iter()
-        .collect(),
-        backing.clone(),
+    let layouts = Layouts::new(&[PlaneLayout::new(0, WIDTH, WIDTH * HEIGHT)]).expect("layouts");
+    let shared = Arc::new(HostMemory::new(WIDTH * HEIGHT));
+    let src_pool: FramePool<()> = FramePool::new(
+        BufferSize::new(WIDTH * HEIGHT, 0),
+        [Box::new(HostBacking(shared.clone())) as Box<dyn BufferMemory>],
+    )
+    .expect("src pool");
+    let dst_pool: FramePool<()> = FramePool::new(
+        BufferSize::new(WIDTH * HEIGHT, 0),
+        [Box::new(HostBacking(shared)) as Box<dyn BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut src = src_pool
+        .acquire(FrameEntry::new(0, 0, format, layouts))
+        .expect("src");
+    src.write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(17);
+    let mut dst = LumaFrame::from_frame_unchecked(
+        dst_pool
+            .acquire(FrameEntry::new(0, 0, format, layouts))
+            .expect("dst"),
     );
-    let mut dst = LumaFrame::from_frame_unchecked(FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        [PlaneLayout {
-            offset: 0,
-            len: WIDTH * HEIGHT,
-            stride: WIDTH,
-        }]
-        .into_iter()
-        .collect(),
-        backing,
-    ));
 
     let err = SpeckleDenoise::new(SpeckleDenoiseConfig {
         radius: 1,
@@ -393,7 +422,7 @@ fn speckle_facade_rejects_shared_external_backing() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect_err("shared Speckle backing must be rejected");
@@ -458,7 +487,7 @@ fn median_5x5_matches_luma_oracle_for_every_declared_source_layout() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("median 5x5 blur");
@@ -536,7 +565,7 @@ fn median_5x5_tight_native_plane_route_matches_oracle_across_borders_and_tails()
                 );
 
                 blur.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("tight median 5x5 blur");
@@ -604,7 +633,7 @@ fn median_5x5_handles_tiny_rows_and_reuses_native_and_derived_scratch() {
             );
 
             blur.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("median 5x5 tiny/reuse blur");
@@ -671,7 +700,7 @@ fn median_7x7_matches_luma_oracle_for_every_declared_source_layout() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("median 7x7 blur");
@@ -737,7 +766,7 @@ fn median_7x7_handles_tiny_rows_and_reuses_native_and_derived_scratch() {
             );
 
             blur.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("median 7x7 tiny/reuse blur");
@@ -774,7 +803,7 @@ fn median_blur_removes_isolated_impulse() {
     });
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("median blur");
@@ -789,28 +818,59 @@ fn median_blur_removes_isolated_impulse() {
 
 #[test]
 fn median_blur_radius_two_matches_clamp_oracle() {
-    let source = [
-        7, 11, 23, 41, 89, 13, 251, 29, 37, 43, 19, 31, 127, 47, 53, 59, 61, 67, 241, 71, 73, 79,
-        83, 97, 101,
-    ];
-    let src = luma_src(5, 5, 1, &source);
-    let mut dst = luma_dst(5, 5, 2);
-    let mut blur = MedianBlur::new(BlurConfig {
-        radius: 2,
-        border: BorderMode::Clamp,
+    crate::accel::conform_scalar(&["eidos.filter.blur_median_radius2"], || {
+        let source = [
+            7, 11, 23, 41, 89, 13, 251, 29, 37, 43, 19, 31, 127, 47, 53, 59, 61, 67, 241, 71, 73,
+            79, 83, 97, 101,
+        ];
+        let src = luma_src(5, 5, 1, &source);
+        let mut dst = luma_dst(5, 5, 2);
+        let mut blur = MedianBlur::new(BlurConfig {
+            radius: 2,
+            border: BorderMode::Clamp,
+        });
+
+        blur.apply(FrameToFrameArgs {
+            src: (&src).into(),
+            dst: &mut dst,
+        })
+        .expect("median blur");
+
+        assert_eq!(
+            visible_luma_bytes(dst.as_frame(), 5, 5),
+            median_blur_oracle(&source, 5, 5, 2)
+        );
+        assert!(blur.scratch_capacity_pixels() <= 256);
     });
+}
 
-    blur.apply(FrameToFrameArgs {
-        src: &src,
-        dst: &mut dst,
-    })
-    .expect("median blur");
-
-    assert_eq!(
-        visible_luma_bytes(dst.as_frame(), 5, 5),
-        median_blur_oracle(&source, 5, 5, 2)
-    );
-    assert!(blur.scratch_capacity_pixels() <= 256);
+/// A 5x5 median over rows wide enough for the row-pair kernels (the NEON
+/// pair in a `neon` build), against the clamp oracle.
+#[test]
+fn median_blur_radius_two_wide_rows_match_clamp_oracle() {
+    crate::accel::conform_scalar_and_neon(&["eidos.filter.blur_median_radius2"], || {
+        for (width, height) in [(16usize, 4usize), (37, 9), (64, 5), (97, 7)] {
+            let source: Vec<u8> = (0..width * height)
+                .map(|i| ((i as u64 * 2_654_435_761) >> 11) as u8)
+                .collect();
+            let src = luma_src(width as u32, height as u32, 1, &source);
+            let mut dst = luma_dst(width as u32, height as u32, 2);
+            let mut blur = MedianBlur::new(BlurConfig {
+                radius: 2,
+                border: BorderMode::Clamp,
+            });
+            blur.apply(FrameToFrameArgs {
+                src: (&src).into(),
+                dst: &mut dst,
+            })
+            .expect("median blur");
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                median_blur_oracle(&source, width, height, 2),
+                "{width}x{height}"
+            );
+        }
+    });
 }
 
 #[test]
@@ -828,7 +888,7 @@ fn median_blur_radius_three_matches_clamp_oracle_without_window_scratch() {
     });
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("median blur");
@@ -861,7 +921,7 @@ fn median_blur_metrics_report_derived_luma_path_and_scratch() {
     .with_metrics_level(CvMetricsLevel::Detailed);
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("median blur");
@@ -916,7 +976,7 @@ fn median_blur_uses_border_policy() {
         border: BorderMode::Constant(0),
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("median blur");
@@ -952,7 +1012,7 @@ fn bilateral_and_speckle_denoise_reduce_impulses_without_padding_writes() {
         spatial_support: BilateralSpatialSupport::Square,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut bilateral,
     })
     .expect("bilateral");
@@ -962,7 +1022,7 @@ fn bilateral_and_speckle_denoise_reduce_impulses_without_padding_writes() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut speckle,
     })
     .expect("speckle");
@@ -998,7 +1058,7 @@ fn speckle_metrics_report_native_path_and_scratch() {
 
     speckle
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("speckle");
@@ -1084,7 +1144,7 @@ fn median_and_speckle_parallel_rows_match_serial_for_luma_formats_radii_and_bord
             serial_pool
                 .install(|| {
                     serial.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -1092,7 +1152,7 @@ fn median_and_speckle_parallel_rows_match_serial_for_luma_formats_radii_and_bord
             parallel_pool
                 .install(|| {
                     parallel.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -1130,7 +1190,7 @@ fn median_and_speckle_parallel_rows_match_serial_for_luma_formats_radii_and_bord
                 parallel_pool
                     .install(|| {
                         clamp.apply(FrameToFrameArgs {
-                            src: padded.as_frame(),
+                            src: padded.as_frame().into(),
                             dst: &mut padded_dst,
                         })
                     })
@@ -1169,7 +1229,7 @@ fn median_and_speckle_parallel_rows_match_serial_for_luma_formats_radii_and_bord
             serial_pool
                 .install(|| {
                     serial.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -1177,7 +1237,7 @@ fn median_and_speckle_parallel_rows_match_serial_for_luma_formats_radii_and_bord
             parallel_pool
                 .install(|| {
                     parallel.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -1285,7 +1345,7 @@ fn speckle_exact_backends_compose_with_serial_and_rayon_for_both_luma_outputs() 
                 serial_pool
                     .install(|| {
                         serial.apply(FrameToFrameArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut serial_dst,
                         })
                     })
@@ -1293,7 +1353,7 @@ fn speckle_exact_backends_compose_with_serial_and_rayon_for_both_luma_outputs() 
                 parallel_pool
                     .install(|| {
                         parallel.apply(FrameToFrameArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut parallel_dst,
                         })
                     })
@@ -1376,7 +1436,7 @@ fn speckle_yuyv_odd_height_runs_vector_tail_under_rayon() {
 
     pool.install(|| {
         speckle.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
     })
@@ -1421,7 +1481,8 @@ fn expected_speckle_3x3_backend(width: usize, height: usize, threshold: u8) -> C
         return match plan.backend() {
             Speckle3x3RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
             Speckle3x3RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
-            Speckle3x3RowPairBackend::Neon => CvBackendKind::Neon,
+            Speckle3x3RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
+            Speckle3x3RowPairBackend::Rvv => CvBackendKind::Rvv,
             Speckle3x3RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
         };
     }
@@ -1468,7 +1529,7 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     .with_metrics_level(CvMetricsLevel::Summary);
     pool.install(|| {
         median.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut median_dst,
         })
     })
@@ -1483,7 +1544,7 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     .with_metrics_level(CvMetricsLevel::Summary);
     pool.install(|| {
         local.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut local_dst,
         })
     })
@@ -1498,7 +1559,7 @@ fn packed_neighborhood_luma_caches_on_large_frames() {
     .with_metrics_level(CvMetricsLevel::Summary);
     pool.install(|| {
         speckle.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut speckle_dst,
         })
     })
@@ -1566,7 +1627,7 @@ fn bilateral_filter_radius_one_matches_clamp_gaussian_oracle() {
 
     BilateralFilter::new(config)
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("bilateral");
@@ -1601,7 +1662,7 @@ fn bilateral_filter_radius_one_unrolled_interior_row_matches_clamp_oracle() {
 
     BilateralFilter::new(config)
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("bilateral");
@@ -1714,7 +1775,7 @@ fn bilateral_filter_matches_oracle_across_bench_fixture_patterns() {
 
             BilateralFilter::new(config)
                 .apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("bilateral");
@@ -1745,7 +1806,7 @@ fn fast_guided_filter_preserves_constant_luma() {
 
     FastGuidedFilter::new(config)
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("fast guided filter");
@@ -1771,7 +1832,7 @@ fn fast_guided_filter_smooths_impulse_without_flattening_edges() {
 
     FastGuidedFilter::new(config)
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("fast guided filter");
@@ -1809,7 +1870,7 @@ fn fast_guided_filter_metrics_report_native_path_and_retained_scratch() {
 
     filter
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("fast guided filter");
@@ -1844,7 +1905,7 @@ fn bilateral_metrics_report_path_io_scratch_and_stages() {
 
     filter
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("bilateral");
@@ -1903,7 +1964,7 @@ fn bilateral_rejects_derived_luma_when_native_path_required() {
 
     assert!(matches!(
         filter.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         }),
         Err(EidosError::OperationFailed { .. })
@@ -1933,7 +1994,7 @@ fn bilateral_filter_radius_one_disc_support_matches_clamp_oracle() {
 
     BilateralFilter::new(config)
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("bilateral");
@@ -1972,7 +2033,7 @@ fn bilateral_cached_derived_luma_matches_native_luma() {
         spatial_support: BilateralSpatialSupport::Square,
     })
     .apply(FrameToFrameArgs {
-        src: &native_src,
+        src: (&native_src).into(),
         dst: &mut native_dst,
     })
     .expect("native bilateral");
@@ -2028,7 +2089,7 @@ fn bilateral_cached_derived_luma_matches_native_luma() {
         });
 
         op.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("derived bilateral");
@@ -2104,7 +2165,7 @@ fn bilateral_parallel_rows_match_serial_across_supported_luma_sources() {
         serial_pool
             .install(|| {
                 serial.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                 })
             })
@@ -2112,7 +2173,7 @@ fn bilateral_parallel_rows_match_serial_across_supported_luma_sources() {
         parallel_pool
             .install(|| {
                 parallel.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                 })
             })
@@ -2212,7 +2273,7 @@ fn bilateral_parallel_general_kernel_matches_serial() {
         .expect("serial pool")
         .install(|| {
             serial.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_dst,
             })
         })
@@ -2223,7 +2284,7 @@ fn bilateral_parallel_general_kernel_matches_serial() {
         .expect("parallel pool")
         .install(|| {
             parallel.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut parallel_dst,
             })
         })
@@ -2307,7 +2368,7 @@ fn fast_guided_parallel_rows_match_serial_for_native_formats_and_subsampling() {
             serial_pool
                 .install(|| {
                     serial.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -2315,7 +2376,7 @@ fn fast_guided_parallel_rows_match_serial_for_native_formats_and_subsampling() {
             parallel_pool
                 .install(|| {
                     parallel.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })

@@ -43,6 +43,16 @@ impl LocalFilter {
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
+        // The rank is a percentile of the window; every route indexes the
+        // sorted window by it, so one past 100 would index outside.
+        if let LocalFilterMode::Rank { rank } = self.config.mode
+            && rank > crate::LOCAL_FILTER_MAX_RANK
+        {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-filter::local_filter".to_owned(),
+                reason: "rank is a percentile, 0 to 100".to_owned(),
+            });
+        }
         if crate::border_pad::uses_padded_source(self.config.border) {
             let (border, pad) = (self.config.border, self.config.radius as usize);
             return crate::border_pad::apply_padded(border, pad, args, |args| {
@@ -58,9 +68,9 @@ impl LocalFilter {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
@@ -76,7 +86,7 @@ impl LocalFilter {
         self.metrics.select_path(kernel.path_kind);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         // Under Rayon, derived luma the filter would stream serially is
         // decoded once so the native route runs in parallel; the 5x5 extrema
@@ -93,7 +103,7 @@ impl LocalFilter {
         let hint = crate::blur::window_derived_decode_hint(self.config.radius);
         let decoded = self
             .derived_luma
-            .decode_if(!parallel_derived, src_rows, hint)?;
+            .decode_if(!parallel_derived, &src_rows, hint)?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
@@ -153,7 +163,7 @@ impl LocalFilter {
                             ),
                             |scratch, y, first_dst, second_dst| {
                                 local_filter_5x5_native_extrema_row_pair::<false>(
-                                    src_rows, y, first_dst, second_dst, scratch,
+                                    &src_rows, y, first_dst, second_dst, scratch,
                                 )
                             },
                         )
@@ -168,7 +178,7 @@ impl LocalFilter {
                             ),
                             |scratch, y, first_dst, second_dst| {
                                 local_filter_5x5_native_extrema_row_pair::<true>(
-                                    src_rows, y, first_dst, second_dst, scratch,
+                                    &src_rows, y, first_dst, second_dst, scratch,
                                 )
                             },
                         )
@@ -179,7 +189,7 @@ impl LocalFilter {
                         crate::scratch_pool::task_scratch(&self.local_pool, (width, mode, source)),
                         |scratch, y, first_dst, second_dst| {
                             local_filter_5x5_min_max_range_row_pair(
-                                mode, src_rows, y, first_dst, second_dst, scratch,
+                                mode, &src_rows, y, first_dst, second_dst, scratch,
                             )
                         },
                     ),
@@ -195,7 +205,7 @@ impl LocalFilter {
             (
                 local_filter_rows(
                     self.config,
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.window,
                     &mut self.row_tags,
@@ -209,14 +219,14 @@ impl LocalFilter {
                 args.dst.as_frame_mut(),
                 0,
                 crate::scratch_pool::task_scratch(&self.derived_pool, width),
-                |scratch, y, dst| median_blur_cached_derived_3x3_row(src_rows, y, dst, scratch),
+                |scratch, y, dst| median_blur_cached_derived_3x3_row(&src_rows, y, dst, scratch),
             ) {
                 Ok(report) => (Ok(()), Some(report), width.saturating_mul(3)),
                 Err(err) => (Err(err), None, width.saturating_mul(3)),
             }
         } else {
             match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
-                local_filter_independent_row(self.config, src_rows, y, dst)
+                local_filter_independent_row(self.config, &src_rows, y, dst)
             }) {
                 Ok(report) => (Ok(()), Some(report), 0),
                 Err(err) => (Err(err), None, 0),

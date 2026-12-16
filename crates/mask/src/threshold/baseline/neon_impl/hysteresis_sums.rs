@@ -344,7 +344,7 @@ unsafe fn sum11_ext_u16(a: uint16x8_t, b: uint16x8_t, c: uint16x8_t) -> uint16x8
 
 #[inline(always)]
 unsafe fn vld1_u16(ptr: *const u16) -> uint16x4_t {
-    core::arch::aarch64::vld1_u16(ptr)
+    neon_arch::vld1_u16(ptr)
 }
 
 #[cfg(test)]
@@ -508,6 +508,7 @@ mod tests {
 
     #[test]
     fn neon_adaptive_mean_radius3_row_matches_scalar_prefix() {
+    crate::accel::conform_all(&[("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::Neon32), ("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::Neon64)], || {
         for stride in [1, 2] {
             for width in [0, 1, 2, 6, 7, 8, 15, 16, 17, 31, 32, 33, 65, 1920] {
                 let src = row(width, stride, 37);
@@ -533,10 +534,12 @@ mod tests {
                 assert_eq!(actual, expected, "stride {stride} width {width}");
             }
         }
-    }
+    });
+}
 
     #[test]
     fn neon_adaptive_gaussian_radius3_row_matches_scalar_prefix() {
+    crate::accel::conform_all(&[("eidos.mask.threshold_adaptive_gaussian", daedalus_accel::Backend::Neon32), ("eidos.mask.threshold_adaptive_gaussian", daedalus_accel::Backend::Neon64)], || {
         for width in [0, 1, 2, 6, 7, 8, 15, 16, 17, 31, 32, 33, 65, 1920] {
             let src = row(width, 1, 43);
             let rows = [
@@ -579,7 +582,8 @@ mod tests {
             }
             assert_eq!(actual, expected, "width {width}");
         }
-    }
+    });
+}
 
     #[test]
     fn neon_hysteresis_classify_and_finalize_match_scalar_prefix() {

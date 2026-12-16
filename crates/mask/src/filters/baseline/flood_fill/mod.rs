@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 mod output;
@@ -78,6 +79,7 @@ pub(crate) fn seeded_flood_fill_roi(
         reason: "flood fill seed row is outside mask data",
     })?;
     let target_on = seed_row.data()[seed_x] != 0;
+    drop(rows);
     let fill_value = if fill == 0 { 0 } else { 255 };
     if target_on == (fill_value != 0) {
         return Ok(FloodFillRunStats::default());
@@ -86,14 +88,16 @@ pub(crate) fn seeded_flood_fill_roi(
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
     let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-in-place", 0);
-    let mut planes = mask.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "flood fill mask has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = mask.as_frame().mutability();
+    let mut write = mask
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "flood fill mask has no writable plane",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     // Queue entries are `(start index, end x)` run pairs.
     queue.push((seed_y * width + seed_x) as u32);
     queue.push(seed_x as u32);
@@ -108,6 +112,34 @@ pub(crate) fn seeded_flood_fill_roi(
         let mut left = index % width;
         let y = index / width;
 
+        // The run grows by vector compares; the byte loops below then stop
+        // at their first pixel.
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if let Some((l, r, n)) = crate::filters::neon::extend_in_place(
+            &mut data[y * stride..y * stride + x_end],
+            left,
+            right,
+            x_min,
+            x_end,
+            target_on,
+            fill_value,
+        ) {
+            (left, right) = (l, r);
+            filled = filled.saturating_add(n);
+        }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if let Some((l, r, n)) = crate::filters::rvv::extend_in_place(
+            &mut data[y * stride..y * stride + x_end],
+            left,
+            right,
+            x_min,
+            x_end,
+            target_on,
+            fill_value,
+        ) {
+            (left, right) = (l, r);
+            filled = filled.saturating_add(n);
+        }
         while left > x_min
             && mark_matching_mask_in_place(data, stride, left - 1, y, target_on, fill_value)
         {
@@ -190,7 +222,7 @@ pub(crate) fn seeded_flood_fill_output(
         FloodFillOutputMode::Mask | FloodFillOutputMode::Fill { value: 1..=u8::MAX }
     ) {
         return seeded_flood_fill_output_mask(
-            rows, dst, width, height, seed_x, seed_y, target_on, scratch,
+            &rows, dst, width, height, seed_x, seed_y, target_on, scratch,
         );
     }
     let pixels = width.saturating_mul(height);
@@ -202,14 +234,14 @@ pub(crate) fn seeded_flood_fill_output(
     let stride = row_stride(width);
     let mut filled = 0u32;
     if enqueue_matching_mask_bitset(
-        rows, width, visited, stride, queue, seed_x, seed_y, target_on,
+        &rows, width, visited, stride, queue, seed_x, seed_y, target_on,
     )? {
         filled = 1;
     }
     filled = filled.saturating_add(flood_mask_region_to_bitset(
-        rows, width, height, visited, stride, queue, target_on,
+        &rows, width, height, visited, stride, queue, target_on,
     )?);
-    write_flood_output_from_mask_bitset(rows, dst, width, visited, stride, mode)?;
+    write_flood_output_from_mask_bitset(&rows, dst, width, visited, stride, mode)?;
     Ok(FloodFillRunStats {
         filled_pixels: filled,
         queue_high_water: queue.len(),
@@ -217,17 +249,17 @@ pub(crate) fn seeded_flood_fill_output(
 }
 
 pub(crate) fn tolerance_luma_flood_fill(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut MaskFrame,
     seed_x: u32,
     seed_y: u32,
     config: LumaFloodFillConfig,
     scratch: &mut Scratch,
 ) -> EidosResult<FloodFillRunStats> {
-    let source = luma_source(src, LumaPolicy::PreferNative)?;
-    validate_same_dimensions(src, dst.as_frame())?;
+    let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions_ref(src, dst.as_frame())?;
     validate_mask_dst(dst)?;
-    validate_no_alias_if_required(src, dst.as_frame())?;
+    validate_no_alias_if_required_ref(src, dst.as_frame())?;
     validate_writable(dst.as_frame_mut())?;
     let rows = source.rows()?;
     let width = rows.width();
@@ -249,7 +281,7 @@ pub(crate) fn tolerance_luma_flood_fill(
         FloodFillOutputMode::Mask | FloodFillOutputMode::Fill { value: 1..=u8::MAX }
     ) {
         return tolerance_luma_flood_fill_mask(
-            rows, dst, width, height, seed_x, seed_y, matcher, scratch,
+            &rows, dst, width, height, seed_x, seed_y, matcher, scratch,
         );
     }
     let pixels = width.saturating_mul(height);
@@ -263,13 +295,15 @@ pub(crate) fn tolerance_luma_flood_fill(
     visited.fill(0);
     let stride = row_stride(width);
     let mut filled = 0u32;
-    if enqueue_matching_luma_bitset(rows, width, visited, stride, queue, seed_x, seed_y, matcher)? {
+    if enqueue_matching_luma_bitset(
+        &rows, width, visited, stride, queue, seed_x, seed_y, matcher,
+    )? {
         filled = 1;
     }
     filled = filled.saturating_add(flood_luma_region_to_bitset(
-        rows, width, height, visited, stride, queue, matcher,
+        &rows, width, height, visited, stride, queue, matcher,
     )?);
-    write_flood_output_from_luma_bitset(rows, dst, width, visited, stride, config.output)?;
+    write_flood_output_from_luma_bitset(&rows, dst, width, visited, stride, config.output)?;
     Ok(FloodFillRunStats {
         filled_pixels: filled,
         queue_high_water: queue.len(),
@@ -277,7 +311,7 @@ pub(crate) fn tolerance_luma_flood_fill(
 }
 
 pub(crate) fn seeded_flood_fill_output_mask(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     height: usize,
@@ -290,14 +324,16 @@ pub(crate) fn seeded_flood_fill_output_mask(
     validate_u32_queue_capacity(pixels, "flood fill queue exceeds u32 pixel index capacity")?;
     zero_mask(dst)?;
     let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("seeded-flood-fill-output-mask", 0);
-    let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "flood fill output mask has no writable plane",
-        })?;
-    let dst_stride = plane.stride();
-    let dst_data = plane.data();
+    let mutability = dst.as_frame().mutability();
+    let mut write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "flood fill output mask has no writable plane",
+    })?;
+    let dst_stride = plane.stride;
+    let dst_data = plane.data;
     let filled = flood_mask_spans_to_output(
         rows,
         width,
@@ -315,7 +351,7 @@ pub(crate) fn seeded_flood_fill_output_mask(
 }
 
 pub(crate) fn tolerance_luma_flood_fill_mask(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     height: usize,
@@ -331,14 +367,16 @@ pub(crate) fn tolerance_luma_flood_fill_mask(
     )?;
     zero_mask(dst)?;
     let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("luma-flood-fill-mask", 0);
-    let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "luma flood fill output mask has no writable plane",
-        })?;
-    let dst_stride = plane.stride();
-    let dst_data = plane.data();
+    let mutability = dst.as_frame().mutability();
+    let mut write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "luma flood fill output mask has no writable plane",
+    })?;
+    let dst_stride = plane.stride;
+    let dst_data = plane.data;
     let mut filled = 0u32;
     if enqueue_matching_luma_output(
         rows,
@@ -363,7 +401,7 @@ pub(crate) fn tolerance_luma_flood_fill_mask(
 }
 
 pub(crate) fn flood_mask_region_to_bitset(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     visited: &mut [u8],
@@ -456,7 +494,7 @@ pub(crate) fn flood_mask_region_to_bitset(
 }
 
 pub(crate) fn flood_luma_region_to_bitset(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     height: usize,
     visited: &mut [u8],
@@ -547,7 +585,7 @@ pub(crate) fn flood_luma_region_to_bitset(
 
 #[inline(always)]
 fn enqueue_matching_mask_bitset(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     visited: &mut [u8],
     bitset_stride: usize,
@@ -571,7 +609,7 @@ fn enqueue_matching_mask_bitset(
 
 #[inline(always)]
 fn enqueue_matching_luma_bitset(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     visited: &mut [u8],
     bitset_stride: usize,
@@ -592,7 +630,7 @@ fn enqueue_matching_luma_bitset(
 }
 
 fn enqueue_mask_neighbor_runs_bitset(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     visited: &mut [u8],
     bitset_stride: usize,
@@ -633,7 +671,7 @@ fn enqueue_mask_neighbor_runs_bitset(
 }
 
 fn enqueue_luma_neighbor_runs_bitset(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     visited: &mut [u8],
     bitset_stride: usize,

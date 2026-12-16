@@ -27,15 +27,15 @@ impl GrayscaleArithmetic {
             CvDimensions::from(&descriptor),
             None,
         );
-        validate_same_dimensions(args.lhs, args.rhs)?;
-        validate_same_dimensions(args.lhs, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.lhs, args.rhs)?;
+        validate_same_dimensions_ref(args.lhs, args.dst.as_frame())?;
         validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.lhs, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.rhs, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.lhs, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.rhs, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let lhs = luma_source(args.lhs, LumaPolicy::PreferNative)?;
-        let rhs = luma_source(args.rhs, LumaPolicy::PreferNative)?;
+        let lhs = luma_source_ref(args.lhs, LumaPolicy::PreferNative)?;
+        let rhs = luma_source_ref(args.rhs, LumaPolicy::PreferNative)?;
         let lhs_rows = lhs.rows()?;
         let rhs_rows = rhs.rows()?;
         let path = grayscale_arithmetic_path(lhs_rows.kind(), rhs_rows.kind());
@@ -166,9 +166,12 @@ fn grayscale_arithmetic_backend(
 }
 
 fn grayscale_arithmetic_native_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
@@ -178,9 +181,12 @@ fn grayscale_arithmetic_native_backend() -> CvBackendKind {
 }
 
 fn grayscale_arithmetic_packed_backend(lhs: PackedChannels, rhs: PackedChannels) -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {

@@ -31,15 +31,15 @@ impl FrameDifference {
             dimensions,
             None,
         );
-        validate_same_dimensions(args.prev, args.current)?;
-        validate_same_dimensions(args.prev, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.prev, args.current)?;
+        validate_same_dimensions_ref(args.prev, args.dst.as_frame())?;
         validate_motion_dst(args.dst)?;
-        validate_no_alias_if_required(args.prev, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.current, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.prev, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.current, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let prev = luma_source(args.prev, self.config.luma_policy)?;
-        let current = luma_source(args.current, self.config.luma_policy)?;
+        let prev = luma_source_ref(args.prev, self.config.luma_policy)?;
+        let current = luma_source_ref(args.current, self.config.luma_policy)?;
         let kernel = frame_difference_kernel(
             args.prev.descriptor().fourcc,
             args.current.descriptor().fourcc,
@@ -113,13 +113,13 @@ impl FrameDifference {
             dimensions,
             roi_dimensions,
         );
-        validate_same_dimensions(args.prev, args.current)?;
-        validate_same_dimensions(args.prev, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.prev, args.current)?;
+        validate_same_dimensions_ref(args.prev, args.dst.as_frame())?;
         validate_motion_dst(args.dst)?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let prev = luma_source(args.prev, self.config.luma_policy)?;
-        let current = luma_source(args.current, self.config.luma_policy)?;
+        let prev = luma_source_ref(args.prev, self.config.luma_policy)?;
+        let current = luma_source_ref(args.current, self.config.luma_policy)?;
         let kernel = frame_difference_kernel(
             args.prev.descriptor().fourcc,
             args.current.descriptor().fourcc,

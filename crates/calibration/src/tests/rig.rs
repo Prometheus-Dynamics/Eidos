@@ -103,6 +103,7 @@ fn room_map(side: f64) -> KnownTagPoses {
                 id: (10 * wall + k) as u32,
                 side,
                 reference_from_tag: pose(rotation, [centre.x, centre.y, centre.z]),
+                placement: None,
             });
         }
     }
@@ -373,6 +374,7 @@ fn rig_pose_resolves_an_ambiguous_tag_with_a_second_camera() {
     let truth = pose(ry(0.0), [0.0, 0.0, 0.0]);
     let mut noise = Noise(11);
     let mut single_flips = 0;
+    let mut flagged = 0;
     let trials = 40;
     for _ in 0..trials {
         let observations = observe(&rig, &map, &truth, 0.5, &mut noise);
@@ -388,9 +390,25 @@ fn rig_pose_resolves_an_ambiguous_tag_with_a_second_camera() {
         let mut solver = RigPoseSolver::new(RigPoseConfig::default());
         let mut estimate = RigPoseEstimate::default();
         assert!(solver.solve_into(&pair[..1], &rig, &map, 0, &mut estimate));
-        assert!(estimate.ambiguity > 0.2, "{}", estimate.ambiguity);
+        // A small tag's pose that is off is reported ambiguous: its other
+        // IPPE branch fits the corners about as well. One that is not must
+        // have a single-camera covariance that covers the error.
         if angle_error_degrees(&estimate.pose.reference_from_rig, &truth) > 5.0 {
             single_flips += 1;
+            if estimate.ambiguity > 0.2 {
+                flagged += 1;
+            } else {
+                let error = body_error(&estimate.pose.reference_from_rig, &truth);
+                let c = estimate.pose.covariance;
+                let sigma_rot = (0..3).map(|i| c[i][i]).fold(0.0, f64::max).sqrt();
+                let w = (error[0] * error[0] + error[1] * error[1] + error[2] * error[2]).sqrt();
+                assert!(
+                    w <= 3.0 * sigma_rot,
+                    "converged single-tag error {:.2} deg, 3 sigma {:.2} deg",
+                    w.to_degrees(),
+                    (3.0 * sigma_rot).to_degrees()
+                );
+            }
         }
         assert!(solver.solve_into(&pair, &rig, &map, 0, &mut estimate));
         assert_eq!(estimate.inlier_tags, 2);
@@ -400,6 +418,9 @@ fn rig_pose_resolves_an_ambiguous_tag_with_a_second_camera() {
         assert!(angle < 3.0, "{angle} deg");
     }
     assert!(single_flips > 0, "no single-tag flip in {trials} trials");
+    // Every one of them, now that the other branch is the closed form's
+    // rather than a refinement that slid back to the pose (ambiguity 0).
+    assert_eq!(flagged, single_flips, "flips flagged ambiguous");
 }
 
 #[test]
@@ -541,8 +562,8 @@ fn board_view(
 /// Checks every camera's solved extrinsics against the truth: within the
 /// given bounds, and plausible under the fit's covariance (chi-square, 6
 /// dof, 99.9 %: 22.5).
-/// `calibrate_rig`, checked against the same solve on the dense normal
-/// equations: the reduced (Schur complement) solve must take the same steps
+/// `calibrate_rig`, checked bit for bit against its previous paths, and
+/// against the same solve on the dense normal equations: the reduced (Schur complement) solve must take the same steps
 /// and reach the same result to rounding. The lens coefficients and the
 /// focal lengths are nearly interchangeable, so rounding in the last steps
 /// moves them by a few parts in 1e8; the tolerance is 1e-7 relative.
@@ -553,6 +574,10 @@ fn calibrate_matching_dense(
     config: RigCalibrationConfig,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
     let fit = calibrate_rig(cameras, targets, views, config);
+    crate::rig::PREVIOUS_PATHS.with(|previous| previous.set(true));
+    let previous = calibrate_rig(cameras, targets, views, config);
+    crate::rig::PREVIOUS_PATHS.with(|previous| previous.set(false));
+    assert_eq!(fit, previous, "the previous paths' solve differs");
     crate::rig::DENSE_REFERENCE.with(|dense| dense.set(true));
     let dense = calibrate_rig(cameras, targets, views, config);
     crate::rig::DENSE_REFERENCE.with(|dense| dense.set(false));
@@ -977,6 +1002,70 @@ fn tag_map_bundle_adjustment_matches_the_dense_solve() {
     assert!(fit.rms < 0.6, "rms {}", fit.rms);
 }
 
+#[test]
+fn rig_calibration_leaves_out_unreached_targets_and_frames() {
+    // Eight tags seen from 40 frames, and a ninth target seen alone from
+    // frames 100..105: nothing links it or its frames to the reference, so
+    // the solve cannot place them and must not report them (they were
+    // reported at the identity before).
+    let map = room_map(0.25);
+    let truth = Rig::new(vec![RigCamera::new(calibration(0.0), se3_identity())]);
+    let mut noise = Noise(5);
+    let mut views = Vec::new();
+    for frame in 0..40 {
+        let f = frame as f64;
+        let reference_from_rig = pose(ry(4.0 * f), [0.2 * (f * 0.1).sin(), 0.0, 0.0]);
+        for o in observe(&truth, &map, &reference_from_rig, 0.3, &mut noise) {
+            let target = map.tags.iter().position(|t| t.id == o.tag.id).expect("tag");
+            views.push(RigTargetView {
+                frame,
+                camera: 0,
+                target,
+                object: square_object_corners(0.25).to_vec(),
+                image: o.tag.corners.to_vec(),
+            });
+        }
+    }
+    let lone = map.tags.len();
+    let seen = views[0].image.clone();
+    for frame in 100..105 {
+        views.push(RigTargetView {
+            frame,
+            camera: 0,
+            target: lone,
+            object: square_object_corners(0.25).to_vec(),
+            image: seen
+                .iter()
+                .map(|p| PixelCoordinate {
+                    u: p.u + frame as f64,
+                    v: p.v,
+                })
+                .collect(),
+        });
+    }
+    let mut targets = vec![RigTarget::Static; lone + 1];
+    targets[0] = RigTarget::Known(se3_identity());
+    let fit = calibrate_rig(
+        &[truth.cameras[0].calibration],
+        &targets,
+        &views,
+        RigCalibrationConfig::default(),
+    )
+    .expect("solve");
+    assert!(fit.static_targets.iter().all(|t| t.target != lone));
+    assert!(fit.frame_poses.iter().all(|p| p.frame < 100));
+    assert!(
+        fit.frame_poses.len() > 30,
+        "{} frames",
+        fit.frame_poses.len()
+    );
+    assert!(
+        fit.static_targets.len() > 4,
+        "{} targets",
+        fit.static_targets.len()
+    );
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn rig_round_trips_json() {
@@ -1010,4 +1099,163 @@ fn hand_eye_recovers_the_fixed_transform() {
     assert!(angle_error_degrees(&solved, &x) < 1e-7);
     // One motion leaves the rotation about its axis free.
     assert!(crate::rig::solve_hand_eye(&pairs[..1]).is_none());
+}
+
+/// The known-tag-map views of [`ring_rig`] over `frames` frames.
+fn ring_views(truth: &Rig, map: &KnownTagPoses, frames: usize) -> Vec<RigTargetView> {
+    let mut noise = Noise(21);
+    let mut views = Vec::new();
+    for frame in 0..frames {
+        let f = frame as f64;
+        let reference_from_rig = pose(
+            mul(ry(9.0 * f - 30.0), rx(4.0 * (f * 1.7).sin())),
+            [0.04 * f - 0.2, 0.01 * f, 0.3 - 0.04 * f],
+        );
+        let observations = observe(truth, map, &reference_from_rig, 0.3, &mut noise);
+        for camera in 0..truth.len() {
+            let tags: Vec<TagCorners> = observations
+                .iter()
+                .filter(|o| o.camera == camera)
+                .map(|o| o.tag)
+                .collect();
+            if tags.len() >= 2 {
+                views.push(RigTargetView::from_tags(frame, camera, 0, map, &tags));
+            }
+        }
+    }
+    views
+}
+
+fn assert_same_fit(warm: &RigCalibrationFit, cold: &RigCalibrationFit) {
+    assert_eq!(warm.used_views, cold.used_views);
+    assert_eq!(warm.rejected_points, cold.rejected_points);
+    assert!(
+        (warm.rms - cold.rms).abs() < 1e-6,
+        "{} vs {}",
+        warm.rms,
+        cold.rms
+    );
+    assert_eq!(warm.rig.len(), cold.rig.len());
+    for (a, b) in warm.rig.cameras.iter().zip(&cold.rig.cameras) {
+        assert!(position_error(&a.camera_from_rig, &b.camera_from_rig) < 1e-6);
+        assert!(angle_error_degrees(&a.camera_from_rig, &b.camera_from_rig) < 1e-4);
+    }
+    assert_eq!(warm.frame_poses.len(), cold.frame_poses.len());
+    for (a, b) in warm.frame_poses.iter().zip(&cold.frame_poses) {
+        assert_eq!(a.frame, b.frame);
+        assert!(position_error(&a.reference_from_rig, &b.reference_from_rig) < 1e-6);
+        assert!(angle_error_degrees(&a.reference_from_rig, &b.reference_from_rig) < 1e-4);
+    }
+    assert_eq!(warm.static_targets.len(), cold.static_targets.len());
+    for (a, b) in warm.static_targets.iter().zip(&cold.static_targets) {
+        assert!(position_error(&a.reference_from_target, &b.reference_from_target) < 1e-6);
+    }
+}
+
+#[test]
+fn a_warm_start_reaches_the_cold_solution() {
+    const FRAMES: usize = 12;
+    let truth = ring_rig(4);
+    let map = room_map(0.2);
+    let views = ring_views(&truth, &map, FRAMES);
+    let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
+    let targets = [RigTarget::Known(se3_identity())];
+    let config = RigCalibrationConfig {
+        reference_camera_from_rig: truth.cameras[0].camera_from_rig,
+        ..RigCalibrationConfig::default()
+    };
+    let cold = calibrate_rig(&cameras, &targets, &views, config).expect("cold");
+    assert!(cold.converged && cold.frame_poses.len() == FRAMES);
+
+    // From a solve of the first eight frames: those frames start warm, the
+    // rest are initialised as a cold solve would.
+    let early: Vec<_> = views.iter().filter(|v| v.frame < 8).cloned().collect();
+    let partial = calibrate_rig(&cameras, &targets, &early, config).expect("partial");
+    let warm = calibrate_rig_warm(&cameras, &targets, &views, config, &partial).expect("warm");
+    assert_same_fit(&warm, &cold);
+    assert!(
+        warm.iterations <= cold.iterations,
+        "{} vs {}",
+        warm.iterations,
+        cold.iterations
+    );
+
+    // From the converged solution itself: nothing left to move.
+    let again = calibrate_rig_warm(&cameras, &targets, &views, config, &cold).expect("again");
+    assert_same_fit(&again, &cold);
+    assert!(
+        again.iterations < cold.iterations.max(1),
+        "{}",
+        again.iterations
+    );
+}
+
+#[test]
+fn tolerance_1e9_matches_1e12_without_extra_iterations() {
+    const FRAMES: usize = 12;
+    let truth = ring_rig(4);
+    let map = room_map(0.2);
+    let views = ring_views(&truth, &map, FRAMES);
+    let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
+    let targets = [RigTarget::Known(se3_identity())];
+    let tight_cfg = RigCalibrationConfig {
+        reference_camera_from_rig: truth.cameras[0].camera_from_rig,
+        ..RigCalibrationConfig::default()
+    };
+    let loose_cfg = RigCalibrationConfig {
+        tolerance: 1e-9,
+        ..tight_cfg
+    };
+    let tight = calibrate_rig(&cameras, &targets, &views, tight_cfg).expect("1e-12");
+    let loose = calibrate_rig(&cameras, &targets, &views, loose_cfg).expect("1e-9");
+    assert!(tight.converged && loose.converged);
+    assert!(loose.iterations <= tight.iterations);
+    assert!(
+        (loose.rms - tight.rms).abs() < 1e-4,
+        "rms {} vs {}",
+        loose.rms,
+        tight.rms
+    );
+}
+
+#[test]
+fn resumable_rig_solve_matches_oneshot_bit_for_bit() {
+    const FRAMES: usize = 12;
+    let truth = ring_rig(4);
+    let map = room_map(0.2);
+    let views = ring_views(&truth, &map, FRAMES);
+    let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
+    let targets = [RigTarget::Known(se3_identity())];
+    let config = RigCalibrationConfig {
+        reference_camera_from_rig: truth.cameras[0].camera_from_rig,
+        tolerance: 1e-9,
+        ..RigCalibrationConfig::default()
+    };
+    let mut oneshot_cache = RigViewCache::default();
+    let mut oneshot = RigCalibrationFit::default();
+    calibrate_rig_cached_into(
+        &cameras,
+        &targets,
+        &views,
+        config,
+        &mut oneshot_cache,
+        &mut oneshot,
+    )
+    .expect("oneshot");
+
+    let mut stepped_cache = RigViewCache::default();
+    let mut stepped = RigCalibrationFit::default();
+    stepped_cache
+        .begin_solve(&cameras, &targets, &views, config)
+        .expect("begin_solve");
+    assert!(stepped_cache.solve_active());
+    let mut calls = 0;
+    while !stepped_cache.step_solve(&views, 2) {
+        calls += 1;
+        assert!(calls < 100, "resumable solve did not terminate");
+    }
+    stepped_cache.finish_solve(&views, &mut stepped);
+    assert!(!stepped_cache.solve_active());
+    assert!(calls >= 1, "expected multi-step execution");
+    assert_eq!(stepped, oneshot);
 }

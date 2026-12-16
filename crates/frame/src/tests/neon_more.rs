@@ -1,10 +1,19 @@
-#![cfg(all(feature = "neon", target_arch = "aarch64"))]
+#![cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 
 use super::*;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_fill_and_luma_stride_rows_match_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 47] {
         let mut row = vec![0xA5; width + 5];
         let start = crate::pixels::test_neon::fill_u8_row(width, &mut row, 0x5A);
@@ -77,9 +86,15 @@ fn neon_fill_and_luma_stride_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_native_threshold_and_mask_rows_match_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
         let lhs: Vec<u8> = (0..width + 9)
             .map(|index| ((index * 37 + 19) & 0xff) as u8)
@@ -161,9 +176,15 @@ fn neon_native_threshold_and_mask_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_in_place_byte_update_rows_match_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
         let mut row: Vec<u8> = (0..width + 9)
             .map(|index| ((index * 31 + 23) & 0xff) as u8)
@@ -202,9 +223,15 @@ fn neon_in_place_byte_update_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_sum_abs_diff_rows_match_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
         let prev: Vec<u8> = (0..width * 2 + 17)
             .map(|index| ((index * 31 + 13) & 0xff) as u8)
@@ -240,9 +267,15 @@ fn neon_sum_abs_diff_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_binary_morphology_row_matches_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for len in [3usize, 7, 15, 16, 17, 31, 32, 33, 49, 63, 64, 65] {
         let prev: Vec<u8> = (0..len)
             .map(|index| if (index * 17 + 5) % 11 == 0 { 3 } else { 0 })
@@ -295,9 +328,15 @@ fn neon_binary_morphology_row_matches_scalar_oracles_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_horizontal_3tap_luma_rows_match_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [1usize, 2, 3, 7, 15, 16, 17, 31, 32, 33, 45, 63, 64, 65] {
         let data: Vec<u8> = (0..width)
             .map(|index| ((index * 19 + 37) & 0xff) as u8)
@@ -332,9 +371,15 @@ fn neon_horizontal_3tap_luma_rows_match_scalar_oracles_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_downscale_2x2_u8_row_matches_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [1usize, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
         let row0: Vec<u8> = (0..width * 2)
             .map(|index| ((index * 17 + 9) & 0xff) as u8)
@@ -361,9 +406,15 @@ fn neon_downscale_2x2_u8_row_matches_scalar_oracles_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_grayscale_arithmetic_native_row_matches_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     let modes = [
         GrayscaleArithmeticMode::AbsDiff,
         GrayscaleArithmeticMode::SaturatingAdd,
@@ -415,9 +466,15 @@ fn neon_grayscale_arithmetic_native_row_matches_scalar_oracles_for_tail_widths()
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_grayscale_arithmetic_strided_row_matches_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     let modes = [
         GrayscaleArithmeticMode::AbsDiff,
         GrayscaleArithmeticMode::SaturatingAdd,
@@ -485,9 +542,15 @@ fn neon_grayscale_arithmetic_strided_row_matches_scalar_oracles_for_tail_widths(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_absdiff_prefix_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     fn assert_binary_neon(
         name: &str,
         neon: fn(&[u8], &[u8], &mut [u8]) -> usize,
@@ -525,9 +588,15 @@ fn neon_absdiff_prefix_matches_scalar_oracle_for_tail_widths() {
     );
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_range_mask_prefix_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47] {
         let src: Vec<u8> = (0..width + 9)
             .map(|index| ((index * 29 + 11) & 0xff) as u8)
@@ -552,9 +621,15 @@ fn neon_range_mask_prefix_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_scan_helpers_match_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 63, 64, 65] {
         let mut values: Vec<u8> = (0..width + 9)
             .map(|index| if index % 11 == 3 { 0x80 } else { 0 })

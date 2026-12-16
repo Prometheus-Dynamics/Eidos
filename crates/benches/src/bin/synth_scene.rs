@@ -5,11 +5,17 @@
 //! vignetting are added to the frames.
 //!
 //! ```text
-//! synth_scene --scene room|thin --out DIR [--frames N] [--seed S]
-//!     [--floor strong|weak] [--blur SCALE]
+//! synth_scene --scene room|thin|backoff --out DIR [--frames N] [--seed S]
+//!     [--floor strong|weak] [--blur SCALE] [--size WxH]
 //! ```
 //!
-//! Writes into DIR: `frames.raw` (8-bit grey, 1280x800, concatenated, read
+//! `--size WxH` renders through the same lens at another sensor size: the
+//! intrinsics scale by `W / 1280` and the image is centred, cropping or
+//! padding rows (3840x2160 is the 1280x800 view at 3x, 120 rows cropped
+//! top and bottom). Motion blur scales with it; the lens blur stays about
+//! 1 px, so a larger size has finer detail rather than an upscaled image.
+//!
+//! Writes into DIR: `frames.raw` (8-bit grey, 1280x800 by default, concatenated, read
 //! by `live_map_replay`), `gt_poses.json` (per frame: `position` of the
 //! camera centre and `rotation` camera-to-world, the convention of
 //! `live_map_replay`'s output, and the tags seen), `gt_depth/NNNNNN.f32`
@@ -31,6 +37,7 @@ type BoxError = Box<dyn std::error::Error>;
 type V3 = [f64; 3];
 type M3 = [[f64; 3]; 3];
 
+/// The default image size, the test video's.
 const WIDTH: usize = 1280;
 const HEIGHT: usize = 800;
 const FPS: f64 = 30.0;
@@ -45,8 +52,6 @@ const TAG_HALF: f64 = 4.0 * CELL;
 const BIT_IS_WHITE: bool = true;
 const CAM_HEIGHT: f64 = 1.45;
 const DEPTH_EVERY: usize = 6;
-const QUARTER_W: usize = WIDTH / 4;
-const QUARTER_H: usize = HEIGHT / 4;
 const NOISE_SIGMA: f64 = 1.6;
 /// Lens and sensor blur (`lens_blur`): without it the point-sampled tag
 /// edges alias by about 0.3 px, which corner fitting reads as noise.
@@ -189,11 +194,43 @@ fn value_noise(x: f64, y: f64, seed: u64) -> f64 {
 
 // ----------------------------------------------------------------- camera
 
+/// The rendered image: its size and the fisheye intrinsics at that size.
+#[derive(Clone, Copy)]
+struct Camera {
+    w: usize,
+    h: usize,
+    fx: f64,
+    fy: f64,
+    cx: f64,
+    cy: f64,
+    /// `w / WIDTH`: pixel lengths (motion blur, the flow grid) scale by it.
+    scale: f64,
+}
+
+impl Camera {
+    /// The test video's lens on a `w` x `h` sensor: intrinsics scaled by
+    /// `w / WIDTH` (pixel centres map as `s (u + 0.5) - 0.5`) and the image
+    /// centred vertically. `WIDTH` x `HEIGHT` gives the constants exactly.
+    fn new(w: usize, h: usize) -> Self {
+        let s = w as f64 / WIDTH as f64;
+        let crop = (HEIGHT as f64 * s - h as f64) / 2.0;
+        Self {
+            w,
+            h,
+            fx: FX * s,
+            fy: FY * s,
+            cx: CX * s + (s - 1.0) / 2.0,
+            cy: CY * s + (s - 1.0) / 2.0 - crop,
+            scale: s,
+        }
+    }
+}
+
 /// Unit ray through pixel `(u, v)` (integer pixel centres), camera frame.
 /// Inverts the equidistant fisheye model of `live_map_replay`'s calibration.
-fn ray_dir(u: f64, v: f64) -> V3 {
-    let xd = (u - CX) / FX;
-    let yd = (v - CY) / FY;
+fn ray_dir(cam: &Camera, u: f64, v: f64) -> V3 {
+    let xd = (u - cam.cx) / cam.fx;
+    let yd = (v - cam.cy) / cam.fy;
     let rd = xd.hypot(yd);
     if rd < 1e-12 {
         return [0.0, 0.0, 1.0];
@@ -215,16 +252,19 @@ fn ray_dir(u: f64, v: f64) -> V3 {
 }
 
 /// Pixel of a camera-frame point (equidistant fisheye).
-fn project(p: V3) -> (f64, f64) {
+fn project(cam: &Camera, p: V3) -> (f64, f64) {
     let rho = p[0].hypot(p[1]);
     if rho < 1e-12 {
-        return (CX, CY);
+        return (cam.cx, cam.cy);
     }
     let theta = rho.atan2(p[2]);
     let t2 = theta * theta;
     let thd =
         theta * (1.0 + K[0] * t2 + K[1] * t2 * t2 + K[2] * t2 * t2 * t2 + K[3] * t2 * t2 * t2 * t2);
-    (CX + FX * thd * p[0] / rho, CY + FY * thd * p[1] / rho)
+    (
+        cam.cx + cam.fx * thd * p[0] / rho,
+        cam.cy + cam.fy * thd * p[1] / rho,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -291,6 +331,10 @@ struct Tag {
 
 struct Scene {
     floor_strong: bool,
+    /// The walls carry the strong noise texture of the floor (`--walls strong`).
+    walls_strong: bool,
+    /// A plain 1 m checker on the floor (black and white cells).
+    floor_checker: bool,
     rects: Vec<Rect>,
     boxes: Vec<BoxP>,
     poles: Vec<PoleP>,
@@ -380,6 +424,8 @@ fn loop_point(phi: f64) -> V3 {
 fn build_scene(name: &str, floor_strong: bool, rng: &mut Rng) -> Result<Scene, BoxError> {
     let mut scene = Scene {
         floor_strong,
+        walls_strong: false,
+        floor_checker: false,
         rects: Vec::new(),
         boxes: Vec::new(),
         poles: Vec::new(),
@@ -452,6 +498,26 @@ fn build_scene(name: &str, floor_strong: bool, rng: &mut Rng) -> Result<Scene, B
         class: CLASS_WALL,
         sub: 1,
     });
+
+    if name == "backoff" || name == "turnaway" {
+        // BACKOFF_TAGS=n puts n tags in a row on the wall (ids 7..), 0.22 m apart.
+        let n: usize = std::env::var("BACKOFF_TAGS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1)
+            .max(1);
+        for k in 0..n {
+            let y = (k as f64 - (n as f64 - 1.0) / 2.0) * 0.22;
+            add_tag(
+                &mut scene,
+                7 + k as u32,
+                [ROOM_X, y, CAM_HEIGHT],
+                [-1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            )?;
+        }
+        return Ok(scene);
+    }
 
     // Boxes, and the table (top plus four legs) with its edge near the loop.
     add_box(&mut scene, [1.2, -1.6, 0.0], [1.8, -1.0, 0.45]);
@@ -760,7 +826,10 @@ fn radiance(scene: &Scene, hit: &Hit, o: V3, d: V3) -> f64 {
     let shade = 0.72 + 0.28 * dot(facing, unit(LIGHT)).max(0.0);
     let base = match hit.class {
         CLASS_FLOOR => {
-            if scene.floor_strong {
+            if scene.floor_checker {
+                let cell = (p[0].floor() as i64 + p[1].floor() as i64).rem_euclid(2);
+                if cell == 0 { 60.0 } else { 200.0 }
+            } else if scene.floor_strong {
                 128.0
                     + 70.0
                         * (0.6 * value_noise(p[0] * 33.0, p[1] * 33.0, 11)
@@ -771,6 +840,12 @@ fn radiance(scene: &Scene, hit: &Hit, o: V3, d: V3) -> f64 {
                         * (0.6 * value_noise(p[0] * 100.0, p[1] * 100.0, 13)
                             + 0.4 * value_noise(p[0] * 300.0, p[1] * 300.0, 14))
             }
+        }
+        CLASS_WALL if scene.walls_strong => {
+            128.0
+                + 70.0
+                    * (0.6 * value_noise(p[0] * 33.0 + p[1] * 33.0, p[2] * 33.0, 41)
+                        + 0.4 * value_noise(p[0] * 120.0 + p[1] * 120.0, p[2] * 120.0, 42))
         }
         CLASS_WALL => 178.0 + 4.0 * value_noise(p[0] * 5.0 + p[1] * 5.0, p[2] * 5.0, 21),
         CLASS_BOX => {
@@ -840,6 +915,82 @@ fn tagless_ramp(i: usize) -> f64 {
     }
 }
 
+/// The `backoff` scene: one tag on the east wall at x = ROOM_X, the camera
+/// on the axis (y = 0, height CAM_HEIGHT) holds 0.5 s at 1.5 m, backs off to
+/// 2.5 m at a constant 0.33 m/s, and holds 1 s more. Sampled at `fps`.
+const BACKOFF_S: f64 = 4.5;
+fn trajectory_backoff(n: usize, fps: f64) -> Vec<Pose> {
+    (0..n)
+        .map(|i| {
+            let t = i as f64 / fps;
+            let far: f64 = std::env::var("BACKOFF_FAR")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2.5);
+            // BACKOFF_START: the distance the camera starts at (default 1.5 m).
+            let start: f64 = std::env::var("BACKOFF_START")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.5);
+            let d = start + (far - start) * ((t - 0.5) / 3.0).clamp(0.0, 1.0);
+            let off: f64 = std::env::var("BACKOFF_Y")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.35);
+            let c = [ROOM_X - d, off, CAM_HEIGHT];
+            Pose {
+                c,
+                r: look_rotation(0.0, 0.0),
+            }
+        })
+        .collect()
+}
+
+/// The `turnaway` scene's loop (seconds, camera x, camera y, yaw in degrees),
+/// the tag on the east wall at x = ROOM_X: the camera backs from 1.5 m to
+/// 4 m, turns away 110 degrees for about 2 s, turns back, does the same the
+/// other way, and walks back. Ramps are smoothsteps of the stated length.
+const TURN_S: f64 = 28.0;
+const TURN_KEYS: [(f64, f64, f64, f64); 14] = [
+    (0.0, 1.5, 0.35, 0.0),
+    (2.0, 1.5, 0.35, 0.0),
+    (6.0, -1.0, 0.35, 0.0),
+    (8.0, -1.0, 0.35, 0.0),
+    (9.0, -1.0, 0.35, 110.0),
+    (11.0, -1.0, 0.35, 110.0),
+    (12.0, -1.0, 0.35, 0.0),
+    (16.0, -1.0, 0.35, 0.0),
+    (17.0, -1.0, 0.35, -110.0),
+    (19.0, -1.0, 0.35, -110.0),
+    (20.0, -1.0, 0.35, 0.0),
+    (23.0, -2.5, 0.35, 0.0),
+    (25.0, -2.5, 0.35, 0.0),
+    (28.0, 1.5, 0.35, 0.0),
+];
+
+/// Camera poses for the `turnaway` scene at `fps`, frames `0..n`.
+fn trajectory_turnaway(n: usize, fps: f64) -> Vec<Pose> {
+    (0..n)
+        .map(|i| {
+            let tau = (i as f64 / fps) % TURN_S;
+            let k = TURN_KEYS
+                .windows(2)
+                .find(|w| tau <= w[1].0)
+                .unwrap_or(&TURN_KEYS[TURN_KEYS.len() - 2..]);
+            let (t0, t1) = (k[0].0, k[1].0);
+            let u = ((tau - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            let w = u * u * (3.0 - 2.0 * u);
+            let lerp = |a: f64, b: f64| a + (b - a) * w;
+            let (x, y) = (lerp(k[0].1, k[1].1), lerp(k[0].2, k[1].2));
+            let yaw = lerp(k[0].3, k[1].3).to_radians();
+            Pose {
+                c: [x, y, CAM_HEIGHT],
+                r: look_rotation(yaw, 0.0),
+            }
+        })
+        .collect()
+}
+
 /// Camera poses for frames `0..n`: the walking loop at about 0.9 m/s with
 /// bob and sway, the head sweeping 35 degrees, jerks, and a stretch that
 /// looks at the blank north wall.
@@ -881,17 +1032,20 @@ fn trajectory(n: usize) -> Vec<Pose> {
 
 /// Image motion of the scene (pixels per frame), averaged over a grid of
 /// rays at 2 m: the length and direction of the motion blur.
-fn image_flow(a: &Pose, b: &Pose) -> (f64, f64) {
+fn image_flow(cam: &Camera, a: &Pose, b: &Pose) -> (f64, f64) {
     let (mut sx, mut sy, mut count) = (0.0, 0.0, 0.0);
+    // The grid of the default size, scaled and centred like the image.
+    let crop = (HEIGHT as f64 * cam.scale - cam.h as f64) / 2.0;
     for v in [100.0, 300.0, 500.0, 700.0] {
         for u in [160.0, 480.0, 800.0, 1120.0] {
-            let dc = ray_dir(u, v);
+            let (u, v) = (u * cam.scale, v * cam.scale - crop);
+            let dc = ray_dir(cam, u, v);
             let x = add(a.c, mat_vec(&a.r, mul(dc, 2.0 / dc[2])));
             let pb = mat_t_vec(&b.r, sub(x, b.c));
             if pb[2] <= 0.1 {
                 continue;
             }
-            let (ub, vb) = project(pb);
+            let (ub, vb) = project(cam, pb);
             sx += ub - u;
             sy += vb - v;
             count += 1.0;
@@ -906,56 +1060,58 @@ fn image_flow(a: &Pose, b: &Pose) -> (f64, f64) {
 
 /// Separable binomial blur `[1 4 6 4 1] / 16` along both axes (the lens PSF,
 /// about 1 px sigma).
-fn lens_blur(src: &[f32]) -> Vec<f32> {
+fn lens_blur(cam: &Camera, src: &[f32]) -> Vec<f32> {
+    let (width, height) = (cam.w, cam.h);
     const KERNEL: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
-    let mut tmp = vec![0.0f32; WIDTH * HEIGHT];
-    for y in 0..HEIGHT {
-        let row = &src[y * WIDTH..(y + 1) * WIDTH];
-        for x in 0..WIDTH {
+    let mut tmp = vec![0.0f32; width * height];
+    for y in 0..height {
+        let row = &src[y * width..(y + 1) * width];
+        for x in 0..width {
             let mut acc = 0.0f32;
             for (k, w) in KERNEL.iter().enumerate() {
-                acc += w * row[(x + k).saturating_sub(2).min(WIDTH - 1)];
+                acc += w * row[(x + k).saturating_sub(2).min(width - 1)];
             }
-            tmp[y * WIDTH + x] = acc;
+            tmp[y * width + x] = acc;
         }
     }
-    let mut out = vec![0.0f32; WIDTH * HEIGHT];
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+    let mut out = vec![0.0f32; width * height];
+    for y in 0..height {
+        for x in 0..width {
             let mut acc = 0.0f32;
             for (k, w) in KERNEL.iter().enumerate() {
-                let yy = (y + k).saturating_sub(2).min(HEIGHT - 1);
-                acc += w * tmp[yy * WIDTH + x];
+                let yy = (y + k).saturating_sub(2).min(height - 1);
+                acc += w * tmp[yy * width + x];
             }
-            out[y * WIDTH + x] = acc;
+            out[y * width + x] = acc;
         }
     }
     out
 }
 
 /// Averages `src` along a line of `len` pixels centred on each pixel.
-fn line_blur(src: &[f32], dir: (f64, f64), len: f64) -> Vec<f32> {
-    let steps = (len.ceil() as usize).clamp(1, 60);
+fn line_blur(cam: &Camera, src: &[f32], dir: (f64, f64), len: f64) -> Vec<f32> {
+    let (width, height) = (cam.w, cam.h);
+    let steps = (len.ceil() as usize).clamp(1, (60.0 * cam.scale) as usize);
     let (dx, dy) = dir;
     let sample = |x: f64, y: f64| -> f32 {
-        let x = x.clamp(0.0, (WIDTH - 1) as f64);
-        let y = y.clamp(0.0, (HEIGHT - 1) as f64);
+        let x = x.clamp(0.0, (width - 1) as f64);
+        let y = y.clamp(0.0, (height - 1) as f64);
         let (x0, y0) = (x.floor() as usize, y.floor() as usize);
-        let (x1, y1) = ((x0 + 1).min(WIDTH - 1), (y0 + 1).min(HEIGHT - 1));
+        let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
         let (fx, fy) = ((x - x0 as f64) as f32, (y - y0 as f64) as f32);
-        let top = src[y0 * WIDTH + x0] * (1.0 - fx) + src[y0 * WIDTH + x1] * fx;
-        let bottom = src[y1 * WIDTH + x0] * (1.0 - fx) + src[y1 * WIDTH + x1] * fx;
+        let top = src[y0 * width + x0] * (1.0 - fx) + src[y0 * width + x1] * fx;
+        let bottom = src[y1 * width + x0] * (1.0 - fx) + src[y1 * width + x1] * fx;
         top * (1.0 - fy) + bottom * fy
     };
-    let mut out = vec![0.0f32; WIDTH * HEIGHT];
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+    let mut out = vec![0.0f32; width * height];
+    for y in 0..height {
+        for x in 0..width {
             let mut acc = 0.0f32;
             for k in 0..=steps {
                 let s = len * (k as f64 / steps as f64 - 0.5);
                 acc += sample(x as f64 + s * dx, y as f64 + s * dy);
             }
-            out[y * WIDTH + x] = acc / (steps + 1) as f32;
+            out[y * width + x] = acc / (steps + 1) as f32;
         }
     }
     out
@@ -1130,6 +1286,12 @@ struct Args {
     seed: u64,
     floor: Option<bool>,
     blur: f64,
+    noise: f64,
+    fps: f64,
+    checker: bool,
+    walls_strong: bool,
+    supersample: usize,
+    size: (usize, usize),
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -1141,6 +1303,12 @@ fn parse() -> Result<Args, BoxError> {
         seed: 1,
         floor: None,
         blur: 0.5,
+        noise: NOISE_SIGMA,
+        fps: FPS,
+        checker: false,
+        walls_strong: false,
+        supersample: 1,
+        size: (WIDTH, HEIGHT),
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -1150,6 +1318,24 @@ fn parse() -> Result<Args, BoxError> {
             "--frames" => args.frames = Some(value.parse()?),
             "--seed" => args.seed = value.parse()?,
             "--blur" => args.blur = value.parse()?,
+            "--noise" => args.noise = value.parse()?,
+            "--fps" => args.fps = value.parse()?,
+            "--checker" => args.checker = value == "1",
+            "--supersample" => args.supersample = value.parse::<usize>()?.max(1),
+            "--size" => {
+                let (w, h) = value.split_once('x').ok_or("--size WxH")?;
+                args.size = (w.parse()?, h.parse()?);
+                if args.size.0 < 16 || args.size.1 < 16 {
+                    return Err("--size: at least 16x16".into());
+                }
+            }
+            "--walls" => {
+                args.walls_strong = match value.as_str() {
+                    "strong" => true,
+                    "weak" => false,
+                    other => return Err(format!("unknown walls {other}").into()),
+                }
+            }
             "--floor" => {
                 args.floor = Some(match value.as_str() {
                     "strong" => true,
@@ -1160,8 +1346,11 @@ fn parse() -> Result<Args, BoxError> {
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
-    if args.scene != "room" && args.scene != "thin" {
-        return Err("--scene room|thin".into());
+    if !matches!(
+        args.scene.as_str(),
+        "room" | "thin" | "backoff" | "turnaway"
+    ) {
+        return Err("--scene room|thin|backoff|turnaway".into());
     }
     if args.out.is_empty() {
         return Err("--out DIR".into());
@@ -1175,20 +1364,47 @@ fn main() -> Result<(), BoxError> {
     let args = parse()?;
     // The room has a strong-textured floor, the thin scene the weak one, so
     // the pair covers both floor variants.
-    let floor_strong = args.floor.unwrap_or(args.scene == "room");
-    let frames = args
-        .frames
-        .unwrap_or(if args.scene == "room" { 2000 } else { 800 });
+    let floor_strong = args.floor.unwrap_or(matches!(
+        args.scene.as_str(),
+        "room" | "backoff" | "turnaway"
+    ));
+    let frames = args.frames.unwrap_or(match args.scene.as_str() {
+        "room" => 2000,
+        "backoff" => (BACKOFF_S * args.fps) as usize,
+        "turnaway" => (TURN_S * args.fps) as usize,
+        _ => 800,
+    });
     let out = Path::new(&args.out);
     fs::create_dir_all(out.join("gt_depth"))?;
 
     let mut rng = Rng(args.seed ^ 0x5EED_0000);
-    let scene = build_scene(&args.scene, floor_strong, &mut rng)?;
-    let poses = trajectory(frames);
-    let mut rays = Vec::with_capacity(WIDTH * HEIGHT);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            rays.push(ray_dir(x as f64, y as f64));
+    let mut scene = build_scene(&args.scene, floor_strong, &mut rng)?;
+    scene.floor_checker = args.checker;
+    scene.walls_strong = args.walls_strong;
+    let poses = if args.scene == "backoff" {
+        trajectory_backoff(frames, args.fps)
+    } else if args.scene == "turnaway" {
+        trajectory_turnaway(frames, args.fps)
+    } else {
+        trajectory(frames)
+    };
+    // `--supersample N` traces N x N rays per pixel on a regular grid over
+    // the pixel's square and averages them (area sampling); 1 is the one ray
+    // through the pixel centre, whose tag edges alias by up to half a pixel.
+    let ss = args.supersample;
+    let cam = Camera::new(args.size.0, args.size.1);
+    let (width, height) = (cam.w, cam.h);
+    let (quarter_w, quarter_h) = (width / 4, height / 4);
+    let mut rays = Vec::with_capacity(width * height * ss * ss);
+    for y in 0..height {
+        for x in 0..width {
+            for j in 0..ss {
+                for i in 0..ss {
+                    let du = (i as f64 + 0.5) / ss as f64 - 0.5;
+                    let dv = (j as f64 + 0.5) / ss as f64 - 0.5;
+                    rays.push(ray_dir(&cam, x as f64 + du, y as f64 + dv));
+                }
+            }
         }
     }
 
@@ -1198,13 +1414,17 @@ fn main() -> Result<(), BoxError> {
     let started = Instant::now();
     for (i, pose) in poses.iter().enumerate() {
         let act = cull(&scene, pose);
-        let mut image = vec![0.0f32; WIDTH * HEIGHT];
+        let mut image = vec![0.0f32; width * height];
         let mut bits = 0u32;
-        for (idx, dc) in rays.iter().enumerate() {
-            let dw = mat_vec(&pose.r, *dc);
-            let (value, seen) = shade_pixel(&scene, &act, pose.c, dw);
-            image[idx] = value as f32;
-            bits |= seen;
+        for (idx, pixel_rays) in rays.chunks_exact(ss * ss).enumerate() {
+            let mut sum = 0.0f64;
+            for dc in pixel_rays {
+                let dw = mat_vec(&pose.r, *dc);
+                let (value, seen) = shade_pixel(&scene, &act, pose.c, dw);
+                sum += value;
+                bits |= seen;
+            }
+            image[idx] = (sum / (ss * ss) as f64) as f32;
         }
         let mut seen = Vec::new();
         for (t, tag) in scene.tags.iter().enumerate() {
@@ -1220,36 +1440,37 @@ fn main() -> Result<(), BoxError> {
         } else {
             i.saturating_sub(1)
         };
-        let (fx, fy) = image_flow(pose, &poses[next]);
+        let (fx, fy) = image_flow(&cam, pose, &poses[next]);
         let length = 0.5 * args.blur * fx.hypot(fy);
         let image = if length >= 0.75 {
-            let len = length.min(40.0);
-            line_blur(&image, (fx / fx.hypot(fy), fy / fx.hypot(fy)), len)
+            let len = length.min(40.0 * cam.scale);
+            line_blur(&cam, &image, (fx / fx.hypot(fy), fy / fx.hypot(fy)), len)
         } else {
             image
         };
 
         // Lens blur, vignetting, sensor noise and quantisation.
-        let image = lens_blur(&image);
+        let image = lens_blur(&cam, &image);
         let mut rng =
             Rng(args.seed.wrapping_mul(0x1_0000_0001) ^ (i as u64).wrapping_mul(0x9E37_79B9));
-        let rmax2 = (WIDTH as f64 / 2.0).powi(2) + (HEIGHT as f64 / 2.0).powi(2);
-        let mut bytes = Vec::with_capacity(WIDTH * HEIGHT);
-        for y in 0..HEIGHT {
-            for x in 0..WIDTH {
-                let r2 = ((x as f64 - 639.5).powi(2) + (y as f64 - 399.5).powi(2)) / rmax2;
+        let rmax2 = (width as f64 / 2.0).powi(2) + (height as f64 / 2.0).powi(2);
+        let (mid_x, mid_y) = ((width as f64 - 1.0) / 2.0, (height as f64 - 1.0) / 2.0);
+        let mut bytes = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let r2 = ((x as f64 - mid_x).powi(2) + (y as f64 - mid_y).powi(2)) / rmax2;
                 let v =
-                    image[y * WIDTH + x] as f64 * (1.0 - VIGNETTE * r2) + NOISE_SIGMA * rng.gauss();
+                    image[y * width + x] as f64 * (1.0 - VIGNETTE * r2) + args.noise * rng.gauss();
                 bytes.push(v.round().clamp(0.0, 255.0) as u8);
             }
         }
         frames_file.write_all(&bytes)?;
 
         if i % DEPTH_EVERY == 0 {
-            let mut depth = Vec::with_capacity(QUARTER_W * QUARTER_H * 4);
-            for qy in 0..QUARTER_H {
-                for qx in 0..QUARTER_W {
-                    let dc = ray_dir(4.0 * qx as f64 + 1.5, 4.0 * qy as f64 + 1.5);
+            let mut depth = Vec::with_capacity(quarter_w * quarter_h * 4);
+            for qy in 0..quarter_h {
+                for qx in 0..quarter_w {
+                    let dc = ray_dir(&cam, 4.0 * qx as f64 + 1.5, 4.0 * qy as f64 + 1.5);
                     let dw = mat_vec(&pose.r, dc);
                     let z = trace(&scene, &act, pose.c, dw).map_or(0.0, |h| h.t * dc[2]);
                     depth.extend_from_slice(&(z as f32).to_le_bytes());
@@ -1281,10 +1502,10 @@ fn main() -> Result<(), BoxError> {
         out.join("gt_poses.json"),
         serde_json::to_string(&serde_json::json!({
             "scene": args.scene,
-            "fps": FPS,
+            "fps": args.fps,
             "frames": frames,
-            "width": WIDTH,
-            "height": HEIGHT,
+            "width": width,
+            "height": height,
             "frame_convention": "position: camera centre, world; rotation: camera-to-world (X_world = R X_cam + t), camera x right y down z forward; world Z up",
             "poses": gt_frames,
         }))?,
@@ -1331,26 +1552,27 @@ fn main() -> Result<(), BoxError> {
         },
         "seed": args.seed,
         "frames": frames,
-        "fps": FPS,
+        "fps": args.fps,
         "image": {
-            "width": WIDTH,
-            "height": HEIGHT,
+            "width": width,
+            "height": height,
             "format": "8-bit grey, frames.raw holds the frames back to back, row-major (as live_map_replay reads them)",
             "floor_texture": if floor_strong { "strong" } else { "weak" },
             "noise_sigma_levels": NOISE_SIGMA,
             "lens_blur": "binomial [1 4 6 4 1]/16 along both axes, before noise",
+            "supersample": format!("{0}x{0} rays per pixel averaged (1 = one ray through the pixel centre)", args.supersample),
             "vignetting": VIGNETTE,
             "motion_blur": format!("line integral along the mean image flow of each frame, length {:.2} of the inter-frame motion (0 = off)", args.blur * 0.5),
         },
         "camera": {
             "model": "equidistant fisheye, as live_map_replay's calibration (--lens fisheye)",
-            "fx": FX, "fy": FY, "cx": CX, "cy": CY, "k": K,
+            "fx": cam.fx, "fy": cam.fy, "cx": cam.cx, "cy": cam.cy, "k": K,
             "pixel_centres": "integer coordinates",
         },
         "depth": {
             "files": "gt_depth/NNNNNN.f32, every 6th frame (frame % 6 == 0)",
-            "format": "little-endian f32, 320 x 200 row-major, z-depth in metres along the optical axis, 0 where no surface",
-            "intrinsics": {"fx": FX / 4.0, "fy": FY / 4.0, "cx": (CX - 1.5) / 4.0, "cy": (CY - 1.5) / 4.0, "k": K},
+            "format": format!("little-endian f32, {quarter_w} x {quarter_h} row-major, z-depth in metres along the optical axis, 0 where no surface"),
+            "intrinsics": {"fx": cam.fx / 4.0, "fy": cam.fy / 4.0, "cx": (cam.cx - 1.5) / 4.0, "cy": (cam.cy - 1.5) / 4.0, "k": K},
             "pixel_mapping": "quarter pixel (i, j) is the full-resolution pixel centre (4i + 1.5, 4j + 1.5)",
         },
         "mesh": {

@@ -1,14 +1,16 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
+use eidos_core::FrameRef;
 
 pub(crate) fn execute_perspective_nearest_fixed_point_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::PerspectiveTransform,
 ) -> EidosResult<Option<WarpRowExecution>> {
     let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp == 0 || bpp > 4 {
         return Ok(None);
     }
@@ -16,7 +18,7 @@ pub(crate) fn execute_perspective_nearest_fixed_point_clamp_first_plane(
 }
 
 pub(crate) fn execute_perspective_nearest_fixed_point_clamp_first_plane_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::PerspectiveTransform,
@@ -24,7 +26,7 @@ pub(crate) fn execute_perspective_nearest_fixed_point_clamp_first_plane_window(
     let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp == 0 || bpp > 4 {
         return Ok(None);
     }
@@ -33,7 +35,7 @@ pub(crate) fn execute_perspective_nearest_fixed_point_clamp_first_plane_window(
 }
 
 pub(crate) fn execute_perspective_linear_fixed_point_clamp_luma(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::PerspectiveTransform,
     math: LinearMath,
@@ -41,14 +43,14 @@ pub(crate) fn execute_perspective_linear_fixed_point_clamp_luma(
     let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
         return Ok(None);
     };
-    if first_plane_bytes_per_pixel(validate_readable(src)?.format_class())? != 1 {
+    if first_plane_bytes_per_pixel(validate_readable_ref(src)?)? != 1 {
         return Ok(None);
     }
     execute_fixed_perspective_linear_rows(src, dst, None, fixed, 1, math).map(Some)
 }
 
 pub(crate) fn execute_perspective_linear_fixed_point_clamp_luma_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::PerspectiveTransform,
@@ -57,7 +59,7 @@ pub(crate) fn execute_perspective_linear_fixed_point_clamp_luma_window(
     let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
         return Ok(None);
     };
-    if first_plane_bytes_per_pixel(validate_readable(src)?.format_class())? != 1 {
+    if first_plane_bytes_per_pixel(validate_readable_ref(src)?)? != 1 {
         return Ok(None);
     }
     let window = validate_perspective_window(dst, window)?;
@@ -65,7 +67,7 @@ pub(crate) fn execute_perspective_linear_fixed_point_clamp_luma_window(
 }
 
 pub(crate) fn execute_perspective_linear_fixed_point_clamp_packed_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::PerspectiveTransform,
     math: LinearMath,
@@ -73,7 +75,7 @@ pub(crate) fn execute_perspective_linear_fixed_point_clamp_packed_first_plane(
     let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp <= 1 || bpp > 4 {
         return Ok(None);
     }
@@ -81,7 +83,7 @@ pub(crate) fn execute_perspective_linear_fixed_point_clamp_packed_first_plane(
 }
 
 pub(crate) fn execute_perspective_linear_fixed_point_clamp_packed_first_plane_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::PerspectiveTransform,
@@ -90,7 +92,7 @@ pub(crate) fn execute_perspective_linear_fixed_point_clamp_packed_first_plane_wi
     let Some(fixed) = FixedPerspective3d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp <= 1 || bpp > 4 {
         return Ok(None);
     }
@@ -99,7 +101,7 @@ pub(crate) fn execute_perspective_linear_fixed_point_clamp_packed_first_plane_wi
 }
 
 fn execute_fixed_perspective_linear_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedPerspective3d,
@@ -117,7 +119,7 @@ fn execute_fixed_perspective_linear_rows(
 }
 
 fn execute_fixed_perspective_linear_rows_bpp<const BPP: usize>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedPerspective3d,
@@ -132,7 +134,11 @@ fn execute_fixed_perspective_linear_rows_bpp<const BPP: usize>(
     let y_end = window.map_or(dst.descriptor().height as usize, |window| {
         window.bottom() as usize
     });
-    let source = ValidatedLinearClampSource::new::<BPP>(src, src_width, src_height)?;
+    let planes = src.planes();
+    let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let source = ValidatedLinearClampSource::new::<BPP>(plane, src_width, src_height)?;
     let byte_start = x_start
         .checked_mul(BPP)
         .ok_or(EidosError::InvalidFrameDescriptor {
@@ -208,7 +214,7 @@ fn execute_fixed_perspective_linear_rows_bpp<const BPP: usize>(
 }
 
 fn execute_fixed_perspective_nearest_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedPerspective3d,
@@ -225,7 +231,7 @@ fn execute_fixed_perspective_nearest_rows(
 }
 
 fn execute_fixed_perspective_nearest_rows_bpp<const BPP: usize>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedPerspective3d,
@@ -239,7 +245,11 @@ fn execute_fixed_perspective_nearest_rows_bpp<const BPP: usize>(
     let y_end = window.map_or(dst.descriptor().height as usize, |window| {
         window.bottom() as usize
     });
-    let source = ValidatedNearestClampSource::new::<BPP>(src, src_width, src_height)?;
+    let planes = src.planes();
+    let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let source = ValidatedNearestClampSource::new::<BPP>(plane, src_width, src_height)?;
     let byte_start = x_start
         .checked_mul(BPP)
         .ok_or(EidosError::InvalidFrameDescriptor {

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "The Eidos Daedalus nodes as a native Daedalus plugin (cdylib)."
 publish = false
@@ -15,25 +14,27 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
-# Direct, so a build can turn on Daedalus features for the library (the load
-# test adds `daedalus/engine`, as its host has it).
-daedalus = { workspace = true, features = ["dylib-plugins"] }
-# `dylib`, like a host that loads the library through `eidos-daedalus`, so
-# both sides build `eidos-daedalus` (and its types) identically.
+daedalus = { workspace = true, features = ["std"] }
+daedalus-cpu-plugin.workspace = true
+daedalus-loader.workspace = true
+daedalus-registry.workspace = true
 eidos-daedalus = { workspace = true, features = ["dylib"] }
 
 [features]
 default = []
 rayon = ["eidos-daedalus/rayon"]
 simd = ["eidos-daedalus/simd"]
-neon = ["eidos-daedalus/neon"]
+neon = ["simd", "eidos-daedalus/neon"]
+rvv = ["simd", "eidos-daedalus/rvv"]
 x86 = ["eidos-daedalus/x86"]
-stage-timing = ["eidos-daedalus/stage-timing"]
+# Edge TPU models on a Lemnos `npu/1` device (see eidos-daedalus).
+lemnos-npu = ["eidos-daedalus/lemnos-npu"]
 
 # `export_eidos_plugin!` (`daedalus::export_plugin!`) emits
 # `#[unsafe(no_mangle)]` entry points, which the workspace's
 # `unsafe_code = "forbid"` cannot allow; this crate denies it instead, and
 # the macro allows it on the module it expands to.
+backend-test-override = ["eidos-daedalus/backend-test-override"]
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

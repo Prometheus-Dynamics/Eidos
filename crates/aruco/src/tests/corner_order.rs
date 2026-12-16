@@ -11,10 +11,11 @@ use crate::{
     DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
     MarkerValidationConfig, MarkerValidator, PointF, PointI, QuadDecodePolicy,
     QuadDetectionDecoder, RefinedCorners, RefinedQuad, SUBPIXEL_QUAD_EDGE_OFFSET,
-    ValidatedDetections, clockwise_corners, clockwise_quad, dictionary, marker_order,
-    quad_signed_area2, rescale_quads_subpixel,
+    ValidatedDetections, dictionary, quad_signed_area2, rescale_quads_subpixel,
 };
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, MaskFrame, MediaFormat,
+};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 const SIZE: u32 = 200;
@@ -181,48 +182,13 @@ fn assert_marker_order(corners: [PointF; 4], truth: [PointF; 4], tolerance: f32,
 fn mask_for(frame: &FrameLease) -> MaskFrame {
     let format = MediaFormat::new(
         FourCc::R8,
-        frame.meta().format.resolution,
+        frame.format().resolution,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
-}
-
-#[test]
-fn marker_order_and_winding_helpers() {
-    let square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| PointF { x, y });
-    assert!(
-        quad_signed_area2(square) > 0.0,
-        "clockwise on screen is positive"
-    );
-    for rotation in 0..4u8 {
-        let order = marker_order(square, rotation);
-        assert_eq!(order[usize::from(rotation)], square[0]);
-        assert_eq!(
-            RefinedQuad {
-                corners: square,
-                refined: true,
-            }
-            .marker_order(rotation),
-            order
-        );
-    }
-    assert_eq!(marker_order(square, 4), square, "rotation is taken mod 4");
-    let mirrored = [square[0], square[3], square[2], square[1]];
-    assert!(quad_signed_area2(mirrored) < 0.0);
-    assert_eq!(clockwise_corners(mirrored), square);
-    assert_eq!(clockwise_corners(square), square);
-    let quad = rounded(square);
-    assert_eq!(
-        clockwise_quad(ArucoQuad {
-            corners: [
-                quad.corners[0],
-                quad.corners[3],
-                quad.corners[2],
-                quad.corners[1]
-            ],
-        }),
-        quad
-    );
+    MaskFrame::from_frame_unchecked(
+        eidos_core::allocate_host_frame(format, 0, None, None).expect("mask"),
+    )
 }
 
 #[test]
@@ -248,7 +214,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     };
                     let detections = decoder
                         .apply(DecodeQuadsArgs {
-                            frame: &frame,
+                            frame: (&frame).into(),
                             quads: &quads,
                         })
                         .expect("decode")
@@ -262,7 +228,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     refiner
                         .apply_into(
                             CornerRefineArgs {
-                                frame: &frame,
+                                frame: (&frame).into(),
                                 detections: &detections,
                             },
                             &mut refined,
@@ -284,7 +250,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     decoder
                         .apply_subpixel_into(
                             DecodeSubpixelQuadsArgs {
-                                frame: &frame,
+                                frame: (&frame).into(),
                                 quads: &subpixel,
                             },
                             &mut decoded,
@@ -299,7 +265,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     refiner
                         .apply_corners_into(
                             CornerRefineCornersArgs {
-                                frame: &frame,
+                                frame: (&frame).into(),
                                 corners: &corners,
                             },
                             &mut refined,
@@ -340,7 +306,7 @@ fn weak_decode_refinement_reports_marker_order() {
         decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame,
+                    frame: frame.into(),
                     quads: &subpixel,
                 },
                 &mut detections,
@@ -350,10 +316,14 @@ fn weak_decode_refinement_reports_marker_order() {
         (detections, refined, decoder.last_report())
     };
     for degrees in ANGLES {
-        // Small cells, so the insets stay within the refiner's search.
+        // Small cells, so the insets stay within the refiner's search. The
+        // marker is turned an extra half turn and the insets with it: the
+        // AprilTag tables became the printed orientation (a half turn from
+        // OpenCV's), and this keeps the frame and the quads this case was
+        // built on.
         let marker = RotatedMarker {
             cell: 4.0,
-            ..RotatedMarker::new(kind, 31, degrees)
+            ..RotatedMarker::new(kind, 31, degrees + 180.0)
         };
         let frame = marker.frame();
         let truth = marker.truth();
@@ -365,7 +335,7 @@ fn weak_decode_refinement_reports_marker_order() {
                 (side - inset - 1.0, side - inset),
                 (inset, side - inset),
             ]
-            .map(|(u, v)| marker.to_image(u, v))
+            .map(|(u, v)| marker.to_image(side - u, side - v))
         };
         // The smallest inset at which the plain decode is weak (no decode,
         // or more corrections than validation allows).
@@ -413,7 +383,7 @@ fn pipeline(
     if runs_route {
         let mut runs = crate::CompactRunImage::default();
         mask_prep
-            .apply_runs_into(&frame, &mut runs)
+            .apply_runs_into((&frame).into(), &mut runs)
             .expect("runs prep");
         finder
             .apply_runs_into(&runs, &mut quads)
@@ -422,7 +392,7 @@ fn pipeline(
         let mut mask = mask_for(&frame);
         mask_prep
             .apply(ArucoMaskPrepArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("mask prep");
@@ -453,7 +423,7 @@ fn pipeline(
         decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &candidates,
                 },
                 &mut decoded,
@@ -464,7 +434,7 @@ fn pipeline(
         validator
             .apply_subpixel_into(
                 MarkerValidateSubpixelArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &decoded,
                     corners: &corners,
                 },
@@ -485,7 +455,7 @@ fn pipeline(
         refiner
             .apply_corners_into(
                 CornerRefineCornersArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     corners: &kept,
                 },
                 &mut refined,
@@ -495,7 +465,7 @@ fn pipeline(
         decoder
             .apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &quads,
                 },
                 &mut decoded,
@@ -504,7 +474,7 @@ fn pipeline(
         validator
             .apply_into(
                 MarkerValidateArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &decoded,
                 },
                 &mut validated,
@@ -513,7 +483,7 @@ fn pipeline(
         refiner
             .apply_into(
                 CornerRefineArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &validated.kept,
                 },
                 &mut refined,
@@ -619,7 +589,8 @@ fn catalog_bit_grid_decode_reports_marker_order() {
                 sample_mode: crate::BitGridSampleMode::Mean3x3,
             });
             let mut grids = catalog::PackedBitGrids::default();
-            catalog::sample_bit_grids(&mut sampler, &frame, &quads, &mut grids).expect("sample");
+            catalog::sample_bit_grids(&mut sampler, (&frame).into(), &quads, &mut grids)
+                .expect("sample");
             let mut detections = ArucoDetections::default();
             catalog::decode_bit_grids(
                 &crate::QuadDecoder::new(dict),

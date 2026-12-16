@@ -14,7 +14,7 @@ pub(crate) fn min_max_luma(frame: &crate::LumaFrame) -> EidosResult<(u8, u8)> {
     const CHUNK: usize = 64 * 1024;
     let rows = luma_source(frame.as_frame(), LumaPolicy::PreferNative)?.rows()?;
     if !matches!(rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-        return min_max_luma_rows(rows);
+        return min_max_luma_rows(&rows);
     }
     let mut range = (u8::MAX, u8::MIN);
     let mut scan = |span: &[u8]| {
@@ -92,17 +92,43 @@ mod tests {
 
     #[test]
     fn vector_min_max_matches_the_scalar_scan_at_every_length() {
-        for len in (0..140).chain([1000, 4097]) {
-            for fill in [None, Some(0u8), Some(255)] {
-                let span: Vec<u8> = (0..len)
-                    .map(|i| fill.unwrap_or(((i * 97 + len * 13) % 251 + 2) as u8))
-                    .collect();
-                let expected = (
-                    span.iter().copied().min().unwrap_or(u8::MAX),
-                    span.iter().copied().max().unwrap_or(u8::MIN),
-                );
-                assert_eq!(dispatch(MinMax { span: &span }).0, expected, "len {len}");
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.min_max_normalize",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.min_max_normalize",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.min_max_normalize",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.min_max_normalize",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.min_max_normalize",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for len in (0..140).chain([1000, 4097]) {
+                    for fill in [None, Some(0u8), Some(255)] {
+                        let span: Vec<u8> = (0..len)
+                            .map(|i| fill.unwrap_or(((i * 97 + len * 13) % 251 + 2) as u8))
+                            .collect();
+                        let expected = (
+                            span.iter().copied().min().unwrap_or(u8::MAX),
+                            span.iter().copied().max().unwrap_or(u8::MIN),
+                        );
+                        assert_eq!(dispatch(MinMax { span: &span }).0, expected, "len {len}");
+                    }
+                }
+            },
+        );
     }
 }

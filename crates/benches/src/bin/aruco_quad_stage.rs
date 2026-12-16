@@ -29,7 +29,10 @@ use eidos_aruco::{
     scale_coord_between_levels,
 };
 use eidos_benches::heap_counter;
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution,
+    allocate_host_frame, frame_from_visible_bytes,
+};
 use eidos_detectors::aruco::{
     ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
     CandidateQuadFinderArgs, CandidateQuadFinderConfig,
@@ -132,12 +135,12 @@ fn main() -> Result<(), BoxError> {
     let mut new_score = Score::default();
     for (k, file) in files.iter().enumerate() {
         mask_prep.apply(ArucoMaskPrepArgs {
-            src: &half[k],
+            src: (&half[k]).into(),
             dst: &mut mask,
         })?;
         let (quads, _) = quad_finder.apply(CandidateQuadFinderArgs { mask: &mask })?;
         old_quads.items.clone_from(&quads.items);
-        mask_prep.apply_runs_into(&half[k], &mut runs_image)?;
+        mask_prep.apply_runs_into((&half[k]).into(), &mut runs_image)?;
         mask_runs.rebuild_from_mask(&mask)?;
         if mask_runs.runs() != runs_image.runs()
             || mask_runs.row_offsets() != runs_image.row_offsets()
@@ -175,7 +178,7 @@ fn main() -> Result<(), BoxError> {
             scale_quads(quads, &mut scaled, (full_w, full_h), (half_w, half_h));
             decoder.apply_into(
                 DecodeQuadsArgs {
-                    frame: &full[k],
+                    frame: (&full[k]).into(),
                     quads: &scaled,
                 },
                 &mut detections,
@@ -209,14 +212,14 @@ fn main() -> Result<(), BoxError> {
         for k in 0..files.len() {
             let t0 = Instant::now();
             mask_prep.apply(ArucoMaskPrepArgs {
-                src: &half[k],
+                src: (&half[k]).into(),
                 dst: &mut mask,
             })?;
             let t1 = Instant::now();
             let (quads, _) = quad_finder.apply(CandidateQuadFinderArgs { mask: &mask })?;
             std::hint::black_box(quads.items.len());
             let t2 = Instant::now();
-            mask_prep.apply_runs_into(&half[k], &mut runs_image)?;
+            mask_prep.apply_runs_into((&half[k]).into(), &mut runs_image)?;
             let t3 = Instant::now();
             quad_finder.apply_runs_into(&runs_image, &mut new_quads)?;
             std::hint::black_box(new_quads.items.len());
@@ -249,7 +252,7 @@ fn main() -> Result<(), BoxError> {
         for k in 0..files.len() {
             let (result, stats) = counter.measure_call(|| {
                 mask_prep.apply(ArucoMaskPrepArgs {
-                    src: &half[k],
+                    src: (&half[k]).into(),
                     dst: &mut mask,
                 })
             });
@@ -262,8 +265,8 @@ fn main() -> Result<(), BoxError> {
             });
             result?;
             allocs[1] += stats.allocs;
-            let (result, stats) =
-                counter.measure_call(|| mask_prep.apply_runs_into(&half[k], &mut runs_image));
+            let (result, stats) = counter
+                .measure_call(|| mask_prep.apply_runs_into((&half[k]).into(), &mut runs_image));
             result?;
             allocs[2] += stats.allocs;
             let (result, stats) =
@@ -438,22 +441,26 @@ fn downscale2(image: &Gray) -> Gray {
 fn gray_frame(image: &Gray) -> Result<FrameLease, BoxError> {
     let resolution =
         Resolution::new(image.width as u32, image.height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    let mut frame = FrameLease::allocate_host_owned(format, 0)?;
-    let width = image.width;
-    let mut rows = frame.visible_rows_mut(0)?;
-    rows.for_each_row_mut(|y, mut row| {
-        row.data()[..width].copy_from_slice(&image.data[y * width..(y + 1) * width]);
-    });
-    Ok(frame)
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    Ok(frame_from_visible_bytes(format, 0, &image.data)?)
 }
 
 fn mask_frame(width: usize, height: usize) -> Result<MaskFrame, BoxError> {
     let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    Ok(MaskFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
-    ))
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    Ok(MaskFrame::from_frame_unchecked(allocate_host_frame(
+        format, 0, None, None,
+    )?))
 }
 
 /// Parses the replay `truth.json`: `{ "<path>": { "placed": [ids],

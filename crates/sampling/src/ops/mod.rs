@@ -67,14 +67,14 @@ impl LumaGridSampler {
             }
             if border == BorderMode::Clamp {
                 let mut points = points.iter();
-                let backend = sample_bilinear_clamp_luma(rows, size, dst, || {
+                let backend = sample_bilinear_clamp_luma(&rows, size, dst, || {
                     Ok(*points.next().expect("one point per output"))
                 })?;
                 return Ok(sampled(backend, dst.len(), 4));
             }
             for (point, out) in points.iter().zip(dst.iter_mut()) {
                 *out =
-                    sample_luma_bilinear(border, rows, size.width, size.height, point.x, point.y)?;
+                    sample_luma_bilinear(border, &rows, size.width, size.height, point.x, point.y)?;
             }
             Ok(sampled(CvBackendKind::Scalar, points.len(), 4))
         })
@@ -91,7 +91,7 @@ impl LumaGridSampler {
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
             let backend =
-                sample_grid_luma_centers_routed(border, rows, size, grid, interpolation, dst)?;
+                sample_grid_luma_centers_routed(border, &rows, size, grid, interpolation, dst)?;
             Ok(sampled(
                 backend,
                 dst.len(),
@@ -113,7 +113,7 @@ impl LumaGridSampler {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
             let backend = sample_homography_grid_luma_centers_routed(
                 border,
-                rows,
+                &rows,
                 size,
                 dst_to_src,
                 grid,
@@ -143,7 +143,7 @@ impl LumaGridSampler {
             let backend = sample_cell_grid_luma_routed(
                 mode,
                 border,
-                rows,
+                &rows,
                 size,
                 grid,
                 cell,
@@ -176,7 +176,7 @@ impl LumaPatchExtractor {
         dst: &mut [u8],
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            fill_luma_patch(border, rows, size, origin, patch, dst)?;
+            fill_luma_patch(border, &rows, size, origin, patch, dst)?;
             Ok(sampled(CvBackendKind::Scalar, dst.len(), 1))
         })
     }
@@ -200,7 +200,7 @@ impl LumaRemapper {
     ) -> EidosResult<()> {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
             let (backend, execution) =
-                fill_luma_remap_nearest_routed(border, rows, size, map, dst)?;
+                fill_luma_remap_nearest_routed(border, &rows, size, map, dst)?;
             Ok(sampled(backend, dst.len(), 1).on(execution))
         })
     }
@@ -220,18 +220,17 @@ impl LumaRemapper {
     ) -> EidosResult<()> {
         let derived_luma = &mut self.derived_luma;
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
-            let decoded = if matches!(
+            let rows = if matches!(
                 rows.kind(),
                 LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
             ) {
-                derived_luma.copy(rows)?;
-                Some(derived_luma.rows_or(rows)?)
+                derived_luma.copy(&rows)?;
+                derived_luma.rows_or(rows)?
             } else {
-                None
+                rows
             };
-            let rows = decoded.unwrap_or(rows);
             let (backend, execution) =
-                fill_luma_remap_bilinear_routed(border, rows, size, map, dst)?;
+                fill_luma_remap_bilinear_routed(border, &rows, size, map, dst)?;
             Ok(sampled(backend, dst.len(), 4).on(execution))
         })
     }
@@ -305,31 +304,26 @@ fn measure_luma_sampling(
     src: LumaSource<'_>,
     work: impl FnOnce(LumaRows<'_>, SampleSize) -> EidosResult<Sampled>,
 ) -> EidosResult<()> {
-    let descriptor = src.frame().descriptor();
-    metrics.measure(
-        descriptor.fourcc,
-        FourCc::R8,
-        CvDimensions::from(&descriptor),
-        || {
-            let rows = src.rows()?;
-            let path = match rows.kind() {
-                LumaSourceKind::Native | LumaSourceKind::Nv12 => CvPathKind::Native,
-                LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
-                    CvPathKind::DerivedLuma
-                }
-            };
-            let size = SampleSize {
-                width: rows.width(),
-                height: rows.len(),
-            };
-            let sampled = work(rows, size)?;
-            eidos_frame::backend_tally::note(sampled.backend, sampled.outputs as usize);
-            let run = sampled
-                .execution
-                .on(CvRun::new(path, sampled.backend).with_pixels(sampled.reads, sampled.outputs));
-            Ok(((), run))
-        },
-    )
+    let format = src.frame().format();
+    metrics.measure(format.code, FourCc::R8, CvDimensions::from(format), || {
+        let rows = src.rows()?;
+        let path = match rows.kind() {
+            LumaSourceKind::Native | LumaSourceKind::Nv12 => CvPathKind::Native,
+            LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
+                CvPathKind::DerivedLuma
+            }
+        };
+        let size = SampleSize {
+            width: rows.width(),
+            height: rows.len(),
+        };
+        let sampled = work(rows, size)?;
+        eidos_frame::backend_tally::note(sampled.backend, sampled.outputs as usize);
+        let run = sampled
+            .execution
+            .on(CvRun::new(path, sampled.backend).with_pixels(sampled.reads, sampled.outputs));
+        Ok(((), run))
+    })
 }
 
 /// Every luma source format the samplers read, each producing `R8` samples.

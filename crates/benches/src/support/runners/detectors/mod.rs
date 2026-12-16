@@ -15,32 +15,43 @@ pub(crate) fn run_detector_catalog_row(
             let mut op = eidos_detectors::aruco::ArucoMaskPrep::new(
                 eidos_detectors::aruco::ArucoMaskPrepConfig::default(),
             );
-            for _ in 0..iterations {
-                op.apply(eidos_detectors::aruco::ArucoMaskPrepArgs {
-                    src: &frame,
-                    dst: &mut mask,
-                })?;
-                checksum = checksum.saturating_add(mask.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(eidos_detectors::aruco::ArucoMaskPrepArgs {
+                        src: (&frame).into(),
+                        dst: &mut mask,
+                    })?;
+                    checksum = checksum.saturating_add(mask.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
         }
         "find_candidate_quads" => {
             let mut op = eidos_detectors::aruco::CandidateQuadFinder::new(
                 eidos_detectors::aruco::CandidateQuadFinderConfig::default(),
             );
-            for _ in 0..iterations {
-                let (quads, _) =
-                    op.apply(eidos_detectors::aruco::CandidateQuadFinderArgs { mask: &mask })?;
-                checksum = checksum.saturating_add(quads.items.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    let (quads, _) =
+                        op.apply(eidos_detectors::aruco::CandidateQuadFinderArgs { mask: &mask })?;
+                    checksum = checksum.saturating_add(quads.items.len() as u64);
+                }
+                Ok(())
+            })?;
         }
         "detect_aruco" | "run_pipeline" => {
             let mut op = eidos_detectors::aruco::ArucoDetector::new(
                 eidos_detectors::aruco::ArucoDetectorConfig::default(),
             );
-            for _ in 0..iterations {
-                checksum = checksum
-                    .saturating_add(op.apply_with_report(&frame)?.detections.items.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum =
+                        checksum.saturating_add(
+                            op.apply_with_report(&frame)?.detections.items.len() as u64,
+                        );
+                }
+                Ok(())
+            })?;
         }
         _ => return missing_runner("detectors", row.operation),
     }

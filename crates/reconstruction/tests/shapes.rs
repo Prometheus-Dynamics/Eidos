@@ -493,120 +493,133 @@ fn zero_weight_pixels_are_skipped() {
 
 #[test]
 fn raycasting_from_a_new_pose_matches_the_scene() {
-    for (lens, calibration) in lenses() {
-        let voxel = 0.03f32;
-        let scene = Scene {
-            shapes: vec![
-                Shape::Room {
-                    min: [-2.0, -1.5, -0.2],
-                    max: [2.0, 1.5, 2.4],
-                },
-                Shape::Sphere {
-                    centre: [0.4, 0.3, 0.6],
-                    radius: 0.35,
-                },
-                Shape::Box {
-                    min: [-1.0, -0.6, -0.2],
-                    max: [-0.4, 0.1, 0.5],
-                },
-            ],
-        };
-        let target = [0.0, 0.0, 0.5];
-        let mut poses = Vec::new();
-        for k in 0..12 {
-            let a = k as f64 / 12.0 * std::f64::consts::TAU;
-            poses.push(look_at(
-                [1.3 * a.cos(), 1.0 * a.sin(), 1.4],
-                target,
-                [0.0, 0.0, 1.0],
-            ));
-        }
-        let mut volume = TsdfVolume::new(TsdfConfig::with_voxel_size(voxel)).expect("volume");
-        let mut integrator = TsdfIntegrator::new(IntegrationConfig::default()).expect("integrator");
-        integrate_views(
-            &mut volume,
-            &mut integrator,
-            &scene,
-            &calibration,
-            &poses,
-            |_| 90,
-        );
-
-        let novel = look_at([0.5, -0.7, 1.2], [0.1, 0.2, 0.4], [0.0, 0.0, 1.0]);
-        let (truth, _) = render(&scene, &calibration, &novel, W, H, |_| 0);
-        let mut view = RenderedView::default();
-        Raycaster::new()
-            .render(
-                &volume,
-                &calibration,
-                &novel,
-                W,
-                H,
-                &RaycastConfig::default(),
-                &mut view,
-            )
-            .expect("render");
-        let mut errors = Vec::new();
-        let mut misses = 0;
-        let mut normal_errors = 0;
-        let pose_m = novel.rotation.m;
-        let origin = [
-            novel.translation.x,
-            novel.translation.y,
-            novel.translation.z,
-        ];
-        for y in 0..H {
-            for x in 0..W {
-                let t = truth[y * W + x];
-                if t <= 0.0 {
-                    continue;
-                }
-                let r = view.depth[y * W + x];
-                if r <= 0.0 {
-                    misses += 1;
-                    continue;
-                }
-                errors.push(f64::from((r - t).abs() / voxel));
-                // The rendered normal (camera frame) against the shape's.
-                let n = f64x3(view.normals[y * W + x]);
-                let n_ref = [0, 1, 2]
-                    .map(|i| pose_m[i][0] * n[0] + pose_m[i][1] * n[1] + pose_m[i][2] * n[2]);
-                let ray = eidos_calibration::unproject_pixel(
-                    eidos_calibration::PixelCoordinate {
-                        u: x as f64,
-                        v: y as f64,
+    // The scalar lane's evidence for reconstruction.tsdf_raycast.
+    let check = || {
+        for (lens, calibration) in lenses() {
+            let voxel = 0.03f32;
+            let scene = Scene {
+                shapes: vec![
+                    Shape::Room {
+                        min: [-2.0, -1.5, -0.2],
+                        max: [2.0, 1.5, 2.4],
                     },
+                    Shape::Sphere {
+                        centre: [0.4, 0.3, 0.6],
+                        radius: 0.35,
+                    },
+                    Shape::Box {
+                        min: [-1.0, -0.6, -0.2],
+                        max: [-0.4, 0.1, 0.5],
+                    },
+                ],
+            };
+            let target = [0.0, 0.0, 0.5];
+            let mut poses = Vec::new();
+            for k in 0..12 {
+                let a = k as f64 / 12.0 * std::f64::consts::TAU;
+                poses.push(look_at(
+                    [1.3 * a.cos(), 1.0 * a.sin(), 1.4],
+                    target,
+                    [0.0, 0.0, 1.0],
+                ));
+            }
+            let mut volume = TsdfVolume::new(TsdfConfig::with_voxel_size(voxel)).expect("volume");
+            let mut integrator =
+                TsdfIntegrator::new(IntegrationConfig::default()).expect("integrator");
+            integrate_views(
+                &mut volume,
+                &mut integrator,
+                &scene,
+                &calibration,
+                &poses,
+                |_| 90,
+            );
+
+            let novel = look_at([0.5, -0.7, 1.2], [0.1, 0.2, 0.4], [0.0, 0.0, 1.0]);
+            let (truth, _) = render(&scene, &calibration, &novel, W, H, |_| 0);
+            let mut view = RenderedView::default();
+            Raycaster::new()
+                .render(
+                    &volume,
                     &calibration,
+                    &novel,
+                    W,
+                    H,
+                    &RaycastConfig::default(),
+                    &mut view,
                 )
-                .expect("ray");
-                let dir =
-                    [0, 1, 2].map(|i| pose_m[i][0] * ray.x + pose_m[i][1] * ray.y + pose_m[i][2]);
-                let p = add(origin, scale(dir, f64::from(t)));
-                let (_, shape) = scene.hit(origin, dir).expect("hit");
-                if dot(n_ref, scene.shapes[shape].normal(p)) < 0.9 {
-                    normal_errors += 1;
+                .expect("render");
+            let mut errors = Vec::new();
+            let mut misses = 0;
+            let mut normal_errors = 0;
+            let pose_m = novel.rotation.m;
+            let origin = [
+                novel.translation.x,
+                novel.translation.y,
+                novel.translation.z,
+            ];
+            for y in 0..H {
+                for x in 0..W {
+                    let t = truth[y * W + x];
+                    if t <= 0.0 {
+                        continue;
+                    }
+                    let r = view.depth[y * W + x];
+                    if r <= 0.0 {
+                        misses += 1;
+                        continue;
+                    }
+                    errors.push(f64::from((r - t).abs() / voxel));
+                    // The rendered normal (camera frame) against the shape's.
+                    let n = f64x3(view.normals[y * W + x]);
+                    let n_ref = [0, 1, 2]
+                        .map(|i| pose_m[i][0] * n[0] + pose_m[i][1] * n[1] + pose_m[i][2] * n[2]);
+                    let ray = eidos_calibration::unproject_pixel(
+                        eidos_calibration::PixelCoordinate {
+                            u: x as f64,
+                            v: y as f64,
+                        },
+                        &calibration,
+                    )
+                    .expect("ray");
+                    let dir = [0, 1, 2]
+                        .map(|i| pose_m[i][0] * ray.x + pose_m[i][1] * ray.y + pose_m[i][2]);
+                    let p = add(origin, scale(dir, f64::from(t)));
+                    let (_, shape) = scene.hit(origin, dir).expect("hit");
+                    if dot(n_ref, scene.shapes[shape].normal(p)) < 0.9 {
+                        normal_errors += 1;
+                    }
                 }
             }
+            let seen = errors.len() + misses;
+            let p90 = quantile(&mut errors, 0.9);
+            let median = quantile(&mut errors, 0.5);
+            // The fisheye's novel view takes in floor and ceiling that no
+            // training view saw.
+            assert!(
+                misses * 20 < seen,
+                "{lens}: {misses} of {seen} pixels missed"
+            );
+            let p75 = quantile(&mut errors, 0.75);
+            // The tail is the rounded room corners and object edges.
+            assert!(
+                median < 0.02 && p75 < 0.1 && p90 < 0.2,
+                "{lens}: depth error median {median:.4} p75 {p75:.4} p90 {p90:.4} voxels"
+            );
+            assert!(
+                normal_errors * 20 < seen,
+                "{lens}: {normal_errors} of {seen} normals off by over 25 degrees"
+            );
         }
-        let seen = errors.len() + misses;
-        let p90 = quantile(&mut errors, 0.9);
-        let median = quantile(&mut errors, 0.5);
-        // The fisheye's novel view takes in floor and ceiling that no
-        // training view saw.
-        assert!(
-            misses * 20 < seen,
-            "{lens}: {misses} of {seen} pixels missed"
-        );
-        let p75 = quantile(&mut errors, 0.75);
-        // The tail is the rounded room corners and object edges.
-        assert!(
-            median < 0.02 && p75 < 0.1 && p90 < 0.2,
-            "{lens}: depth error median {median:.4} p75 {p75:.4} p90 {p90:.4} voxels"
-        );
-        assert!(
-            normal_errors * 20 < seen,
-            "{lens}: {normal_errors} of {seen} normals off by over 25 degrees"
-        );
+    };
+    let recorded = std::env::var_os("ACCEL_SCALAR_LANE").is_some()
+        && ["eidos.reconstruction.tsdf_raycast"].iter().all(|op| {
+            daedalus_accel::conform(op, daedalus_accel::Backend::Scalar, || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check)).is_ok()
+            })
+        });
+    if !recorded {
+        check();
     }
 }
 

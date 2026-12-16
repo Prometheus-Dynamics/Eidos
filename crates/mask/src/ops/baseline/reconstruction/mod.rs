@@ -33,6 +33,42 @@ pub(crate) fn reconstruct_mask_rows(
     current.clear();
     current.resize(pixels, 0);
     queue.clear();
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::ops::rvv::reconstruct(
+        |y| marker_rows.row(y).map(|row| row.data()),
+        |y| mask_rows.row(y).map(|row| row.data()),
+        width,
+        height,
+        matches!(connectivity, crate::Connectivity::Eight),
+        current,
+        queue,
+    )
+    .is_some()
+    {
+        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        dst_rows.for_each_row_mut(|y, mut row| {
+            row.data()[..width].copy_from_slice(&current[y * width..(y + 1) * width]);
+        });
+        return Ok(());
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::ops::neon::reconstruct(
+        |y| marker_rows.row(y).map(|row| row.data()),
+        |y| mask_rows.row(y).map(|row| row.data()),
+        width,
+        height,
+        matches!(connectivity, crate::Connectivity::Eight),
+        current,
+        queue,
+    )
+    .is_some()
+    {
+        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        dst_rows.for_each_row_mut(|y, mut row| {
+            row.data()[..width].copy_from_slice(&current[y * width..(y + 1) * width]);
+        });
+        return Ok(());
+    }
     for y in 0..height {
         let marker_row = marker_rows
             .row(y)
@@ -85,6 +121,9 @@ pub(crate) fn reconstruct_mask_rows(
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn mask_rows_equal(
     lhs_rows: &eidos_core::VisibleRows<'_>,
     rhs_rows: &eidos_core::VisibleRows<'_>,
@@ -92,12 +131,16 @@ fn mask_rows_equal(
     height: usize,
 ) -> EidosResult<bool> {
     for y in 0..height {
-        let lhs_row = lhs_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "reconstruction marker row is outside mask data",
-        })?;
-        let rhs_row = rhs_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "reconstruction mask row is outside mask data",
-        })?;
+        let lhs_row = lhs_rows
+            .row(y)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "reconstruction marker row is outside mask data",
+            })?;
+        let rhs_row = rhs_rows
+            .row(y)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "reconstruction mask row is outside mask data",
+            })?;
         if lhs_row.data()[..width] != rhs_row.data()[..width] {
             return Ok(false);
         }

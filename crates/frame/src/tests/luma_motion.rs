@@ -2,18 +2,20 @@ use super::*;
 
 #[test]
 fn threshold_luma_native_row_matches_scalar_oracle_for_tail_widths() {
-    let src: Vec<u8> = (0..37)
-        .map(|index| ((index * 19 + 7) & 0xff) as u8)
-        .collect();
-    for level in [0, 1, 2, 63, 127, 128, 254, 255] {
-        let mut dst = vec![17u8; src.len()];
-        threshold_luma_native_row(level, &src, &mut dst);
-        let expected: Vec<u8> = src
-            .iter()
-            .map(|value| 0u8.wrapping_sub((*value >= level) as u8))
+    crate::accel::conform_scalar_and_neon(&["eidos.frame.luma_threshold_rows"], || {
+        let src: Vec<u8> = (0..37)
+            .map(|index| ((index * 19 + 7) & 0xff) as u8)
             .collect();
-        assert_eq!(dst, expected, "level {level}");
-    }
+        for level in [0, 1, 2, 63, 127, 128, 254, 255] {
+            let mut dst = vec![17u8; src.len()];
+            threshold_luma_native_row(level, &src, &mut dst);
+            let expected: Vec<u8> = src
+                .iter()
+                .map(|value| 0u8.wrapping_sub((*value >= level) as u8))
+                .collect();
+            assert_eq!(dst, expected, "level {level}");
+        }
+    });
 }
 
 #[test]
@@ -215,9 +217,15 @@ fn rounded_packed_luma_row_matches_nearest_integer_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,
@@ -243,9 +251,15 @@ fn neon_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,
@@ -281,80 +295,95 @@ fn neon_threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
 
 #[test]
 fn packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
-    for prev_channels in [
-        PackedChannels::Rgb,
-        PackedChannels::Bgr,
-        PackedChannels::Rgba,
-        PackedChannels::Bgra,
-    ] {
-        for current_channels in [
-            PackedChannels::Rgb,
-            PackedChannels::Bgr,
-            PackedChannels::Rgba,
-            PackedChannels::Bgra,
-        ] {
-            let prev_bpp = prev_channels.bytes_per_pixel();
-            let current_bpp = current_channels.bytes_per_pixel();
-            let prev_offsets = packed_rgb_offsets(prev_channels);
-            let current_offsets = packed_rgb_offsets(current_channels);
-            for width in 0usize..96 {
-                let prev: Vec<u8> = (0..width * prev_bpp)
-                    .map(|index| ((index * 23 + width * 7 + prev_bpp * 11) & 0xff) as u8)
-                    .collect();
-                let current: Vec<u8> = (0..width * current_bpp)
-                    .map(|index| ((index * 41 + width * 3 + current_bpp * 17) & 0xff) as u8)
-                    .collect();
-                for mode in [
-                    LumaDifferenceMode::Absolute,
-                    LumaDifferenceMode::CurrentBrighter,
-                    LumaDifferenceMode::CurrentDarker,
+    crate::accel::conform_scalar_and_neon(
+        &[
+            "eidos.frame.luma_difference_rows",
+            "eidos.frame.packed_luma_alpha_rows",
+        ],
+        || {
+            for prev_channels in [
+                PackedChannels::Rgb,
+                PackedChannels::Bgr,
+                PackedChannels::Rgba,
+                PackedChannels::Bgra,
+            ] {
+                for current_channels in [
+                    PackedChannels::Rgb,
+                    PackedChannels::Bgr,
+                    PackedChannels::Rgba,
+                    PackedChannels::Bgra,
                 ] {
-                    for threshold in [0, 1, 7, 32, 127, 254, 255] {
-                        let mut dst = vec![17u8; width];
-                        packed_luma_difference_mask_row(
-                            prev_channels,
-                            current_channels,
-                            width,
-                            mode,
-                            threshold,
-                            &prev,
-                            &current,
-                            &mut dst,
-                        );
-                        let expected: Vec<u8> = prev
-                            .chunks_exact(prev_bpp)
-                            .zip(current.chunks_exact(current_bpp))
-                            .map(|(prev, current)| {
-                                let prev_luma = packed_luma_fast(prev, prev_offsets);
-                                let current_luma = packed_luma_fast(current, current_offsets);
-                                let delta = match mode {
-                                    LumaDifferenceMode::Absolute => {
-                                        current_luma.abs_diff(prev_luma)
-                                    }
-                                    LumaDifferenceMode::CurrentBrighter => {
-                                        current_luma.saturating_sub(prev_luma)
-                                    }
-                                    LumaDifferenceMode::CurrentDarker => {
-                                        prev_luma.saturating_sub(current_luma)
-                                    }
-                                };
-                                0u8.wrapping_sub((delta > threshold) as u8)
-                            })
+                    let prev_bpp = prev_channels.bytes_per_pixel();
+                    let current_bpp = current_channels.bytes_per_pixel();
+                    let prev_offsets = packed_rgb_offsets(prev_channels);
+                    let current_offsets = packed_rgb_offsets(current_channels);
+                    for width in 0usize..96 {
+                        let prev: Vec<u8> = (0..width * prev_bpp)
+                            .map(|index| ((index * 23 + width * 7 + prev_bpp * 11) & 0xff) as u8)
                             .collect();
-                        assert_eq!(
-                            dst, expected,
-                            "prev {prev_channels:?}, current {current_channels:?}, width {width}, mode {mode:?}, threshold {threshold}"
-                        );
+                        let current: Vec<u8> = (0..width * current_bpp)
+                            .map(|index| ((index * 41 + width * 3 + current_bpp * 17) & 0xff) as u8)
+                            .collect();
+                        for mode in [
+                            LumaDifferenceMode::Absolute,
+                            LumaDifferenceMode::CurrentBrighter,
+                            LumaDifferenceMode::CurrentDarker,
+                        ] {
+                            for threshold in [0, 1, 7, 32, 127, 254, 255] {
+                                let mut dst = vec![17u8; width];
+                                packed_luma_difference_mask_row(
+                                    prev_channels,
+                                    current_channels,
+                                    width,
+                                    mode,
+                                    threshold,
+                                    &prev,
+                                    &current,
+                                    &mut dst,
+                                );
+                                let expected: Vec<u8> = prev
+                                    .chunks_exact(prev_bpp)
+                                    .zip(current.chunks_exact(current_bpp))
+                                    .map(|(prev, current)| {
+                                        let prev_luma = packed_luma_fast(prev, prev_offsets);
+                                        let current_luma =
+                                            packed_luma_fast(current, current_offsets);
+                                        let delta = match mode {
+                                            LumaDifferenceMode::Absolute => {
+                                                current_luma.abs_diff(prev_luma)
+                                            }
+                                            LumaDifferenceMode::CurrentBrighter => {
+                                                current_luma.saturating_sub(prev_luma)
+                                            }
+                                            LumaDifferenceMode::CurrentDarker => {
+                                                prev_luma.saturating_sub(current_luma)
+                                            }
+                                        };
+                                        0u8.wrapping_sub((delta > threshold) as u8)
+                                    })
+                                    .collect();
+                                assert_eq!(
+                                    dst, expected,
+                                    "prev {prev_channels:?}, current {current_channels:?}, width {width}, mode {mode:?}, threshold {threshold}"
+                                );
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
+    if !crate::neon_ready() {
+        return;
+    }
     for prev_channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,
@@ -479,4 +508,59 @@ fn threshold_state_strided_row_matches_scalar_oracle_for_odd_strides() {
             }
         }
     }
+}
+
+/// The NEON packed-luma difference rows (AArch64 and ARMv7) against the
+/// scalar rule, for every layout at lengths around the 16-pixel blocks.
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
+#[test]
+fn neon_packed_luma_differences_match_scalar() {
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.frame.luma_difference_rows",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.frame.luma_difference_rows",
+                daedalus_accel::Backend::Neon32,
+            ),
+        ],
+        || {
+            for channels in [
+                PackedChannels::Rgb,
+                PackedChannels::Bgr,
+                PackedChannels::Rgba,
+                PackedChannels::Bgra,
+            ] {
+                let bpp = channels.bytes_per_pixel();
+                let (r, g, b) = crate::pixels::packed_rgb_offsets(channels);
+                for n in [0usize, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 1000] {
+                    let prev: Vec<u8> = (0..n * bpp + 2)
+                        .map(|index| ((index * 23 + n * 7 + 11) & 0xff) as u8)
+                        .collect();
+                    let current: Vec<u8> = (0..n * bpp + 2)
+                        .map(|index| ((index * 41 + n * 3 + 17) & 0xff) as u8)
+                        .collect();
+                    let luma = |row: &[u8], x: usize| {
+                        crate::pixels::packed_luma_rgb(
+                            row[x * bpp + r],
+                            row[x * bpp + g],
+                            row[x * bpp + b],
+                        )
+                    };
+                    let mut want = vec![9u8; n + 1];
+                    for (x, out) in want.iter_mut().enumerate().take(n) {
+                        *out = luma(&current, x).abs_diff(luma(&prev, x));
+                    }
+                    let mut got = vec![9u8; n + 1];
+                    crate::pixels::abs_diff_packed_luma_row(channels, n, &prev, &current, &mut got);
+                    assert_eq!(got, want, "{channels:?} n={n}");
+                }
+            }
+        },
+    );
 }

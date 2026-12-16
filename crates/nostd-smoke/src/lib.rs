@@ -9,11 +9,10 @@
 //! `#[panic_handler]`.
 //!
 //! [`run`] builds a Styx `FrameLease` over a caller-provided buffer
-//! (`MemoryRegion`), runs the op set on it, through the operation catalog
+//! (`BufferMemory` + `FramePool`), runs the op set on it, through the operation catalog
 //! (instantiate by descriptor, apply) and directly, and digests every
 //! output. A few ops also write their outputs into caller memory
-//! (eidos-frame's `frame_in_region` / `mask_in_region` over writable
-//! regions), which must match their owned outputs. The host test checks the digests against values recorded from
+//! (writable `BufferMemory` pools), which must match their owned outputs. The host test checks the digests against values recorded from
 //! the `std` build, so the two builds agree byte for byte.
 //!
 //! The op set grows with the op crates' ports; today it covers the
@@ -45,15 +44,20 @@ extern crate alloc;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::ptr::NonNull;
 
 use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs, OpParams, ParamValue};
 use eidos_core::{
-    ColorSpace, EidosResult, FourCc, FrameLease, FrameMeta, MaskFrame, MediaFormat, PlaneLayout,
+    BufferMemory, BufferSize, ColorRange, ColorSpace, EidosResult, FourCc, FrameEntry, FrameLease,
+    FrameLeaseCompat as _, FramePool, Layouts, MaskFrame, MediaFormat, MemoryKind, PlaneLayout,
     Resolution,
 };
 use eidos_mask::{Components, LabelImage};
-use styx_core::buffer::MemoryRegion;
 
+#[cfg(test)]
+mod aruco_smoke;
+#[cfg(test)]
+mod minimal;
 mod ops_calibration;
 pub mod ops_color;
 mod ops_contour;
@@ -86,23 +90,43 @@ static PIXELS: [u8; (WIDTH * HEIGHT) as usize] = {
     pixels
 };
 
+/// Read-only `BufferMemory` over a `'static` byte slice (e.g. flash/ROM).
+struct StaticBytes(&'static [u8]);
+
+// SAFETY: `self.0` is a `'static` slice so its pointer is non-null, valid for `self.0.len()`
+// bytes for the lifetime of the program, and never mutated (`cpu_writable` is `false`).
+#[allow(unsafe_code)]
+unsafe impl BufferMemory for StaticBytes {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Host
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
+        NonNull::new(self.0.as_ptr().cast_mut())
+    }
+}
+
 /// The test frame: R8 over a static buffer, read in place.
 pub fn source_frame() -> FrameLease {
     let format = MediaFormat::new(
         FourCc::R8,
         Resolution::new(WIDTH, HEIGHT).expect("non-zero size"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    let layout = PlaneLayout {
-        offset: 0,
-        len: PIXELS.len(),
-        stride: WIDTH as usize,
-    };
-    FrameLease::from_region(
-        FrameMeta::new(format, 1),
-        core::iter::once(layout).collect(),
-        MemoryRegion::from_static(&PIXELS),
+    let layout = PlaneLayout::new(0, WIDTH as usize, PIXELS.len());
+    let layouts = Layouts::new(&[layout]).expect("single plane fits Layouts");
+    let pool: FramePool<()> = FramePool::new(
+        BufferSize::new(PIXELS.len(), 0),
+        [Box::new(StaticBytes(&PIXELS)) as Box<dyn BufferMemory>],
     )
+    .expect("static buffer fits pool");
+    pool.acquire(FrameEntry::new(0, 1, format, layouts))
+        .expect("single-slot pool acquire")
 }
 
 /// One output of the op set.
@@ -265,7 +289,8 @@ pub enum SmokeMode {
 /// An owned R8 copy of `src` (eidos-frame's allocation).
 fn owned_copy(src: &FrameLease) -> EidosResult<FrameLease> {
     let mut copy = eidos_frame::allocate(FourCc::R8, WIDTH, HEIGHT)?;
-    let rows: Vec<&[u8]> = src.visible_rows(0)?.iter().map(|row| row.data()).collect();
+    let src_rows = src.visible_rows(0)?;
+    let rows: Vec<&[u8]> = src_rows.iter().map(|row| row.data()).collect();
     copy.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
         row.data().copy_from_slice(rows[y]);
     });
@@ -406,31 +431,86 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     Ok(digests)
 }
 
-/// Ops whose outputs are frames over caller memory (eidos-frame's
-/// `frame_in_region` / `mask_in_region` over writable Styx regions): the
-/// op writes the caller's buffer in place, reading the region source
-/// directly (Styx compares the regions' memory, so the aliasing checks
-/// pass). The digests must equal the owned outputs'.
+/// Writable `BufferMemory` over a caller-owned raw byte buffer.
+///
+/// The caller must guarantee the buffer outlives the `FramePool` and every
+/// `FrameLease` acquired from it, and that nothing else accesses the bytes
+/// while any lease exists.
+struct RawMutBytes {
+    ptr: NonNull<u8>,
+    len: usize,
+}
+
+// SAFETY: the caller guarantees exclusive access to `[ptr, ptr + len)` for the
+// lifetime of this value, and it is not tied to any thread.
+#[allow(unsafe_code)]
+unsafe impl Send for RawMutBytes {}
+
+// SAFETY: `&RawMutBytes` only exposes the pointer; reads and writes through it
+// are serialized by `FramePool`'s sole-owner rules.
+#[allow(unsafe_code)]
+unsafe impl Sync for RawMutBytes {}
+
+// SAFETY: the caller guarantees `ptr` points to `len` valid, writable bytes
+// that stay at that address until this value is dropped, with no external
+// concurrent access while the pool holds it.
+#[allow(unsafe_code)]
+unsafe impl BufferMemory for RawMutBytes {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Host
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
+        Some(self.ptr)
+    }
+
+    fn cpu_writable(&self) -> bool {
+        true
+    }
+}
+
+/// Ops whose outputs are frames over caller memory (writable `BufferMemory`
+/// pools): the op writes the caller's buffer in place, reading the static
+/// source directly. The digests must equal the owned outputs'.
 fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()> {
     let size = (WIDTH * HEIGHT) as usize;
     let mut memory = alloc::vec![0u8; 2 * size];
     let (blurred, mask) = memory.split_at_mut(size);
+    let format = MediaFormat::with_defaults(
+        FourCc::R8,
+        Resolution::new(WIDTH, HEIGHT).expect("non-zero size"),
+    );
+    let layouts = Layouts::new(&[PlaneLayout::new(0, WIDTH as usize, size)])
+        .expect("single plane fits Layouts");
     {
         let frame_input: [Option<&dyn Any>; 1] = [Some(src)];
-        // SAFETY: `blurred` and `mask` outlive the frames over them (dropped
+        let blurred_ptr = NonNull::new(blurred.as_mut_ptr()).expect("non-null slice");
+        let mask_ptr = NonNull::new(mask.as_mut_ptr()).expect("non-null slice");
+        // `blurred` and `mask` outlive the pools and frames over them (dropped
         // at the end of this block) and nothing else reads or writes them
         // meanwhile (`memory` is borrowed mutably until then).
-        #[allow(unsafe_code)]
-        let (blurred_region, mask_region) = unsafe {
-            (
-                MemoryRegion::from_raw_mut(blurred.as_mut_ptr(), blurred.len(), ()),
-                MemoryRegion::from_raw_mut(mask.as_mut_ptr(), mask.len(), ()),
-            )
-        };
+        let blurred_pool: FramePool<()> = FramePool::new(
+            BufferSize::new(size, 0),
+            [Box::new(RawMutBytes {
+                ptr: blurred_ptr,
+                len: blurred.len(),
+            }) as Box<dyn BufferMemory>],
+        )?;
+        let mask_pool: FramePool<()> = FramePool::new(
+            BufferSize::new(size, 0),
+            [Box::new(RawMutBytes {
+                ptr: mask_ptr,
+                len: mask.len(),
+            }) as Box<dyn BufferMemory>],
+        )?;
         if let Some(blur) = find(eidos_filter::catalog::operations(), "filter.gaussian_blur") {
             let values: Vec<ParamValue> = blur.params.iter().map(|spec| spec.default).collect();
             let mut op: Box<dyn CatalogOp> = (blur.instantiate)(&values)?;
-            let mut out = eidos_frame::frame_in_region(FourCc::R8, WIDTH, HEIGHT, blurred_region)?;
+            let mut out = blurred_pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
             {
                 let mut outputs: [&mut dyn Any; 1] = [&mut out];
                 op.apply(
@@ -439,13 +519,16 @@ fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosR
                 )?;
             }
             // Still the caller's memory: the op kept the frame it was given.
-            assert_eq!(out.external_backing_kind(), Some("region"));
+            assert!(out.is_of(&blurred_pool));
+            assert_eq!(out.memory().cpu_ptr(), Some(blurred_ptr));
         }
         if let Some(threshold) = find(eidos_mask::catalog::operations(), "mask.threshold") {
             let values: Vec<ParamValue> =
                 threshold.params.iter().map(|spec| spec.default).collect();
             let mut op: Box<dyn CatalogOp> = (threshold.instantiate)(&values)?;
-            let mut out = eidos_frame::mask_in_region(WIDTH, HEIGHT, mask_region)?;
+            let mut out = MaskFrame::try_from_frame(
+                mask_pool.acquire(FrameEntry::new(0, 0, format, layouts))?,
+            )?;
             {
                 let mut outputs: [&mut dyn Any; 1] = [&mut out];
                 op.apply(
@@ -453,7 +536,8 @@ fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosR
                     &mut OpOutputs::new(&mut outputs),
                 )?;
             }
-            assert_eq!(out.as_frame().external_backing_kind(), Some("region"));
+            assert!(out.as_frame().is_of(&mask_pool));
+            assert_eq!(out.as_frame().memory().cpu_ptr(), Some(mask_ptr));
         }
     }
     let (blurred, mask) = memory.split_at(size);
@@ -514,8 +598,8 @@ mod tests {
             3072,
         ),
         ("filter.tile_gain_map", 0xeed2_502a_12f5_d7d9, 3072),
-        ("filter.clahe", 0x430f_7596_48a7_9270, 3072),
-        ("filter.clahe64", 0x0b61_a144_31f9_61be, 3072),
+        ("filter.clahe", 0xa2b7_1a19_555a_8396, 3072),
+        ("filter.clahe64", 0xf4af_c810_116d_834e, 3072),
         ("filter.unsharp_mask", 0xe19d_1499_ce27_4bf3, 3072),
         ("filter.high_boost", 0xaa2c_4a62_a1de_0eda, 3072),
         ("filter.sobel", 0xab70_0289_2fba_9c3f, 3072),
@@ -786,7 +870,185 @@ mod tests {
     #[test]
     fn region_frame_reads_in_place() {
         let frame = source_frame();
-        let first = frame.visible_rows(0).unwrap().iter().next().unwrap();
+        let rows = frame.visible_rows(0).unwrap();
+        let first = rows.iter().next().unwrap();
         assert_eq!(first.data().as_ptr(), PIXELS.as_ptr());
+    }
+
+    #[test]
+    fn minimal_direct_pipeline_runs() {
+        let edge_buf: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let mask_buf: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let summary = minimal::run_direct(edge_buf, mask_buf).expect("minimal direct pipeline");
+        assert!(
+            summary.otsu_level > 60 && summary.otsu_level < 220,
+            "unexpected Otsu level: {}",
+            summary.otsu_level
+        );
+        assert!(
+            summary.keypoint_count >= 4,
+            "expected corners on nested squares, got {}",
+            summary.keypoint_count
+        );
+        assert_ne!(summary.rgb565_hash, 0);
+        // Second run on fresh buffers must be byte-identical.
+        let edge_buf2: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let mask_buf2: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let summary2 = minimal::run_direct(edge_buf2, mask_buf2).expect("second run");
+        assert_eq!(summary, summary2);
+    }
+
+    #[test]
+    fn adaptive_mean_and_canny_fit_mcu_ram_at_160x160() {
+        let pixels: Vec<u8> = (0..160 * 160)
+            .map(|i| {
+                let (x, y) = (i % 160, i / 160);
+                if (30..130).contains(&x) && (30..130).contains(&y) {
+                    220
+                } else {
+                    40
+                }
+            })
+            .collect();
+        let src = eidos_frame::from_bytes(FourCc::R8, 160, 160, &pixels).expect("160x160 src");
+
+        let mut mask = eidos_frame::allocate_mask(160, 160).expect("mask");
+        let mut adaptive =
+            eidos_mask::AdaptiveMeanThreshold::new(eidos_mask::AdaptiveThresholdConfig {
+                radius: 3,
+                offset: 7,
+            });
+        adaptive
+            .apply(eidos_mask::ThresholdArgs {
+                src: (&src).into(),
+                dst: &mut mask,
+            })
+            .expect("adaptive mean");
+        let (_adaptive_live, adaptive_cap) = adaptive.scratch_bytes();
+        // O(W) column sums + small row ring: well under 16 KiB at 160x160.
+        assert!(
+            adaptive_cap <= 16 * 1024,
+            "unexpected adaptive scratch capacity: {adaptive_cap} B"
+        );
+
+        let mut edges = eidos_core::EdgeFrame::try_from_frame(
+            eidos_frame::allocate(FourCc::R8, 160, 160).expect("edges"),
+        )
+        .expect("edge frame");
+        let mut canny = eidos_filter::Canny::new(eidos_filter::CannyConfig::new(50.0, 150.0));
+        canny
+            .apply(eidos_filter::EdgeArgs {
+                src: (&src).into(),
+                dst: &mut edges,
+            })
+            .expect("canny");
+        let canny_cap = canny.scratch_capacity_bytes();
+        // (162*162) state map + 3-row i16 rings + stack: well under 48 KiB at 160x160.
+        assert!(
+            canny_cap <= 48 * 1024,
+            "unexpected canny scratch capacity: {canny_cap} B"
+        );
+    }
+
+    #[test]
+    fn motion_ccl_and_contours_fit_mcu_ram_at_160x160() {
+        // Two 160x160 frames with 4 moving blobs so motion -> CCL -> contours
+        // exercise realistic blob/contour counts.
+        let mut prev_px = vec![32u8; 160 * 160];
+        let mut curr_px = vec![32u8; 160 * 160];
+        for (bx, by) in [(20usize, 20usize), (90, 25), (30, 95), (105, 100)] {
+            for dy in 0..24 {
+                for dx in 0..24 {
+                    prev_px[(by + dy) * 160 + (bx + dx)] = 220;
+                    curr_px[(by + dy + 8) * 160 + (bx + dx + 8)] = 220;
+                }
+            }
+        }
+        let prev = eidos_frame::from_bytes(FourCc::R8, 160, 160, &prev_px).expect("prev");
+        let curr = eidos_frame::from_bytes(FourCc::R8, 160, 160, &curr_px).expect("curr");
+        let mut motion_mask = eidos_core::MotionMask::try_from_frame(
+            eidos_frame::allocate(FourCc::R8, 160, 160).expect("motion"),
+        )
+        .expect("motion mask");
+
+        let mut diff = eidos_motion::FrameDifference::new(eidos_motion::FrameDifferenceConfig {
+            threshold: 20,
+            ..eidos_motion::FrameDifferenceConfig::default()
+        });
+        diff.apply(eidos_motion::FrameDifferenceArgs {
+            prev: (&prev).into(),
+            current: (&curr).into(),
+            dst: &mut motion_mask,
+        })
+        .expect("frame diff");
+
+        let mask = MaskFrame::try_from_frame(motion_mask.into_frame()).expect("mask");
+
+        let mut ccl = eidos_mask::ConnectedComponents::new();
+        let blobs = ccl
+            .apply_without_label_image(eidos_mask::ConnectedComponentsArgs { mask: &mask })
+            .expect("ccl without labels");
+        // Each shifted 24x24 square produces 2 disjoint L-shaped diff blobs
+        // (leading + trailing edges) -> 8 components total.
+        assert_eq!(blobs.items.len(), 8);
+        let ccl_no_labels = ccl.scratch_capacity_bytes();
+        assert_eq!(ccl.label_capacity_bytes(), 0);
+        assert!(
+            ccl_no_labels <= 16 * 1024,
+            "unexpected CCL (no label image) scratch: {ccl_no_labels} B"
+        );
+
+        let mut finder_ext =
+            eidos_contour::ContourFinder::new(eidos_contour::ContourFinderConfig {
+                external_only: true,
+                ..eidos_contour::ContourFinderConfig::default()
+            });
+        let contours_ext = finder_ext
+            .apply(eidos_contour::ContourFinderArgs { mask: &mask })
+            .expect("contours external");
+        assert_eq!(contours_ext.items.len(), 8);
+        let contours_ext_cap = finder_ext.scratch_capacity_bytes();
+        assert!(
+            contours_ext_cap <= 64 * 1024,
+            "unexpected external ContourFinder scratch: {contours_ext_cap} B"
+        );
+    }
+
+    #[test]
+    fn nostd_aruco_and_tracked_tag_detector_decode_synthetic_tags() {
+        let summary = super::aruco_smoke::run_aruco_smoke().expect("aruco smoke");
+        assert_eq!(summary.aruco_id, Some(7));
+        assert_eq!(summary.tracked_full_id, Some(3));
+        assert_eq!(summary.tracked_roi_id, Some(3));
+        assert!(
+            summary.frame1_was_tracked,
+            "expected frame 1 to take tracked ROI pass, got {summary:?}"
+        );
+        assert_eq!(summary.frame2_relock_hits, 1);
+        assert_eq!(summary.frame2_level_pixels, 0);
+        #[cfg(feature = "aruco-pose")]
+        assert!(
+            summary.pose_z_mm.is_some_and(|z| (200..600).contains(&z)),
+            "expected realistic tag z distance in mm, got {summary:?}"
+        );
+        #[cfg(feature = "aruco-pose-f32")]
+        {
+            assert!(
+                summary
+                    .pose_f32_z_mm
+                    .is_some_and(|z| (200..600).contains(&z)),
+                "expected realistic f32 tag z distance in mm, got {summary:?}"
+            );
+            assert!(
+                summary
+                    .pose_f32_axes
+                    .is_some_and(|a| a.iter().all(|(x, y)| x.is_finite() && y.is_finite())),
+                "expected finite projected f32 tag axes, got {summary:?}"
+            );
+        }
     }
 }

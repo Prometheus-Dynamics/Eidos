@@ -8,7 +8,10 @@ use crate::{
     QuadDetectionDecoder, QuadDetectionDecoderConfig, ValidatedDetections, dictionary,
     scale_coord_between_levels,
 };
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, MaskFrame, MediaFormat,
+    Resolution,
+};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 /// A 256x192 crop of a live 1280x800 OV9782 frame of an empty scene (a
@@ -99,7 +102,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     let mut unvalidated = best_hamming_decoder(None);
     let decoded = unvalidated
         .apply(DecodeQuadsArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             quads: &quads,
         })
         .expect("decode")
@@ -110,7 +113,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     let mut validated_decoder = best_hamming_decoder(Some(MarkerValidationConfig::DEFAULT));
     let kept = validated_decoder
         .apply(DecodeQuadsArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             quads: &quads,
         })
         .expect("decode");
@@ -125,7 +128,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &decoded,
             },
             &mut out,
@@ -155,7 +158,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &decoded,
             },
             &mut out,
@@ -175,13 +178,14 @@ fn default_staged_pipeline_finds_nothing_on_the_monitor_ui_negative() {
         FourCc::R8,
         Resolution::new(half_w as u32, half_h as u32).expect("resolution"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     let mut mask = MaskFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(mask_format, 0).expect("mask"),
+        eidos_core::allocate_host_frame(mask_format, 0, None, None).expect("mask"),
     );
     ArucoMaskPrep::new(ArucoMaskPrepConfig::default())
         .apply(ArucoMaskPrepArgs {
-            src: &half,
+            src: (&half).into(),
             dst: &mut mask,
         })
         .expect("mask prep");
@@ -201,7 +205,7 @@ fn default_staged_pipeline_finds_nothing_on_the_monitor_ui_negative() {
     QuadDetectionDecoder::new(dict, dict.max_correction_bits)
         .apply_into(
             DecodeQuadsArgs {
-                frame: &full,
+                frame: (&full).into(),
                 quads: &scaled,
             },
             &mut detections,
@@ -257,7 +261,7 @@ fn validator_names_each_gate_and_keeps_good_markers_in_order() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut out,
@@ -290,7 +294,7 @@ fn validator_names_each_gate_and_keeps_good_markers_in_order() {
     MarkerValidator::new(dict, lenient)
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &ArucoDetections {
                     items: vec![detections.items[4]],
                 },
@@ -322,7 +326,7 @@ fn steady_state_validation_does_not_allocate() {
         validator
             .apply_into(
                 MarkerValidateArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &detections,
                 },
                 out,
@@ -370,11 +374,97 @@ fn small_dim_cells_pass_on_their_centres_when_their_3x3_means_blur() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut out,
         )
         .expect("validate");
     assert_eq!(out.kept.items, detections.items, "{:?}", out.rejected);
+}
+
+/// A quad inside a marker, smaller than its outline by more than an eighth
+/// and at least an eighth of its side, read with more corrections, is a
+/// reading of the marker's cells; an outline of about the same side, a
+/// whole small marker inside a much larger quad, a quad outside, or one
+/// the enclosing detection does not beat on corrections is not.
+#[test]
+fn a_smaller_noisier_reading_inside_a_marker_is_nested() {
+    use crate::{PointF, is_nested_read};
+    let square = |x: f32, y: f32, side: f32| {
+        [
+            PointF { x, y },
+            PointF { x: x + side, y },
+            PointF {
+                x: x + side,
+                y: y + side,
+            },
+            PointF { x, y: y + side },
+        ]
+    };
+    let read = |id: u32, hamming_distance: u8| ArucoDetection2d {
+        id,
+        rotation: 0,
+        hamming_distance,
+        quad: ArucoQuad {
+            corners: [PointI { x: 0, y: 0 }; 4],
+        },
+    };
+    let outer = square(100.0, 100.0, 80.0);
+    let (marker, inner) = (read(3, 0), read(9, 6));
+    assert!(is_nested_read(
+        &inner,
+        &square(120.0, 110.0, 30.0),
+        &marker,
+        &outer
+    ));
+    assert!(
+        !is_nested_read(&inner, &square(102.0, 102.0, 76.0), &marker, &outer),
+        "another outline of the marker"
+    );
+    assert!(
+        !is_nested_read(&inner, &square(130.0, 130.0, 8.0), &marker, &outer),
+        "under one cell of the outer grid"
+    );
+    assert!(
+        !is_nested_read(&inner, &square(200.0, 110.0, 30.0), &marker, &outer),
+        "outside"
+    );
+    assert!(
+        !is_nested_read(&read(9, 0), &square(120.0, 110.0, 30.0), &marker, &outer),
+        "no more corrections than the marker"
+    );
+    assert!(
+        !is_nested_read(&marker, &outer, &inner, &square(120.0, 110.0, 30.0)),
+        "the marker is not inside its cell"
+    );
+}
+
+/// The geometry gate takes exact differences, cross products and squared
+/// sides: a convex quad spanning the `i32` range passes, and a bow tie
+/// across it is still not convex.
+#[test]
+fn geometry_gate_takes_exact_sides_across_the_i32_range() {
+    use crate::decode::validate::check_geometry;
+    let quad = |corners: [(i32, i32); 4]| ArucoQuad {
+        corners: corners.map(|(x, y)| PointI { x, y }),
+    };
+    let (lo, hi) = (i32::MIN, i32::MAX);
+    let config = MarkerValidationConfig::default();
+    assert_eq!(
+        check_geometry(
+            &quad([(lo, lo), (hi, lo), (hi, hi), (lo, hi)]),
+            (640, 480),
+            config
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        check_geometry(
+            &quad([(lo, lo), (hi, hi), (hi, lo), (lo, hi)]),
+            (640, 480),
+            config
+        ),
+        Err(MarkerRejectReason::NotConvex)
+    );
 }

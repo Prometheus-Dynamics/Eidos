@@ -1,7 +1,7 @@
 use crate::EidosResult;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvMetricsState, FourCc, FrameLease, LumaFrame, MaskFrame, Rgb8};
+use eidos_core::{CvMetricsState, FourCc, FrameLease, FrameRef, LumaFrame, MaskFrame, Rgb8};
 use eidos_frame::{FrameFormatClass, FrameRoi, PackedChannels};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,18 +36,18 @@ pub enum ColorMaskConfig {
 }
 
 pub struct ColorMaskArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
 pub struct ColorMaskRoiArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
     pub roi: FrameRoi,
 }
 
 pub struct ColorMaskMaskedArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub gate: &'a MaskFrame,
     pub dst: &'a mut MaskFrame,
 }
@@ -73,7 +73,7 @@ pub struct ColorAdjustConfig {
     #[param(default = 1.0, range(0.0, 10.0))]
     pub saturation: f32,
     /// Hue rotation in degrees.
-    #[param(default = 0.0, range(-360.0, 360.0))]
+    #[param(default = 0.0, range(-360.0, 360.0), unit = "deg")]
     pub hue_degrees: f32,
 }
 
@@ -94,12 +94,12 @@ pub struct ColorAdjust {
 }
 
 pub struct ColorToLumaArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut LumaFrame,
 }
 
 pub struct ColorToLumaRoiArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut LumaFrame,
     pub roi: FrameRoi,
 }
@@ -119,12 +119,12 @@ pub struct ColorToLuma {
 }
 
 pub struct ColorConvertArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
 }
 
 pub struct ColorConvertRoiArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub roi: FrameRoi,
 }
@@ -198,8 +198,12 @@ impl PreparedColorConvertPlan {
         })
     }
 
-    pub fn validate_frames(&self, src: &FrameLease, dst: &FrameLease) -> EidosResult<()> {
-        let src_descriptor = src.descriptor();
+    pub fn validate_frames<'s>(
+        &self,
+        src: impl Into<FrameRef<'s>>,
+        dst: &FrameLease,
+    ) -> EidosResult<()> {
+        let src_descriptor = src.into().descriptor();
         let dst_descriptor = dst.descriptor();
         if src_descriptor.fourcc != self.src_format {
             return Err(eidos_core::EidosError::UnsupportedFormat {
@@ -323,7 +327,7 @@ pub struct YuvToRgbConfig {
 
 pub struct YuvToRgbArgs<'a> {
     /// `NV12`, `NV21`, `YUYV` or `UYVY`.
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     /// A packed RGB/BGR frame (with or without alpha, which is set to 255)
     /// of the same size.
     pub dst: &'a mut FrameLease,
@@ -370,11 +374,11 @@ pub struct LuvToRgbFrame {
 }
 
 pub struct ColorHistogramArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
 }
 
 pub struct ColorHistogramRoiArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub roi: FrameRoi,
 }
 
@@ -396,7 +400,7 @@ pub struct ColorHistogram {
 }
 
 pub struct JointHistogramArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -420,16 +424,16 @@ pub struct JointHistogram {
 }
 
 pub struct ColorStatsArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
 }
 
 pub struct ColorStatsRoiArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub roi: FrameRoi,
 }
 
 pub struct ColorStatsMaskedArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub mask: &'a MaskFrame,
 }
 

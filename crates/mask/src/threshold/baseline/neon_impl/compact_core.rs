@@ -91,10 +91,8 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
             offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
 
         let next_x = x + LANES;
@@ -109,10 +107,8 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
             offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
         let next_x = x + LANES * 2;
@@ -127,10 +123,8 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
             offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
         let next_x = x + LANES * 3;
@@ -145,10 +139,8 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
             offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
         carry0 = c8;
@@ -192,10 +184,8 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
             offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
 
         let next_x = x + LANES;
@@ -210,10 +200,8 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
             offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
         carry0 = c4;
@@ -258,10 +246,8 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
             offset_term,
             offset_minus_half_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
         x += LANES;
     }
@@ -451,10 +437,8 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
                 count_vec,
                 offset_term,
             );
-            let nibbles = vget_lane_u64(
-                vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-                0,
-            );
+            let nibbles = vget_lane_u64::<0>(
+                vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
             append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
 
             let next_x = x + LANES;
@@ -468,10 +452,8 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
                 count_vec,
                 offset_term,
             );
-            let nibbles = vget_lane_u64(
-                vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-                0,
-            );
+            let nibbles = vget_lane_u64::<0>(
+                vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
             append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
             let next_x = x + LANES * 2;
@@ -485,10 +467,8 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
                 count_vec,
                 offset_term,
             );
-            let nibbles = vget_lane_u64(
-                vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-                0,
-            );
+            let nibbles = vget_lane_u64::<0>(
+                vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
             append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
             let next_x = x + LANES * 3;
@@ -502,10 +482,8 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
                 count_vec,
                 offset_term,
             );
-            let nibbles = vget_lane_u64(
-                vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-                0,
-            );
+            let nibbles = vget_lane_u64::<0>(
+                vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
             append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
         }
 
@@ -575,10 +553,8 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
                 count_vec,
                 offset_term,
             );
-            let nibbles = vget_lane_u64(
-                vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-                0,
-            );
+            let nibbles = vget_lane_u64::<0>(
+                vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
             append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
 
             let next_x = x + LANES;
@@ -592,10 +568,8 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
                 count_vec,
                 offset_term,
             );
-            let nibbles = vget_lane_u64(
-                vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-                0,
-            );
+            let nibbles = vget_lane_u64::<0>(
+                vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
             append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
         }
 
@@ -653,10 +627,8 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
                 count_vec,
                 offset_term,
             );
-            let nibbles = vget_lane_u64(
-                vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-                0,
-            );
+            let nibbles = vget_lane_u64::<0>(
+                vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
             append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
         }
         x += LANES;

@@ -1,11 +1,12 @@
 //! Repeatability on synthetic rotations and scalings of the test scene.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use super::scene::scene;
 use crate::{
     BinaryDescriptors, Brief, BriefConfig, BruteForceMatcher, DMatch, FastConfig, FastDetector,
-    FastType, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint, Orb, OrbConfig,
+    FastType, GoodFeatures, GoodFeaturesConfig, KeyPoint, Orb, OrbConfig,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -75,10 +76,10 @@ fn fast_corners_turn_with_the_image() {
         });
         let (mut a, mut b) = (Vec::new(), Vec::new());
         detector
-            .detect(GreyImage::tight(&img, w, h).unwrap(), &mut a)
+            .detect(BorrowedLuma::tight_grey(&img, w, h).unwrap(), &mut a)
             .unwrap();
         detector
-            .detect(GreyImage::tight(&turned, h, w).unwrap(), &mut b)
+            .detect(BorrowedLuma::tight_grey(&turned, h, w).unwrap(), &mut b)
             .unwrap();
         let mut expected: Vec<(u32, u32, u32)> = a
             .iter()
@@ -109,10 +110,10 @@ fn good_features_repeat_under_a_quarter_turn() {
     });
     let (mut a, mut b) = (Vec::new(), Vec::new());
     detector
-        .detect(GreyImage::tight(&img, w, h).unwrap(), &mut a)
+        .detect(BorrowedLuma::tight_grey(&img, w, h).unwrap(), &mut a)
         .unwrap();
     detector
-        .detect(GreyImage::tight(&turned, h, w).unwrap(), &mut b)
+        .detect(BorrowedLuma::tight_grey(&turned, h, w).unwrap(), &mut b)
         .unwrap();
     let repeated = a
         .iter()
@@ -143,10 +144,18 @@ fn orb_pairing(w: usize, h: usize, angle: f32, scale: f32) -> Pairing {
     });
     let (mut ka, mut kb) = (Vec::new(), Vec::new());
     let (mut da, mut db) = (BinaryDescriptors::default(), BinaryDescriptors::default());
-    orb.detect_and_compute(GreyImage::tight(&img, w, h).unwrap(), &mut ka, &mut da)
-        .unwrap();
-    orb.detect_and_compute(GreyImage::tight(&warped, w, h).unwrap(), &mut kb, &mut db)
-        .unwrap();
+    orb.detect_and_compute(
+        BorrowedLuma::tight_grey(&img, w, h).unwrap(),
+        &mut ka,
+        &mut da,
+    )
+    .unwrap();
+    orb.detect_and_compute(
+        BorrowedLuma::tight_grey(&warped, w, h).unwrap(),
+        &mut kb,
+        &mut db,
+    )
+    .unwrap();
     let inside =
         |(x, y): (f32, f32)| x >= 40.0 && y >= 40.0 && x < w as f32 - 40.0 && y < h as f32 - 40.0;
     let near = |k: &KeyPoint, set: &[KeyPoint]| {
@@ -199,39 +208,41 @@ fn orb_repeats_under_rotation_and_scale() {
 /// BRIEF is ORB's descriptor with angle 0 on the full-size level.
 #[test]
 fn brief_is_unrotated_orb() {
-    let (w, h) = (320, 240);
-    let img = scene(w, h, 1);
-    let image = GreyImage::tight(&img, w, h).unwrap();
-    let mut keypoints = Vec::new();
-    FastDetector::new(FastConfig {
-        threshold: 20,
-        ..FastConfig::default()
-    })
-    .detect(image, &mut keypoints)
-    .unwrap();
-    let mut brief_points = keypoints.clone();
-    let mut brief = BinaryDescriptors::default();
-    Brief::new(BriefConfig::default())
-        .compute(image, &mut brief_points, &mut brief)
+    crate::accel::conform_scalar(&["eidos.features.brief"], || {
+        let (w, h) = (320, 240);
+        let img = scene(w, h, 1);
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+        let mut keypoints = Vec::new();
+        FastDetector::new(FastConfig {
+            threshold: 20,
+            ..FastConfig::default()
+        })
+        .detect(image.as_borrowed(), &mut keypoints)
         .unwrap();
-    for k in &mut keypoints {
-        k.angle = 0.0;
-    }
-    let mut orb_points = keypoints;
-    let mut orb = BinaryDescriptors::default();
-    Orb::new(OrbConfig {
-        edge_threshold: 16,
-        ..OrbConfig::default()
-    })
-    .compute(image, &mut orb_points, &mut orb)
-    .unwrap();
-    let position = |k: &KeyPoint| (k.x, k.y);
-    assert!(
-        brief_points
-            .iter()
-            .map(position)
-            .eq(orb_points.iter().map(position))
-    );
-    assert!(brief.len() > 100);
-    assert_eq!(brief, orb);
+        let mut brief_points = keypoints.clone();
+        let mut brief = BinaryDescriptors::default();
+        Brief::new(BriefConfig::default())
+            .compute(image.as_borrowed(), &mut brief_points, &mut brief)
+            .unwrap();
+        for k in &mut keypoints {
+            k.angle = 0.0;
+        }
+        let mut orb_points = keypoints;
+        let mut orb = BinaryDescriptors::default();
+        Orb::new(OrbConfig {
+            edge_threshold: 16,
+            ..OrbConfig::default()
+        })
+        .compute(image, &mut orb_points, &mut orb)
+        .unwrap();
+        let position = |k: &KeyPoint| (k.x, k.y);
+        assert!(
+            brief_points
+                .iter()
+                .map(position)
+                .eq(orb_points.iter().map(position))
+        );
+        assert!(brief.len() > 100);
+        assert_eq!(brief, orb);
+    });
 }

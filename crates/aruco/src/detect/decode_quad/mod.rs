@@ -4,14 +4,16 @@ pub(crate) use crate::{
     ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, ArucoQuads, EidosResult, PointF,
     RefinedCorners, RefinedQuad,
 };
-pub(crate) use eidos_core::{EidosError, FrameLease};
-pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use eidos_core::sync::Arc;
+pub(crate) use eidos_core::{EidosError, FrameRef};
+pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source_ref};
 pub(crate) use eidos_sampling::{
     BorderMode, SamplePoint, SampleQuad, sample_luma, sample_quad_point,
 };
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BitGrid {
@@ -60,13 +62,50 @@ pub struct QuadDecoder {
 
 /// The lookup tables of one dictionary, which never change once built.
 pub(super) struct DecodeTables {
-    pub(super) exact_lookup: Vec<ExactLookupEntry>,
-    /// The keys of `exact_lookup`, in its order, for the masked border search
-    /// ([`border::nearest_unique`]): a plain key array lets that scan run on
-    /// vector lanes.
+    /// Sorted unique code keys of every marker and rotation, in ascending key
+    /// order, shared across exact hashing, border masked search, and linear
+    /// Hamming scans without duplicating the 8-byte keys.
     pub(super) exact_keys: Vec<u64>,
+    /// Packed `(id << 2) | (rotation & 3)` parallel to `exact_keys` (4 B/entry).
+    pub(super) exact_meta: Vec<u32>,
     exact_hash: ExactLookupHash,
     hamming1_first_lookup: Hamming1FirstLookup,
+    /// Smallest and largest bit population count across `exact_keys`, for O(1)
+    /// Hamming lower-bound rejection before scanning.
+    pub(super) min_pop: u8,
+    pub(super) max_pop: u8,
+    /// Highest bit width (`1..=64`) used by any code in `exact_keys`.
+    pub(super) key_bits: u8,
+    /// Start offsets in `pop_order` for each popcount `0..=64` (length 66,
+    /// last entry holds `pop_order.len()`).
+    pub(super) pop_buckets: [u16; 66],
+    /// Indices into `exact_keys` grouped by popcount (ascending index within
+    /// each bucket); empty when `exact_keys.len() < 64` or `> u16::MAX`.
+    pub(super) pop_order: Vec<u16>,
+}
+
+impl DecodeTables {
+    #[inline(always)]
+    pub(super) fn entry(&self, index: usize) -> ExactLookupEntry {
+        let meta = self.exact_meta[index];
+        ExactLookupEntry {
+            key: self.exact_keys[index],
+            id: meta >> 2,
+            rotation: (meta & 3) as u8,
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn lookup_exact(&self, key: u64) -> Option<ExactLookupEntry> {
+        self.exact_hash
+            .lookup(key, &self.exact_keys, &self.exact_meta)
+    }
+
+    #[inline(always)]
+    pub(super) fn lookup_hamming1(&self, key: u64) -> Option<DecodedMarker> {
+        self.hamming1_first_lookup
+            .lookup(key, &self.exact_hash, &self.exact_keys, &self.exact_meta)
+    }
 }
 
 /// Multi-index search for the nearest code: the used key bits are split
@@ -80,13 +119,19 @@ struct CorrectionIndex {
     chunks: Vec<(u32, u32)>,
     /// Start of each chunk's buckets in `bucket_starts`.
     chunk_bases: Vec<usize>,
-    /// Per chunk value, the start of its entries in `entries`; one past
-    /// the last value holds the end.
+    /// Per chunk value, the start of its entries in `entries` (or
+    /// `compact_entries` on `no_std` / 32-bit targets); one past the last
+    /// value holds the end.
     bucket_starts: Vec<u32>,
-    /// Indices into `exact_lookup`, ascending within each bucket.
+    /// Indices into `exact_keys` / `exact_meta`, ascending within each bucket
+    /// (desktop 64-bit `std` path).
     entries: Vec<u32>,
-    /// `exact_lookup[entries[i]].key`, so a bucket scan reads keys in order.
+    /// `exact_keys[entries[i]]`, so a bucket scan reads keys in order (desktop
+    /// 64-bit `std` path).
     keys: Vec<u64>,
+    /// Compact `u16` indices into `exact_keys` / `exact_meta` for `no_std` /
+    /// 32-bit MCUs (~33 KiB for AprilTag 36h11 instead of ~197 KiB).
+    compact_entries: Vec<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,17 +142,21 @@ pub(super) struct ExactLookupEntry {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ExactLookupHash {
-    slots: Vec<ExactLookupHashSlot>,
-    mask: usize,
+enum ExactLookupHashSlots {
+    #[default]
+    Empty,
+    /// Compact 2-byte index into `exact_keys`/`exact_meta` (`u16::MAX` = empty),
+    /// covering all dictionaries with `< 65,535` rotated codes (e.g. AprilTag36h11,
+    /// ArUco 4x4..7x7 up to 1000 markers) at 8x smaller RAM than 16-byte slots.
+    Compact16(Vec<u16>),
+    /// 4-byte index for very large dictionaries (`>= 65,535` rotated codes, `u32::MAX` = empty).
+    Wide32(Vec<u32>),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ExactLookupHashSlot {
-    key: u64,
-    id: u32,
-    rotation: u8,
-    occupied: bool,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ExactLookupHash {
+    slots: ExactLookupHashSlots,
+    mask: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -233,7 +282,7 @@ impl Default for QuadDecodePolicy {
 
 pub fn parse_bit_grid_sample_mode(
     value: &str,
-) -> Result<BitGridSampleMode, Box<dyn std::error::Error>> {
+) -> Result<BitGridSampleMode, Box<dyn core::error::Error>> {
     match value {
         "point" | "single" => Ok(BitGridSampleMode::Point),
         "cross5" | "cross-5" | "cross" => Ok(BitGridSampleMode::Cross5Mean),
@@ -275,12 +324,12 @@ pub struct QuadDetectionDecoderConfig {
 }
 
 pub struct BitGridSamplerArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub quad: &'a ArucoQuad,
 }
 
 pub struct DecodeQuadsArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub quads: &'a ArucoQuads,
 }
 
@@ -290,7 +339,7 @@ pub struct DecodeQuadsArgs<'a> {
 /// [`crate::CornerRefiner::apply_quads_into`] or
 /// [`crate::rescale_quads_subpixel`].
 pub struct DecodeSubpixelQuadsArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub quads: &'a RefinedCorners,
 }
 
@@ -327,6 +376,16 @@ struct ParallelDecodeOutcome {
     sampled: Result<DecodedMarker, DecodeReject>,
 }
 
+#[derive(Default)]
+pub(super) struct DecodeBandWorker {
+    pub(super) detections: ArucoDetections,
+    pub(super) corners: RefinedCorners,
+    pub(super) matched: Vec<usize>,
+    pub(super) side_lines: Vec<(usize, Option<(crate::decode::corner_refine::Line, f32)>)>,
+    pub(super) report: DecodeQuadsReport,
+    pub(super) active: bool,
+}
+
 pub struct QuadDetectionDecoder {
     decoder: QuadDecoder,
     sampler: BitGridSampler,
@@ -335,13 +394,78 @@ pub struct QuadDetectionDecoder {
     require_dark_border: bool,
     detections: ArucoDetections,
     last_report: DecodeQuadsReport,
+    band_workers: Vec<eidos_core::sync::Mutex<DecodeBandWorker>>,
+}
+
+/// The settings and lookup tables of [`QuadDetectionDecoder`]'s decode
+/// (a GPU route's): what its `apply`, `apply_into` and
+/// `apply_subpixel_into` read besides the frame and the quads.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodeRoute {
+    pub sampler: BitGridSamplerConfig,
+    /// The decoder's correction limit.
+    pub max_correction_bits: u8,
+    /// The dictionary's own limit, which validation scales.
+    pub dictionary_max_correction_bits: u8,
+    pub marker_size: u8,
+    /// Markers in the dictionary.
+    pub marker_count: usize,
+    pub validation: Option<MarkerValidationConfig>,
+    pub weak_refine: Option<crate::CornerRefinerConfig>,
+    pub require_dark_border: bool,
+    /// Every code at every rotation as `(key, id, rotation)`, in the
+    /// lookup's order (ascending keys).
+    pub codes: Vec<(u64, u32, u8)>,
+    /// The farthest distance the correction index measures exactly
+    /// (its chunk count less one), `None` without an index.
+    pub index_exact_limit: Option<u32>,
+    /// The exact 4x4 threshold sweep's first probes: 0 none, 1 threshold
+    /// 128, 2 min-max midpoint, 3 both, 4 every value, 5 all three.
+    pub exact16_probe: u8,
+}
+
+impl QuadDetectionDecoder {
+    /// See [`DecodeRoute`].
+    #[doc(hidden)]
+    pub fn decode_route(&self) -> DecodeRoute {
+        let tables = &self.decoder.tables;
+        DecodeRoute {
+            sampler: self.sampler.config(),
+            max_correction_bits: self.decoder.max_correction_bits,
+            dictionary_max_correction_bits: self.decoder.dictionary.max_correction_bits,
+            marker_size: self.decoder.dictionary.marker_size,
+            marker_count: self.decoder.dictionary.marker_len(),
+            validation: self.validation,
+            weak_refine: self.weak_refine,
+            require_dark_border: self.require_dark_border,
+            codes: (0..tables.exact_keys.len())
+                .map(|i| {
+                    let entry = tables.entry(i);
+                    (entry.key, entry.id, entry.rotation)
+                })
+                .collect(),
+            index_exact_limit: (*self.decoder.correction_index)
+                .as_ref()
+                .map(|index| index.chunks.len() as u32 - 1),
+            exact16_probe: detection::exact16_probe_code(),
+        }
+    }
 }
 
 mod border;
 mod detection;
 mod dictionary_decode;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod dictionary_neon;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod dictionary_x86;
 pub(super) mod grid;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod grid_neon;
 mod sampler;
 
-pub use detection::{MAX_BRIGHT_BORDER_PERCENT, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT};
+pub use detection::{
+    MAX_BRIGHT_BORDER_PERCENT, RelockCandidate, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT,
+};
 pub use dictionary_decode::decode_packed_bytes;

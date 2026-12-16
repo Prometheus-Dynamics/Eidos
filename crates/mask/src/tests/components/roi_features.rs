@@ -328,41 +328,49 @@ fn connected_components_can_skip_label_image_for_component_only_queries() {
 
 #[test]
 fn connected_components_can_handoff_stats_and_release_workspace() {
-    let mut mask = FrameFixture::new(FixtureSize {
-        width: 8,
-        height: 6,
-    })
-    .build_mask()
-    .expect("mask");
-    mask.as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            if (1..=4).contains(&y) {
-                row.data()[1..=3].fill(255);
-            }
-            if y == 3 {
-                row.data()[6] = 255;
-            }
-        });
+    crate::accel::conform_scalar(
+        &[
+            "eidos.mask.component_stats_quad_like_candidates",
+            "eidos.mask.component_stats_run_length_release_workspace",
+        ],
+        || {
+            let mut mask = FrameFixture::new(FixtureSize {
+                width: 8,
+                height: 6,
+            })
+            .build_mask()
+            .expect("mask");
+            mask.as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    if (1..=4).contains(&y) {
+                        row.data()[1..=3].fill(255);
+                    }
+                    if y == 3 {
+                        row.data()[6] = 255;
+                    }
+                });
 
-    let mut components = ConnectedComponents::new();
-    let found = components
-        .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
-        .expect("components")
-        .clone();
+            let mut components = ConnectedComponents::new();
+            let found = components
+                .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+                .expect("components")
+                .clone();
 
-    assert_eq!(found.items.len(), 2);
-    assert_eq!(components.label_capacity_bytes(), 0);
-    assert!(components.retained_workspace_capacity_bytes() > 0);
+            assert_eq!(found.items.len(), 2);
+            assert_eq!(components.label_capacity_bytes(), 0);
+            assert!(components.retained_workspace_capacity_bytes() > 0);
 
-    let output = components.take_components_and_release_retained_workspace();
+            let output = components.take_components_and_release_retained_workspace();
 
-    assert_eq!(output, found);
-    assert!(components.components().items.is_empty());
-    assert_eq!(components.label_capacity_bytes(), 0);
-    assert_eq!(components.retained_workspace_capacity_bytes(), 0);
-    assert_eq!(components.scratch_capacity_bytes(), 0);
+            assert_eq!(output, found);
+            assert!(components.components().items.is_empty());
+            assert_eq!(components.label_capacity_bytes(), 0);
+            assert_eq!(components.retained_workspace_capacity_bytes(), 0);
+            assert_eq!(components.scratch_capacity_bytes(), 0);
+        },
+    );
 }
 
 #[test]

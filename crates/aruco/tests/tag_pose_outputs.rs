@@ -10,9 +10,9 @@ use eidos_aruco::{
     RefinedQuad, TagCornersArgs, TagPoseEstimator, TagPoseSolution, TagPoseSolutions,
 };
 use eidos_calibration::{
-    CalibrationStatus, MultiTagTagPose, PixelCoordinate, Point3, PoseCandidate, Quaternion,
-    RodriguesVector, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
-    flu_from_optical, flu_pose_from_optical, optical_from_flu, optical_pose_from_flu,
+    AMBIGUITY_ERROR_FLOOR_PX, CalibrationStatus, MultiTagTagPose, PixelCoordinate, Point3,
+    PoseCandidate, Quaternion, RodriguesVector, RotationMatrix3, Se3Transform, SquarePoseSolution,
+    Translation3, flu_from_optical, flu_pose_from_optical, optical_from_flu, optical_pose_from_flu,
     project_camera_point_checked, rodrigues_to_matrix, rotation_angle_between,
     rotation_matrix_from_quaternion, se3_compose, se3_inverse, se3_quaternion,
     square_object_corners, transform_point,
@@ -305,8 +305,12 @@ fn per_tag_solutions_recover_strong_angle_and_edge_tags_on_both_lenses() {
                             > 2f64.to_radians(),
                         "the alternative is the other branch"
                     );
+                    // The best fits to rounding, so the ratio is the noise
+                    // floor's over the alternative's error (0.19 at 1 px).
+                    let floor = AMBIGUITY_ERROR_FLOOR_PX;
+                    let bound = (floor * floor / (alt_rms * alt_rms + floor * floor)).sqrt();
                     assert!(
-                        ambiguity < 0.05,
+                        ambiguity <= bound + 1e-6,
                         "{lens:?}: ambiguity {ambiguity} with alternative {alt_rms} px"
                     );
                 }
@@ -337,10 +341,12 @@ fn noisy_corners_keep_the_pose_and_the_ambiguity_follows_the_geometry() {
     let mut rng = Rng(0x7a9_0002);
     for calibration in [pinhole(), fisheye()] {
         let lens = calibration.lens_model;
-        let mut frontal_ambiguity = Vec::new();
+        let mut frontal_near = 0;
+        let mut frontal_flips = 0;
+        let mut frontal_flip_ambiguous = 0;
         let mut oblique_ambiguity = Vec::new();
         let mut oblique_rotation = Vec::new();
-        while frontal_ambiguity.len() < 60 || oblique_ambiguity.len() < 60 {
+        while frontal_near + frontal_flips < 60 || oblique_ambiguity.len() < 60 {
             let truth = tag_in_camera(&mut rng, 0.3, (1.0, 4.0), 1.1);
             let incidence = incidence_deg(&truth);
             let frontal = incidence < 10.0;
@@ -355,8 +361,33 @@ fn noisy_corners_keep_the_pose_and_the_ambiguity_follows_the_geometry() {
             let solution = solve_tag(3, &corners, &calibration);
             let ambiguity = solution.ambiguity();
             assert!((0.0..=1.0).contains(&ambiguity), "{lens:?}: {ambiguity}");
-            if frontal && frontal_ambiguity.len() < 60 {
-                frontal_ambiguity.push(ambiguity);
+            if frontal && frontal_near + frontal_flips < 60 {
+                // A head-on tag's alternative is its other IPPE branch, never
+                // a copy of the best pose. Within 3 degrees of it the two are
+                // nearly one pose and the ambiguity is at most half the error
+                // ratio (`SAME_POSE_CHORD2` in eidos-calibration's pnp);
+                // further apart it is a real flip, which the corners may or
+                // may not resolve.
+                let gap = rotation_angle_between(
+                    &solution
+                        .camera_from_tag_alternative()
+                        .expect("the other branch")
+                        .rotation,
+                    &solution.camera_from_tag_best().rotation,
+                );
+                assert!(gap > 0.0, "{lens:?}: a copy of the best pose");
+                if gap >= 3f64.to_radians() {
+                    frontal_flips += 1;
+                    if ambiguity > 0.3 {
+                        frontal_flip_ambiguous += 1;
+                    }
+                } else {
+                    assert!(
+                        ambiguity <= 0.5 + 1e-9,
+                        "{lens:?}: {ambiguity} at {gap} rad"
+                    );
+                    frontal_near += 1;
+                }
             } else if oblique && oblique_ambiguity.len() < 60 {
                 oblique_ambiguity.push(ambiguity);
                 let rot = rotation_angle_between(
@@ -366,12 +397,16 @@ fn noisy_corners_keep_the_pose_and_the_ambiguity_follows_the_geometry() {
                 oblique_rotation.push(rot.to_degrees());
             }
         }
-        let frontal_median = median(&mut frontal_ambiguity);
         let oblique_median = median(&mut oblique_ambiguity);
         let rotation_median = median(&mut oblique_rotation);
+        // Nearly every real head-on flip is reported as ambiguous.
         assert!(
-            frontal_median > 0.5,
-            "{lens:?}: fronto-parallel median ambiguity {frontal_median}"
+            frontal_flips >= 30,
+            "{lens:?}: {frontal_flips} head-on flips"
+        );
+        assert!(
+            frontal_flip_ambiguous * 4 >= frontal_flips * 3,
+            "{lens:?}: {frontal_flip_ambiguous} of {frontal_flips} fronto-parallel flips ambiguous"
         );
         assert!(
             oblique_median < 0.2,
@@ -399,6 +434,7 @@ fn wall_tags() -> KnownTagPoses {
         id,
         side: SIDE,
         reference_from_tag: pose(rotation([0.0, 1.0, 0.0], 0.2 * x), [x, y, 3.0]),
+        placement: None,
     };
     KnownTagPoses::new(vec![
         tag(0, -1.2, -0.3),
@@ -636,10 +672,15 @@ fn pose_covariance_predicts_the_spread_of_noisy_solutions() {
     let truth = pose(rotation([0.0, 1.0, 0.0], 0.3), [0.05, -0.02, 1.2]);
     let clean = render(&truth, &calibration).expect("visible tag");
     let sigma = 0.5;
-    let predicted = eidos_aruco::pose_covariance(truth, SIDE, &calibration, sigma)
-        .expect("a well-posed tag has a covariance");
+    // Corner noise alone: the default also covers the floor, calibration and
+    // tag size, which this spread check does not model.
+    let noise_only = eidos_aruco::PoseUncertainty::corner_noise_only();
+    let predicted =
+        eidos_aruco::pose_covariance_with(truth, SIDE, &calibration, sigma, &noise_only)
+            .expect("a well-posed tag has a covariance");
     let scaled =
-        eidos_aruco::pose_covariance(truth, SIDE, &calibration, 2.0 * sigma).expect("covariance");
+        eidos_aruco::pose_covariance_with(truth, SIDE, &calibration, 2.0 * sigma, &noise_only)
+            .expect("covariance");
     for i in 0..6 {
         for j in 0..6 {
             assert!(
@@ -671,7 +712,93 @@ fn pose_covariance_predicts_the_spread_of_noisy_solutions() {
 }
 
 #[test]
+fn default_pose_covariance_covers_a_calibration_offset_the_corner_noise_does_not() {
+    // The pose is solved with an assumed calibration that is off by a
+    // self-calibration's usual amount, from exact corners: the error is all
+    // calibration error, which the corner noise alone does not cover.
+    let calibration = pinhole();
+    let mut assumed = calibration;
+    assumed.intrinsics.cx += 10.0;
+    assumed.intrinsics.fx *= 1.005;
+    let truth = pose(rotation([0.0, 1.0, 0.0], 0.3), [0.05, -0.02, 1.2]);
+    let clean = render(&truth, &calibration).expect("visible tag");
+    let solution = solve_tag(3, &clean, &assumed);
+    let estimate = solution.camera_from_tag_best();
+    let sigma = solution.residual_corner_sigma_px();
+    let honest = solution
+        .covariance_best(&assumed, SIDE as f32, sigma)
+        .expect("a covariance");
+    let noise_only = eidos_aruco::pose_covariance_with(
+        estimate,
+        SIDE,
+        &assumed,
+        sigma,
+        &eidos_aruco::PoseUncertainty::corner_noise_only(),
+    )
+    .expect("a covariance");
+    let error = [
+        truth.translation.x - estimate.translation.x,
+        truth.translation.y - estimate.translation.y,
+        truth.translation.z - estimate.translation.z,
+    ];
+    let within =
+        |cov: &[[f64; 6]; 6]| (0..3).all(|i| error[i].abs() <= 3.0 * cov[3 + i][3 + i].sqrt());
+    assert!(within(&honest), "default: error {error:?}, cov {honest:?}");
+    assert!(
+        !within(&noise_only),
+        "the corner noise alone should not cover the calibration error {error:?}"
+    );
+}
+
+#[test]
+fn left_perturbation_covariance_predicts_the_spread_of_noisy_solutions() {
+    // The solutions' errors as left perturbations in the camera frame,
+    // `exp([w, v]^) A_from_B = A_hat`, re-expressed from the library's
+    // covariance by `left_perturbation_covariance`: the Monte Carlo spread
+    // of the noisy solutions must match the predicted diagonal.
+    let mut rng = Rng(0x7a9_0005);
+    let calibration = pinhole();
+    let truth = pose(rotation([0.0, 1.0, 0.0], 0.3), [0.05, -0.02, 1.2]);
+    let clean = render(&truth, &calibration).expect("visible tag");
+    let sigma = 0.5;
+    let noise_only = eidos_aruco::PoseUncertainty::corner_noise_only();
+    let t = truth.translation;
+    let predicted = eidos_aruco::left_perturbation_covariance(
+        &eidos_aruco::pose_covariance_with(truth, SIDE, &calibration, sigma, &noise_only)
+            .expect("covariance"),
+        [t.x, t.y, t.z],
+    );
+    let mut samples: Vec<[f64; 6]> = Vec::new();
+    for _ in 0..400 {
+        let mut corners = clean;
+        add_noise(&mut corners, &mut rng, sigma);
+        let estimate = solve_tag(3, &corners, &calibration).camera_from_tag_best();
+        // A_hat A^-1 = exp([w, v]^): the log, rotation first.
+        let relative =
+            eidos_calibration::se3_compose(estimate, eidos_calibration::se3_inverse(truth));
+        let xi = eidos_calibration::se3_log(relative);
+        samples.push([xi[3], xi[4], xi[5], xi[0], xi[1], xi[2]]);
+    }
+    let n = samples.len() as f64;
+    let mean: [f64; 6] = std::array::from_fn(|k| samples.iter().map(|x| x[k]).sum::<f64>() / n);
+    for k in 0..6 {
+        let variance = samples
+            .iter()
+            .map(|x| (x[k] - mean[k]).powi(2))
+            .sum::<f64>()
+            / (n - 1.0);
+        let ratio = variance / predicted[k][k];
+        assert!(
+            (0.7..1.4).contains(&ratio),
+            "diagonal {k}: spread ratio {ratio}"
+        );
+    }
+}
+
+#[test]
 fn multi_tag_covariance_predicts_the_spread_of_the_joint_pose() {
+    // Corner noise alone; the default also covers the calibration, tag size
+    // and placement, which this spread check does not model.
     let mut rng = Rng(0x7a9_0004);
     let known = wall_tags();
     let calibration = pinhole();
@@ -683,11 +810,12 @@ fn multi_tag_covariance_predicts_the_spread_of_the_joint_pose() {
     let clean = wall_view(&known, &reference_from_camera, &calibration);
     assert_eq!(clean.len(), 4, "all wall tags visible");
     let sigma = 0.5;
-    let predicted = eidos_aruco::multi_tag_covariance(
+    let predicted = eidos_aruco::multi_tag_covariance_with(
         &joint_truth(&known, &camera_from_reference, &calibration),
         &known,
         &calibration,
         sigma,
+        &eidos_aruco::PoseUncertainty::corner_noise_only(),
     )
     .expect("a joint covariance");
     let mut estimator = MultiTagPoseEstimator::new(known.clone(), MultiTagPoseConfig::default());
@@ -791,5 +919,70 @@ fn joint_truth(
         unknown_tags: 0,
         unsolved_tags: 0,
         tags,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn multi_tag_placement_covariance_adds_each_tags_own_placement() {
+    // The joint pose's covariance with the layout exact, then with one
+    // tag's placement uncertain: the translation grows, and the sigma
+    // shorthand is the same covariance as the explicit diagonal.
+    let known = wall_tags();
+    let calibration = pinhole();
+    let identity = RotationMatrix3 {
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    let reference_from_camera = pose(identity, [0.0, 0.0, 0.0]);
+    let camera_from_reference = se3_inverse(reference_from_camera);
+    let truth = joint_truth(&known, &camera_from_reference, &calibration);
+    let uncertainty = eidos_aruco::PoseUncertainty::corner_noise_only();
+    let exact =
+        eidos_aruco::multi_tag_covariance_with(&truth, &known, &calibration, 0.5, &uncertainty)
+            .expect("exact layout");
+
+    let mut placed = known.clone();
+    let first = placed.tags[0].id;
+    let tag = placed.tags.iter_mut().find(|tag| tag.id == first).unwrap();
+    tag.placement = Some(eidos_aruco::placement_sigma_covariance(
+        tag.reference_from_tag,
+        0.05,
+        0.0,
+    ));
+    let uncertain =
+        eidos_aruco::multi_tag_covariance_with(&truth, &placed, &calibration, 0.5, &uncertainty)
+            .expect("placed layout");
+    for k in 3..6 {
+        assert!(
+            uncertain[k][k] > exact[k][k] * 1.01,
+            "translation {k}: {} not above {}",
+            uncertain[k][k],
+            exact[k][k]
+        );
+    }
+
+    // The shorthand is the local diagonal (about the tag's centre, in its
+    // axes) moved to the reference frame by the tag's adjoint.
+    let mut explicit = known.clone();
+    let tag = explicit
+        .tags
+        .iter_mut()
+        .find(|tag| tag.id == first)
+        .unwrap();
+    let mut diagonal = [[0.0; 6]; 6];
+    for (axis, row) in diagonal.iter_mut().enumerate() {
+        row[axis] = if axis < 3 { 0.0 } else { 0.05 * 0.05 };
+    }
+    tag.placement = Some(eidos_calibration::se3_adjoint_covariance(
+        tag.reference_from_tag,
+        &diagonal,
+    ));
+    let same =
+        eidos_aruco::multi_tag_covariance_with(&truth, &explicit, &calibration, 0.5, &uncertainty)
+            .expect("explicit layout");
+    for a in 0..6 {
+        for b in 0..6 {
+            assert!((same[a][b] - uncertain[a][b]).abs() <= 1e-12 * (1.0 + same[a][b].abs()));
+        }
     }
 }

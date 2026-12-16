@@ -1,8 +1,11 @@
 //! The corner-response row kernels on portable vectors (`wide`): 8-lane
 //! `f32` derivatives, 4-lane `f64` column sums, in the scalar order.
 
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 use super::{CornerMeasure, respond_lanes};
-use wide::{f32x8, f64x4};
+use wide::f32x8;
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+use wide::f64x4;
 
 /// Derivative products of the interior columns `1..end` in blocks of 8;
 /// returns `end`.
@@ -31,6 +34,8 @@ pub(crate) fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) ->
 }
 
 /// Column sums and responses for the first whole blocks of 4 columns.
+/// Under the cfg of its one caller, `super::column_response`.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 pub(crate) fn column_response(
     sums: [&mut [f64]; 3],
     added: [&[f64]; 3],

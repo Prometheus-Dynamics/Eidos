@@ -2699,16 +2699,6 @@ where
     }
 }
 
-pub fn component_run_label_geometry_events_enabled() -> bool {
-    env_bool_run_label("EIDOS_MASK_ROW_LABEL_GEOMETRY_EVENTS")
-        || env_bool_run_label("FASTEDGE_DIRECT_ONLINE_GEOM_SIDECAR")
-        || env_bool_run_label("FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR")
-}
-
-fn env_bool_run_label(name: &str) -> bool {
-    crate::env_knob::truthy(name).unwrap_or(false)
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ComponentRowRunOnlineBoundsAppendScratch {
     pub unions: Vec<ComponentLabelUnion>,
@@ -7243,10 +7233,6 @@ impl ComponentRunEntryInPlaceRowLabeler {
         R: ComponentRunSpanMutEntry,
         S: ComponentRunLabelEventSink,
     {
-        if !component_run_label_geometry_events_enabled() {
-            return self.apply(args, scratch);
-        }
-
         let row_index = args.y.saturating_sub(args.y_start);
         if row_index + 1 >= args.row_offsets.len() {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -7863,10 +7849,6 @@ impl ComponentRunEntrySplitBoundaryMerger {
         R: ComponentRunSpanEntry,
         S: ComponentRunLabelEventSink,
     {
-        if !component_run_label_geometry_events_enabled() {
-            return self.merge(args, _scratch);
-        }
-
         if self.config.merge_bounds {
             let (Some(x0), Some(y0), Some(x1), Some(y1), Some(pixels)) =
                 (args.x0, args.y0, args.x1, args.y1, args.pixels)
@@ -8667,10 +8649,6 @@ impl ComponentRunOnlineBoundsLabeler {
     where
         S: ComponentRunLabelEventSink,
     {
-        if !component_run_label_geometry_events_enabled() {
-            return self.apply(args, scratch);
-        }
-
         let parent_len = args.parent.len();
         if args.x0.len() < parent_len
             || args.y0.len() < parent_len

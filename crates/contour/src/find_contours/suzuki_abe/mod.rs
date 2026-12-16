@@ -479,6 +479,20 @@ pub(crate) fn suzuki_direction_index_unchecked(
     }
 }
 
+/// Whether the counter-clockwise search around a border pixel examined its
+/// right neighbour (direction 0) and found it zero. The search starts after
+/// `previous_direction` and stopped at `next_direction`, so the right
+/// neighbour was examined when it comes strictly before the stop. Suzuki-Abe
+/// marks a pixel as "right side seen" only in that case; a zero right
+/// neighbour the search never looked at belongs to another border, such as
+/// the hole inside a one-pixel-wide ring, whose start must stay possible.
+#[inline(always)]
+pub(crate) fn suzuki_right_zero_examined(previous_direction: usize, next_direction: usize) -> bool {
+    let right_step = (7 + 8 - previous_direction) & 7;
+    let next_step = (next_direction + 7 + 8 - previous_direction) & 7;
+    right_step < next_step
+}
+
 #[inline]
 pub(crate) fn suzuki_index(width: usize, height: usize, x: isize, y: isize) -> Option<usize> {
     (x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < height)

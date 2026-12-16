@@ -1,7 +1,7 @@
 use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MediaFormat, Resolution};
+use eidos_core::{ColorRange, ColorSpace, FourCc, LumaFrame, MediaFormat, Resolution};
 
 pub fn allocate_luma_area_pyramid(
     width: usize,
@@ -40,7 +40,7 @@ pub fn build_luma_area_pyramid(
         let src_level = &prev[level - 1];
         let dst_level = &mut rest[0];
         resizer.apply(ResizeArgs {
-            src: src_level.as_frame(),
+            src: src_level.as_frame().into(),
             dst: dst_level.as_frame_mut(),
             interpolation: Interpolation::Area,
         })?;
@@ -53,9 +53,14 @@ fn allocate_luma_frame(width: usize, height: usize) -> EidosResult<LumaFrame> {
         Resolution::new(width as u32, height as u32).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "luma pyramid dimensions must be non-zero",
         })?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     Ok(LumaFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
+        eidos_core::allocate_host_frame(format, 0, None, None)?,
     ))
 }
 

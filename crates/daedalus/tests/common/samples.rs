@@ -37,7 +37,7 @@ use eidos_motion::{
 use eidos_sampling::{BorderMode, DenseRemapMap, RemapPoint};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
-use super::{marker_scene, size};
+use super::{marker_scene, size, visible_bytes};
 
 pub const WIDTH: u32 = 160;
 pub const HEIGHT: u32 = 96;
@@ -90,7 +90,7 @@ pub fn mask() -> MaskFrame {
     let mut threshold = ThresholdLuma::new(ThresholdConfig { level: 100 });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("threshold");
@@ -130,12 +130,13 @@ pub fn markers() -> Markers {
     let mut prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
     let mut mask = eidos_frame::allocate_mask(WIDTH, HEIGHT).expect("mask");
     prep.apply(ArucoMaskPrepArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("mask prep");
     let mut runs = CompactRunImage::default();
-    prep.apply_runs_into(&frame, &mut runs).expect("runs");
+    prep.apply_runs_into((&frame).into(), &mut runs)
+        .expect("runs");
     let mut finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
     let quads = finder
         .apply(CandidateQuadFinderArgs { mask: &mask })
@@ -153,7 +154,7 @@ pub fn markers() -> Markers {
     decoder
         .apply_into(
             DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut detections,
@@ -164,7 +165,7 @@ pub fn markers() -> Markers {
     CornerRefiner::new(CornerRefinerConfig::default())
         .apply_into(
             CornerRefineArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut refined,
@@ -194,7 +195,7 @@ pub fn markers() -> Markers {
             .map(|quad| {
                 sampler
                     .sample_packed_bytes(BitGridSamplerArgs {
-                        frame: &frame,
+                        frame: (&frame).into(),
                         quad,
                     })
                     .expect("bit grid")
@@ -233,7 +234,7 @@ pub fn components() -> (Components, LabelImage) {
 pub fn pgm() -> Vec<u8> {
     let frame = scene(0, 1);
     let mut bytes = format!("P5\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-    bytes.extend(frame.to_visible_vec().expect("pixels"));
+    bytes.extend(visible_bytes(&frame));
     bytes
 }
 
@@ -241,7 +242,7 @@ pub fn pgm() -> Vec<u8> {
 pub fn ppm() -> Vec<u8> {
     let frame = fixture(FixtureFormat::Rgb3, FixturePattern::HorizontalGradient);
     let mut bytes = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-    bytes.extend(frame.to_visible_vec().expect("pixels"));
+    bytes.extend(visible_bytes(&frame));
     bytes
 }
 
@@ -524,9 +525,9 @@ pub fn describe(value: &dyn Any) -> String {
 fn describe_frame(frame: &FrameLease) -> String {
     format!(
         "{:?} {:?} {:x?}",
-        frame.meta().format.code,
+        frame.format().code,
         size(frame),
-        checksum(&frame.to_visible_vec().expect("pixels"))
+        checksum(&visible_bytes(frame))
     )
 }
 

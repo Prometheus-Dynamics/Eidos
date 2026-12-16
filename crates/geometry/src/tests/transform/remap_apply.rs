@@ -52,7 +52,7 @@ fn remapper_uses_coordinate_map_with_linear_interpolation() {
 
     Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Linear,
@@ -73,7 +73,7 @@ fn remapper_window_updates_only_requested_destination_region() {
 
     Remapper::new()
         .apply_window(RemapWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -95,35 +95,37 @@ fn remapper_window_updates_only_requested_destination_region() {
 
 #[test]
 fn remap_linear_matches_coordinate_oracle_with_constant_border() {
-    let source = [5, 20, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170];
-    let src = luma_frame(4, 3, 2, &source);
-    let mut dst = luma_frame(3, 3, 4, &[0; 9]);
-    let map = [
-        PointF { x: -0.25, y: 0.0 },
-        PointF { x: 0.5, y: 0.5 },
-        PointF { x: 3.2, y: 1.0 },
-        PointF { x: 1.25, y: 1.75 },
-        PointF { x: 2.0, y: 2.0 },
-        PointF { x: 1.5, y: -0.5 },
-        PointF { x: 0.0, y: 2.25 },
-        PointF { x: 2.7, y: 1.4 },
-        PointF { x: 4.0, y: 3.0 },
-    ];
+    crate::accel::conform_scalar(&["eidos.geometry.remap"], || {
+        let source = [5, 20, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170];
+        let src = luma_frame(4, 3, 2, &source);
+        let mut dst = luma_frame(3, 3, 4, &[0; 9]);
+        let map = [
+            PointF { x: -0.25, y: 0.0 },
+            PointF { x: 0.5, y: 0.5 },
+            PointF { x: 3.2, y: 1.0 },
+            PointF { x: 1.25, y: 1.75 },
+            PointF { x: 2.0, y: 2.0 },
+            PointF { x: 1.5, y: -0.5 },
+            PointF { x: 0.0, y: 2.25 },
+            PointF { x: 2.7, y: 1.4 },
+            PointF { x: 4.0, y: 3.0 },
+        ];
 
-    Remapper::new()
-        .apply(RemapArgs {
-            src: &src,
-            dst: &mut dst,
-            map: &map,
-            interpolation: Interpolation::Linear,
-            border: BorderMode::Constant(9),
-        })
-        .expect("remap");
+        Remapper::new()
+            .apply(RemapArgs {
+                src: (&src).into(),
+                dst: &mut dst,
+                map: &map,
+                interpolation: Interpolation::Linear,
+                border: BorderMode::Constant(9),
+            })
+            .expect("remap");
 
-    assert_eq!(
-        visible_luma_bytes(&dst, 3, 3),
-        remap_linear_constant_oracle(&source, 4, 3, &map, 9)
-    );
+        assert_eq!(
+            visible_luma_bytes(&dst, 3, 3),
+            remap_linear_constant_oracle(&source, 4, 3, &map, 9)
+        );
+    });
 }
 
 #[test]
@@ -151,7 +153,7 @@ fn remap_nearest_luma_matches_border_mode_matrix() {
         let mut dst = luma_frame(map.len() as u32, 1, 2, &vec![0; map.len()]);
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -169,7 +171,7 @@ fn remap_nearest_luma_matches_border_mode_matrix() {
     let mut dst = luma_frame(1, 1, 0, &[0]);
     let err = Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &[PointF { x: -1.0, y: 0.0 }],
             interpolation: Interpolation::Nearest,
@@ -194,7 +196,7 @@ fn remap_linear_fractional_offsets_match_reflect101_oracle() {
 
     Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Linear,
@@ -247,7 +249,7 @@ fn remap_nearest_preserves_packed_bgra_groups_and_constant_border() {
 
     Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Nearest,
@@ -284,7 +286,7 @@ fn remap_nearest_clamp_matches_oracle_for_every_direct_format() {
 
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -330,7 +332,7 @@ fn remap_nearest_clamp_covers_tiny_axes_for_every_direct_format() {
 
             Remapper::new()
                 .apply(RemapArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     map: &map,
                     interpolation: Interpolation::Nearest,
@@ -391,7 +393,7 @@ fn remap_nearest_clamp_window_preserves_outside_and_padding_for_every_direct_for
 
         Remapper::new()
             .apply_window(RemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window: window,
                 map: &map,
@@ -442,7 +444,7 @@ fn remap_nearest_clamp_nonfinite_errors_preserve_serial_prefix() {
         ];
         let err = Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -471,7 +473,7 @@ fn remap_linear_clamp_covers_exhaustive_fraction_grid_tiny_axes_and_direct_forma
 
             Remapper::new()
                 .apply(RemapArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     map: &map,
                     interpolation: Interpolation::Linear,
@@ -530,7 +532,7 @@ fn remap_linear_clamp_window_preserves_outside_and_padding_for_every_direct_form
 
         Remapper::new()
             .apply_window(RemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window: window,
                 map: &map,
@@ -556,29 +558,38 @@ fn remap_linear_clamp_rejects_aliasing_before_sampling() {
         eidos_core::FourCc::R8,
         resolution,
         eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
     );
-    let layout = eidos_core::PlaneLayout {
-        offset: 0,
-        len: 4,
-        stride: 2,
-    };
-    let backing: std::sync::Arc<dyn eidos_core::ExternalBacking> =
-        std::sync::Arc::new(LinearClampAliasBacking(vec![11, 22, 33, 44]));
-    let src = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing.clone(),
-    );
-    let mut dst = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing,
-    );
+    let layout = eidos_core::PlaneLayout::new(0, 2, 4);
+    let layouts = eidos_core::Layouts::new(&[layout]).expect("layouts");
+    let shared = std::sync::Arc::new(eidos_core::HostMemory::new(4));
+    let src_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(4, 0),
+        [Box::new(LinearClampAliasBacking(shared.clone())) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("src pool");
+    let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(4, 0),
+        [Box::new(LinearClampAliasBacking(shared)) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut src = src_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("src");
+    src.write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .copy_from_slice(&[11, 22, 33, 44]);
+    let mut dst = dst_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("dst");
     let map = [PointF { x: 0.25, y: 0.5 }; 4];
 
     assert!(matches!(
         Remapper::new().apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Linear,
@@ -588,15 +599,25 @@ fn remap_linear_clamp_rejects_aliasing_before_sampling() {
     ));
 }
 
-struct LinearClampAliasBacking(Vec<u8>);
+struct LinearClampAliasBacking(std::sync::Arc<eidos_core::HostMemory>);
 
-impl eidos_core::ExternalBacking for LinearClampAliasBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
+// SAFETY: `self.0` is an `Arc<HostMemory>` whose pointer stays valid for the lifetime of the
+// backing; used strictly in aliasing-rejection tests where no concurrent write occurs.
+#[allow(unsafe_code)]
+unsafe impl eidos_core::BufferMemory for LinearClampAliasBacking {
+    fn kind(&self) -> eidos_core::MemoryKind {
+        eidos_core::MemoryKind::Host
     }
 
-    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-        span(self.0.as_ptr() as usize, self.0.len());
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+        self.0.cpu_ptr()
+    }
+
+    fn cpu_writable(&self) -> bool {
         true
     }
 }
@@ -849,7 +870,7 @@ fn warp_perspective_packed_translation_rows_match_clamp_oracle() {
                     let transform = PerspectiveTransform::new(matrix);
                     FrameWarper::new()
                         .warp_perspective(WarpPerspectiveArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             dst_to_src: transform,
                             interpolation: Interpolation::Linear,

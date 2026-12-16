@@ -908,7 +908,7 @@ fn grayscale_morphology_3x3_preserves_extrema_and_border_contract() {
             .with_metrics_level(CvMetricsLevel::Summary);
         morphology
             .apply(GrayscaleMorphology3x3Args {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("grayscale morphology");
@@ -968,7 +968,7 @@ fn grayscale_morphology_3x3_matches_tiny_padded_aliases_and_preserves_source() {
                             .expect("tiny grayscale destination");
                         GrayscaleMorphology3x3::new(GrayscaleMorphology3x3Config { op })
                             .apply(GrayscaleMorphology3x3Args {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                             })
                             .expect("tiny grayscale morphology");
@@ -1042,7 +1042,7 @@ fn grayscale_morphology_3x3_separable_exhausts_binary_neighborhoods_and_reuses_s
 
             morphology
                 .apply(GrayscaleMorphology3x3Args {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("exhaustive separable grayscale morphology");
@@ -1110,7 +1110,7 @@ fn grayscale_morphology_3x3_separable_matches_tail_widths_and_retains_padding() 
                     GrayscaleMorphology3x3::new(GrayscaleMorphology3x3Config { op });
                 morphology
                     .apply(GrayscaleMorphology3x3Args {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("tail-width separable grayscale morphology");
@@ -1144,7 +1144,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
     });
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &rgb,
+            src: (&rgb).into(),
             dst: &mut luma,
         }),
         Err(eidos_core::EidosError::UnsupportedFormat { .. })
@@ -1160,7 +1160,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
         .expect("RGB destination");
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &luma_src,
+            src: (&luma_src).into(),
             dst: &mut rgb_dst,
         }),
         Err(eidos_core::EidosError::UnsupportedFormat { .. })
@@ -1175,7 +1175,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
     .expect("wrong-shape destination");
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &luma_src,
+            src: (&luma_src).into(),
             dst: &mut wrong_shape,
         }),
         Err(eidos_core::EidosError::IncompatibleFrames { .. })
@@ -1186,44 +1186,64 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
         eidos_core::FourCc::R8,
         resolution,
         eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
     );
     let stride = size.width as usize;
     let len = stride * size.height as usize;
-    let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-        eidos_core::sync::Arc::new(GrayscaleAliasBacking(vec![17; len]));
-    let layout = eidos_core::PlaneLayout {
-        offset: 0,
-        len,
-        stride,
-    };
-    let alias_src = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing.clone(),
-    );
-    let mut alias_dst = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing,
-    );
+    let layouts =
+        eidos_core::Layouts::new(&[eidos_core::PlaneLayout::new(0, stride, len)]).expect("layouts");
+    let shared = std::sync::Arc::new(eidos_core::HostMemory::new(len));
+    let src_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(len, 0),
+        [Box::new(GrayscaleAliasBacking(shared.clone())) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("src pool");
+    let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(len, 0),
+        [Box::new(GrayscaleAliasBacking(shared)) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut alias_src = src_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("alias_src");
+    alias_src
+        .write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(17);
+    let mut alias_dst = dst_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("alias_dst");
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &alias_src,
+            src: (&alias_src).into(),
             dst: &mut alias_dst,
         }),
         Err(eidos_core::EidosError::IncompatibleFrames { .. })
     ));
 }
 
-struct GrayscaleAliasBacking(Vec<u8>);
+struct GrayscaleAliasBacking(std::sync::Arc<eidos_core::HostMemory>);
 
-impl eidos_core::ExternalBacking for GrayscaleAliasBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
+// SAFETY: delegates every `BufferMemory` invariant to the wrapped `HostMemory`
+// allocation, which remains valid and CPU-writable for the lifetime of this handle.
+#[allow(unsafe_code)]
+unsafe impl eidos_core::BufferMemory for GrayscaleAliasBacking {
+    fn kind(&self) -> eidos_core::MemoryKind {
+        eidos_core::MemoryKind::Host
     }
 
-    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-        span(self.0.as_ptr() as usize, self.0.len());
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+        self.0.cpu_ptr()
+    }
+
+    fn cpu_writable(&self) -> bool {
         true
     }
 }
@@ -1451,7 +1471,7 @@ fn configurable_kernel_and_grayscale_morphology_use_rayon_without_touching_paddi
         serial_pool
             .install(|| {
                 serial.apply(GrayscaleMorphology3x3Args {
-                    src: &grayscale_src,
+                    src: (&grayscale_src).into(),
                     dst: &mut grayscale_serial,
                 })
             })
@@ -1459,7 +1479,7 @@ fn configurable_kernel_and_grayscale_morphology_use_rayon_without_touching_paddi
         parallel_pool
             .install(|| {
                 parallel.apply(GrayscaleMorphology3x3Args {
-                    src: &grayscale_src,
+                    src: (&grayscale_src).into(),
                     dst: &mut grayscale_parallel,
                 })
             })

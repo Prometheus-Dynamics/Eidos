@@ -1,25 +1,27 @@
 use crate::telemetry::MeasureNoted as _;
 use crate::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
-    AdaptiveThresholdConfig, BinaryRun, BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig,
-    BradleyRothThreshold, BradleyRothThresholdConfig, CompactRunImage, EidosResult,
-    HysteresisThreshold, HysteresisThresholdConfig, HysteresisThresholdDiagnostics,
-    IntegralNiblackThreshold, IntegralSauvolaThreshold, LocalThresholdConfig, MaskOutput,
-    MaskOutputResult, MaskSpec, MeanSauvolaCascadeThreshold, MeanSauvolaCascadeThresholdConfig,
-    NiblackThreshold, OtsuThresholdArgs, RoiThresholdArgs, RowRun, RunImage, SauvolaThreshold,
-    ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
+    AdaptiveThresholdConfig, BinaryRun, BradleyRothThreshold, BradleyRothThresholdConfig,
+    CompactRunImage, EidosResult, HysteresisThreshold, HysteresisThresholdConfig,
+    HysteresisThresholdDiagnostics, IntegralNiblackThreshold, IntegralSauvolaThreshold,
+    LocalThresholdConfig, MaskOutput, MaskOutputResult, MaskSpec, MeanSauvolaCascadeThreshold,
+    MeanSauvolaCascadeThresholdConfig, NiblackThreshold, OtsuThresholdArgs, RoiThresholdArgs,
+    RowRun, RunImage, SauvolaThreshold, ThresholdArgs, ThresholdConfig, ThresholdLuma,
+    ThresholdOutputArgs, TriangleThreshold,
 };
 #[cfg(all(test, feature = "rayon"))]
 pub(crate) use baseline::FIXED_THRESHOLD_WORK_HINT;
 pub(crate) use baseline::{SlicedRunsRoute, adaptive_mean_threshold_compact_runs_advance};
+use eidos_core::FrameLeaseCompat;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathPolicy,
-    EidosError, FourCc, FrameLease, MaskFrame,
+    EidosError, FourCc, FrameLease, FrameRef, MaskFrame,
 };
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::{
-    LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source, roi_view,
-    validate_mask_dst, validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source, luma_source_ref,
+    roi_view_ref, validate_mask_dst, validate_no_alias_if_required_ref,
+    validate_same_dimensions_ref, validate_writable,
 };
 use eidos_scratch::{Scratch, ScratchDiagnostics};
 pub(crate) use parallel::ParallelWindow;
@@ -41,7 +43,7 @@ pub use global::OtsuThreshold;
 /// derived-luma path `src`'s format takes.
 fn measure_luma_threshold(
     metrics: &mut eidos_core::CvMetricsState,
-    src: &FrameLease,
+    src: FrameRef<'_>,
     dst_format: FourCc,
     region: (u32, u32),
     threshold: impl FnOnce() -> EidosResult<()>,
@@ -54,7 +56,7 @@ fn measure_luma_threshold(
 /// [`measure_luma_threshold`] for a threshold that reports its executor.
 fn measure_luma_threshold_executor(
     metrics: &mut eidos_core::CvMetricsState,
-    src: &FrameLease,
+    src: FrameRef<'_>,
     dst_format: FourCc,
     (width, height): (u32, u32),
     threshold: impl FnOnce() -> EidosResult<ExecutionSummary>,
@@ -79,7 +81,7 @@ fn measure_luma_threshold_executor(
 }
 
 /// The full visible region of `src`.
-fn full_region(src: &FrameLease) -> (u32, u32) {
+fn full_region(src: FrameRef<'_>) -> (u32, u32) {
     let descriptor = src.descriptor();
     (descriptor.width, descriptor.height)
 }

@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 #[test]
 fn contour_finder_can_release_retained_scratch_without_dropping_results() {

@@ -62,9 +62,9 @@ impl EdgeLuma {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_edge_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
@@ -79,7 +79,7 @@ impl EdgeLuma {
         }
         self.metrics.select_path(kernel.path_kind);
 
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         // Under Rayon, derived luma is decoded once so the native route runs
         // in parallel. The vector route already runs derived rows in parallel,
@@ -90,7 +90,7 @@ impl EdgeLuma {
                 && src_rows.kind() == LumaSourceKind::Yuyv);
         let decoded =
             self.derived_luma
-                .decode_if(!parallel_derived, src_rows, EDGE_DERIVED_DECODE_HINT)?;
+                .decode_if(!parallel_derived, &src_rows, EDGE_DERIVED_DECODE_HINT)?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
         let dst_shape = args.dst.as_frame().plane_shape(0)?;
         if src_rows.len() != dst_shape.height || src_rows.width() != dst_shape.row_bytes {
@@ -109,13 +109,13 @@ impl EdgeLuma {
         let (result, execution) = if vector_route {
             match edge_3x3_clamp_rows_vector(
                 self.config.kernel,
-                src_rows,
+                &src_rows,
                 args.dst.as_frame_mut(),
                 &self.rings,
             ) {
                 Ok((report, backend)) => {
                     tallied_backend = Some(backend);
-                    transient_scratch = crate::lanes::clamped_triple_ring_bytes(src_rows)
+                    transient_scratch = crate::lanes::clamped_triple_ring_bytes(&src_rows)
                         .saturating_mul(report.worker_threads());
                     (Ok(()), Some(report))
                 }
@@ -125,27 +125,27 @@ impl EdgeLuma {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let result = match self.config.kernel {
                 EdgeKernel::Sobel => sobel_packed_luma_ring_clamp_rows(
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.luma_scratch,
                 ),
                 EdgeKernel::Laplacian => laplacian_packed_luma_ring_clamp_rows(
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.luma_scratch,
                 ),
                 EdgeKernel::Scharr => scharr_packed_luma_ring_clamp_rows(
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.luma_scratch,
                 ),
                 EdgeKernel::Prewitt => prewitt_packed_luma_ring_clamp_rows(
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.luma_scratch,
                 ),
                 EdgeKernel::Roberts => roberts_packed_luma_ring_clamp_rows(
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.luma_scratch,
                 ),
@@ -155,7 +155,7 @@ impl EdgeLuma {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             (
                 gradient_yuyv_luma_ring_clamp_rows(
-                    src_rows,
+                    &src_rows,
                     &mut dst_rows,
                     &mut self.luma_scratch,
                     gradient,
@@ -164,7 +164,7 @@ impl EdgeLuma {
             )
         } else {
             match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
-                edge_luma_row(self.config, src_rows, y, dst)
+                edge_luma_row(self.config, &src_rows, y, dst)
             }) {
                 Ok(report) => (Ok(()), Some(report)),
                 Err(err) => (Err(err), None),
@@ -257,21 +257,27 @@ fn edge_luma_backend(
     edge_vector_backend(config, source, width)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn edge_vector_backend(
     _config: EdgeConfig,
     _source: LumaSourceKind,
     width: usize,
 ) -> CvBackendKind {
     if width >= 18 {
-        CvBackendKind::Neon
+        eidos_frame::NEON_BACKEND
     } else {
         CvBackendKind::ScalarSpecialized
     }
 }
 
 #[cfg(all(
-    not(all(feature = "neon", target_arch = "aarch64")),
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )),
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
@@ -309,7 +315,10 @@ fn edge_vector_backend(config: EdgeConfig, source: LumaSourceKind, width: usize)
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -328,7 +337,10 @@ fn edge_vector_backend(config: EdgeConfig, _source: LumaSourceKind, width: usize
 
 #[cfg(not(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn edge_vector_backend(

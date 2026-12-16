@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Color operations for Eidos."
 
@@ -14,6 +13,9 @@ eidos-frame.workspace = true
 eidos-mask.workspace = true
 
 [dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 eidos-contour.workspace = true
 eidos-test-fixtures.workspace = true
 rayon.workspace = true
@@ -25,7 +27,9 @@ metrics = ["eidos-core/metrics"]
 rayon = ["std", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon"]
+rvv = ["simd", "eidos-frame/rvv"]
 x86 = ["eidos-frame/x86"]
+backend-test-override = ["eidos-frame/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

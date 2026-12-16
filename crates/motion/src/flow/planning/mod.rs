@@ -1,11 +1,12 @@
-use crate::luma_pair::{luma_pair_path, luma_pair_paths, luma_pair_rows};
+use crate::luma_pair::{luma_pair_path, luma_pair_paths, luma_pair_rows, luma_pair_rows_ref};
 pub(crate) use crate::{
-    DenseBlockMatchingConfig, DenseBlockMatchingPlan, DenseBlockMatchingPlanner,
-    DenseBlockMatchingStep, EidosResult, FlowMagnitudeOrientation, FlowVector, MotionPoint,
-    PyramidalFlowBoundary, SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadePlan,
-    SparseLucasKanadePlanner, SparseLucasKanadeStep,
+    DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS, DenseBlockMatchingConfig, DenseBlockMatchingPlan,
+    DenseBlockMatchingPlanner, DenseBlockMatchingStep, EidosResult, FlowMagnitudeOrientation,
+    FlowVector, MotionPoint, PyramidalFlowBoundary, SparseLucasKanadeArgs, SparseLucasKanadeConfig,
+    SparseLucasKanadePlan, SparseLucasKanadePlanner, SparseLucasKanadeStep,
 };
 pub(crate) use eidos_core::EidosError;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
@@ -43,7 +44,7 @@ impl SparseLucasKanadePlanner {
         let config = self.config;
         measure_flow_plan(&mut self.metrics, args.prev, || {
             validate_sparse_lucas_kanade_config(config)?;
-            let (prev_rows, current_rows) = luma_pair_rows(
+            let (prev_rows, current_rows) = luma_pair_rows_ref(
                 args.prev,
                 args.current,
                 config.luma_policy,
@@ -86,7 +87,7 @@ impl DenseBlockMatchingPlanner {
         current: &eidos_core::FrameLease,
     ) -> EidosResult<DenseBlockMatchingPlan> {
         let config = self.config;
-        measure_flow_plan(&mut self.metrics, prev, || {
+        measure_flow_plan(&mut self.metrics, prev.into(), || {
             validate_dense_block_matching_config(config)?;
             let (prev_rows, current_rows) = luma_pair_rows(
                 prev,
@@ -117,19 +118,14 @@ impl DenseBlockMatchingPlanner {
 /// work but reads no pixels, so no kernel backend is reported.
 fn measure_flow_plan<T>(
     metrics: &mut CvMetricsState,
-    prev: &eidos_core::FrameLease,
+    prev: FrameRef<'_>,
     work: impl FnOnce() -> EidosResult<(T, CvPathKind)>,
 ) -> EidosResult<T> {
-    let descriptor = prev.descriptor();
-    metrics.measure(
-        descriptor.fourcc,
-        FourCc::R8,
-        CvDimensions::from(&descriptor),
-        || {
-            let (plan, path) = work()?;
-            Ok((plan, CvRun::new(path, CvBackendKind::Unknown)))
-        },
-    )
+    let format = prev.format();
+    metrics.measure(format.code, FourCc::R8, CvDimensions::from(format), || {
+        let (plan, path) = work()?;
+        Ok((plan, CvRun::new(path, CvBackendKind::Unknown)))
+    })
 }
 
 eidos_core::impl_cv_instrumented_op!(
@@ -202,6 +198,11 @@ pub(crate) fn validate_dense_block_matching_config(
     if config.block_radius == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "dense block-matching block radius must be greater than zero",
+        });
+    }
+    if config.block_radius > DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "dense block-matching block radius is above 2047",
         });
     }
     if config.search_radius == 0 {

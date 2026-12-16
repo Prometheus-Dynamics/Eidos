@@ -1,6 +1,6 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvMetricsState, FourCc, FrameLease, MaskFrame};
+use eidos_core::{CvMetricsState, FourCc, FrameLease, FrameRef, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_scratch::Scratch;
 
@@ -11,27 +11,26 @@ mod runs;
 
 pub use bitmask::BitMaskImage;
 pub use components::{
-    BinaryRepresentation, CclBandBoundaryRun, CclBandComponent, CclBandPlan, CclBandRange,
-    CclBoundaryMerge, CclWorkspace, Component, ComponentFeature, ComponentFeatures,
-    ComponentFilterArgs, ComponentFilterConfig, ComponentMoments, ComponentNormalizedMoments,
-    ComponentRunSpan, Components, ConnectedComponents, ConnectedComponentsAlgorithm,
-    ConnectedComponentsArgs, ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs,
-    Connectivity, LabelImage, LabelImageFormat, LabelStorage,
+    CclBandBoundaryRun, CclBandComponent, CclBandPlan, CclBandRange, Component, ComponentFeature,
+    ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig, ComponentMoments,
+    ComponentNormalizedMoments, ComponentRunSpan, Components, ConnectedComponents,
+    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ConnectedComponentsDiagnostics,
+    ConnectedComponentsRoiArgs, Connectivity, LabelImage, LabelImageFormat, LabelStorage,
 };
 pub(crate) use components::{CompactComponentRun, ComponentRun, ProvisionalComponent};
-pub use run_records::{
-    BinaryTraceRun, ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun,
-};
+pub use run_records::{ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun};
+pub(crate) use runs::ReservedRowRuns;
 pub(crate) use runs::append_bit_runs;
+#[cfg(any(
+    all(feature = "x86", target_arch = "x86_64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
+))]
+pub(crate) use runs::append_bit_runs_reserved_u64;
 pub(crate) use runs::append_mask_row_compact_runs;
 pub use runs::{BinaryRun, CompactRunImage, RowRun, RunImage};
-
-/// Reusable local-stat threshold workspace.
-///
-/// This is intentionally an alias over the shared scratch arena so callers can
-/// name and retain local threshold working memory without coupling to a specific
-/// local-stat algorithm variant.
-pub type LocalStatsWorkspace = Scratch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum MorphologyOp {
@@ -59,7 +58,7 @@ pub struct ThresholdConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AdaptiveThresholdConfig {
     /// Window radius in pixels; the window is `2 * radius + 1` wide.
-    #[param(default = 3, range(1, 63))]
+    #[param(default = 3, range(1, 63), unit = "px")]
     pub radius: usize,
     /// Subtracted from the local mean.
     #[param(default = 7, range(-255, 255))]
@@ -94,29 +93,23 @@ pub enum ThresholdPolarity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BradleyRothThresholdConfig {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// Foreground when brighter than the local mean less this fraction, in thousandths.
-    #[param(default = 150, range(0, 1000))]
+    #[param(default = 150, range(0, 1000), unit = "‰")]
     pub sensitivity_milli: u16,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BoxLocalHighPassThresholdConfig {
-    pub radius: usize,
-    pub dark_contrast: i16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct MeanSauvolaCascadeThresholdConfig {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// Added to each pixel before it is compared with the local mean.
     #[param(default = 7, range(-255, 255))]
     pub mean_offset: i16,
     /// Sauvola `k` of the second stage, in thousandths.
-    #[param(default = 340, range(-2000, 2000))]
+    #[param(default = 340, range(-2000, 2000), unit = "‰")]
     pub sauvola_k_milli: i16,
     /// Pixels within this luma margin of the local mean go to the Sauvola stage; the others are decided by the mean.
     #[param(default = 8)]
@@ -131,7 +124,7 @@ pub struct MaskSpec {
 }
 
 pub struct ThresholdArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
@@ -141,7 +134,7 @@ pub enum MaskOutput<'a> {
 }
 
 pub struct ThresholdOutputArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub output: MaskOutput<'a>,
 }
 
@@ -156,12 +149,12 @@ pub struct InvertMaskArgs<'a> {
 }
 
 pub struct OtsuThresholdArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
 pub struct RoiThresholdArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
     pub roi: FrameRoi,
 }
@@ -169,7 +162,7 @@ pub struct RoiThresholdArgs<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct LocalThresholdConfig {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// `k`, in thousandths.
     #[param(default = 340, range(-2000, 2000))]
@@ -211,8 +204,8 @@ pub struct GrayscaleArithmeticConfig {
 }
 
 pub struct GrayscaleArithmeticArgs<'a> {
-    pub lhs: &'a FrameLease,
-    pub rhs: &'a FrameLease,
+    pub lhs: FrameRef<'a>,
+    pub rhs: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
@@ -356,7 +349,7 @@ pub struct GrayscaleMorphology3x3Config {
 }
 
 pub struct GrayscaleMorphology3x3Args<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
 }
 
@@ -444,7 +437,7 @@ pub struct NeighborhoodConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AreaCleanupConfig {
     /// Largest area affected, in pixels.
-    #[param(default = 16, range(0, 100000000))]
+    #[param(default = 16, range(0, 100000000), unit = "px²")]
     pub max_area: u32,
 }
 
@@ -473,7 +466,7 @@ pub struct FloodFillOutputArgs<'a> {
 }
 
 pub struct LumaFloodFillArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
     pub seed_x: u32,
     pub seed_y: u32,
@@ -800,7 +793,7 @@ pub struct GradientGateConfig {
 
 pub struct GradientGateArgs<'a> {
     pub mask: &'a mut MaskFrame,
-    pub gray: &'a FrameLease,
+    pub gray: FrameRef<'a>,
 }
 
 pub struct GradientGate {
@@ -856,6 +849,14 @@ impl CompactRunSlices {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct AdaptiveBandWorkerScratch {
+    pub(crate) scratch: Scratch,
+    pub(crate) runs: CompactRunImage,
+    pub(crate) ring_u32: Vec<u32>,
+    pub(crate) active: bool,
+}
+
 pub struct AdaptiveMeanThreshold {
     pub(crate) config: AdaptiveThresholdConfig,
     pub(crate) scratch: Scratch,
@@ -864,6 +865,7 @@ pub struct AdaptiveMeanThreshold {
     pub(crate) luma_row_tags: Vec<usize>,
     pub(crate) diagnostics: AdaptiveMeanThresholdDiagnostics,
     pub(crate) parallel: crate::threshold::ParallelWindow,
+    pub(crate) band_workers: Vec<eidos_core::sync::Mutex<AdaptiveBandWorkerScratch>>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -904,11 +906,6 @@ pub struct BradleyRothThreshold {
     pub(crate) column_planes: Vec<u8>,
     pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
-}
-
-pub struct BoxLocalHighPassThreshold {
-    pub(crate) config: BoxLocalHighPassThresholdConfig,
-    pub(crate) threshold: AdaptiveMeanThreshold,
 }
 
 pub struct MeanSauvolaCascadeThreshold {

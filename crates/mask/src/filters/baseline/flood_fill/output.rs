@@ -10,7 +10,7 @@ use eidos_core::prelude::*;
 /// extent. Every pixel is marked exactly once and the fill stays linear in
 /// the region size. See [`span_fill_marks`].
 pub(crate) fn flood_mask_spans_to_output(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     dst_data: &mut [u8],
@@ -36,8 +36,11 @@ pub(crate) fn flood_mask_spans_to_output(
 ///
 /// Seeds that do not match, or are already marked, are ignored. Returns the
 /// number of marked pixels.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn span_fill_marks(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     dst_data: &mut [u8],
@@ -49,7 +52,7 @@ pub(crate) fn span_fill_marks(
     let source_row = |y: usize| {
         rows.row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "flood fill row is outside mask data",
             })
     };
@@ -168,10 +171,11 @@ pub(crate) fn span_fill_in_place(
         stack.extend([seed_y as u32, start as u32, (end - 1) as u32]);
         while let (Some(x1), Some(x0), Some(y)) = (stack.pop(), stack.pop(), stack.pop()) {
             let (y, x0, x1) = (y as usize, x0 as usize, x1 as usize);
-            for neighbor in [y.checked_sub(1), (y + 1 < height).then_some(y + 1)]
-                .into_iter()
-                .flatten()
-            {
+            // Row -1 wraps past the last row.
+            for neighbor in [y.wrapping_sub(1), y + 1] {
+                if neighbor >= height {
+                    continue;
+                }
                 let row = &mut data[neighbor * stride..neighbor * stride + width];
                 let mut x = x0;
                 while x <= x1 {
@@ -194,6 +198,14 @@ pub(crate) fn span_fill_in_place(
 /// its half-open extent; long runs are filled eight bytes at a time.
 #[inline]
 fn fill_run_in_place(row: &mut [u8], x: usize, target_on: bool, fill_value: u8) -> (usize, usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(span) = crate::filters::neon::fill_run(row, x, target_on, fill_value) {
+        return span;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(span) = crate::filters::rvv::fill_run(row, x, target_on, fill_value) {
+        return span;
+    }
     let fillable = |value: u8| (value != 0) == target_on;
     let mut start = x;
     while start > 0 && fillable(row[start - 1]) {
@@ -238,6 +250,14 @@ fn fillable_high_bits(src: &[u8], dst: &[u8], x: usize, target_on: bool) -> u64 
 /// and returns its half-open extent.
 #[inline]
 fn mark_run_around(src: &[u8], dst: &mut [u8], x: usize, target_on: bool) -> (usize, usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(span) = crate::filters::neon::mark_run_around(src, dst, x, target_on) {
+        return span;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(span) = crate::filters::rvv::mark_run_around(src, dst, x, target_on) {
+        return span;
+    }
     const HIGH: u64 = 0x8080_8080_8080_8080;
     let mut start = x;
     // Whole fillable words first, as in `mark_matching_forward`.
@@ -266,6 +286,14 @@ fn mark_matching_forward(
     end: usize,
     target_on: bool,
 ) -> usize {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(stop) = crate::filters::neon::mark_forward(src, dst, x, end, target_on) {
+        return stop;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(stop) = crate::filters::rvv::mark_forward(src, dst, x, end, target_on) {
+        return stop;
+    }
     const HIGH: u64 = 0x8080_8080_8080_8080;
     while x + 8 <= end {
         if fillable_high_bits(src, dst, x, target_on) != HIGH {
@@ -282,7 +310,7 @@ fn mark_matching_forward(
 }
 
 pub(crate) fn flood_luma_region_to_output(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     height: usize,
     dst_data: &mut [u8],
@@ -304,6 +332,40 @@ pub(crate) fn flood_luma_region_to_output(
             let dst_row_start = y * dst_stride;
             let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
 
+            // Native luma rows grow by vector compares; the byte loops below
+            // then stop at their first pixel.
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if matches!(
+                src_row.kind(),
+                eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+            ) && let Some((l, r, n)) = crate::filters::rvv::luma_span(
+                src_row.data(),
+                dst_row,
+                left,
+                right,
+                width,
+                matcher.seed_value,
+                matcher.tolerance,
+            ) {
+                (left, right) = (l, r);
+                filled = filled.saturating_add(n);
+            }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            if matches!(
+                src_row.kind(),
+                eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+            ) && let Some((l, r, n)) = crate::filters::neon::luma_span(
+                src_row.data(),
+                dst_row,
+                left,
+                right,
+                width,
+                matcher.seed_value,
+                matcher.tolerance,
+            ) {
+                (left, right) = (l, r);
+                filled = filled.saturating_add(n);
+            }
             while left > 0 {
                 let next = left - 1;
                 if output_marked_row(dst_row, next) {
@@ -374,7 +436,7 @@ pub(crate) fn flood_luma_region_to_output(
 }
 
 pub(crate) fn write_flood_output_from_mask_bitset(
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     visited: &[u8],
@@ -410,7 +472,7 @@ pub(crate) fn write_flood_output_from_mask_bitset(
 }
 
 pub(crate) fn write_flood_output_from_luma_bitset(
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     visited: &[u8],

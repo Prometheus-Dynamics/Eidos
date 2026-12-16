@@ -1,14 +1,20 @@
 use super::*;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 mod vector;
 pub(crate) use vector::{HalfRow, half_lanes, linear_double_lanes};
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn resize_area_half_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -35,16 +41,18 @@ pub(crate) fn resize_area_half_fast(
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             crate::helpers::for_each_row(dst, parallel, |dy, dst_row| {
-                let row0 = src_rows
-                    .row(dy * 2)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "area resize source row is outside frame data",
-                    })?;
-                let row1 = src_rows
-                    .row(dy * 2 + 1)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "area resize source row is outside frame data",
-                    })?;
+                let row0 =
+                    src_rows
+                        .row(dy * 2)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "area resize source row is outside frame data",
+                        })?;
+                let row1 =
+                    src_rows
+                        .row(dy * 2 + 1)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "area resize source row is outside frame data",
+                        })?;
                 let src0 = row0.data();
                 let src1 = row1.data();
                 let src_row_bytes = src_width.saturating_mul(bpp);
@@ -82,7 +90,7 @@ pub(crate) fn resize_area_half_fast(
 /// at band edges are written alone. Rayon rows written one at a time, as
 /// before, ran 2-4x slower on four workers than the serial pairs.
 pub(crate) fn resize_linear_double_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -141,7 +149,7 @@ struct LinearDoubleShape {
 /// last output rows, and rows whose partner lies outside the range, are
 /// written alone.
 fn linear_double_band(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     data: &mut [u8],
     stride: usize,
     start: usize,
@@ -844,7 +852,7 @@ fn load_packed4_pixel(pixel: &[u8]) -> u32 {
 /// source-row lookup and dynamic kernel loops while preserving the generic
 /// integer-ratio fallback for every other scale.
 pub(crate) fn resize_area_quarter_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -949,8 +957,11 @@ fn resize_area_quarter_row<const BPP: usize>(rows: [&[u8]; 4], dst: &mut [u8]) {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn resize_nearest_integer_downscale_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -983,12 +994,11 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             crate::helpers::for_each_row(dst, parallel, |dy, dst_row| {
-                let src_row =
-                    src_rows
-                        .row(dy * factor_y)
-                        .ok_or(EidosError::InvalidFrameDescriptor {
-                            reason: "nearest integer downscale source row is outside frame data",
-                        })?;
+                let src_row = src_rows.row(dy * factor_y).ok_or_else(|| {
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "nearest integer downscale source row is outside frame data",
+                    }
+                })?;
                 let src = src_row.data();
                 let needed_src = src_width.saturating_mul(bpp);
                 let needed_dst = dst_width.saturating_mul(bpp);
@@ -1018,7 +1028,7 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
 /// Rows remain independent, so the shared executor can still select serial or
 /// Rayon operation without changing the public facade.
 pub(crate) fn resize_nearest_integer_upscale_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -1122,9 +1132,12 @@ fn resize_nearest_half_row_packed4(src: &[u8], dst: &mut [u8]) -> CvBackendKind 
     if written_pixels == 0 {
         CvBackendKind::ScalarSpecialized
     } else {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         {
-            return CvBackendKind::Neon;
+            return eidos_frame::NEON_BACKEND;
         }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         {
@@ -1149,9 +1162,12 @@ fn resize_nearest_half_row_rgb3(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
     if written_pixels == 0 {
         CvBackendKind::ScalarSpecialized
     } else {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         {
-            return CvBackendKind::Neon;
+            return eidos_frame::NEON_BACKEND;
         }
         #[allow(unreachable_code)]
         CvBackendKind::ScalarSpecialized
@@ -1163,11 +1179,14 @@ fn vector_resize_area_half_row_u8(
     _row1: &[u8],
     _dst: &mut [u8],
 ) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let written = neon::resize_area_half_row_u8(_row0, _row1, _dst);
         if written != 0 {
-            return (written, CvBackendKind::Neon);
+            return (written, eidos_frame::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -1190,11 +1209,14 @@ fn vector_resize_area_half_row_u8(
 }
 
 fn vector_resize_nearest_half_row_u8(_src: &[u8], _dst: &mut [u8]) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let written = neon::resize_nearest_half_row_u8(_src, _dst);
         if written != 0 {
-            return (written, CvBackendKind::Neon);
+            return (written, eidos_frame::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -1216,12 +1238,15 @@ fn vector_resize_nearest_half_row_u8(_src: &[u8], _dst: &mut [u8]) -> (usize, Cv
 }
 
 fn vector_resize_nearest_half_row_packed4(_src: &[u8], _dst: &mut [u8]) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        return (
-            neon::resize_nearest_half_row_packed4(_src, _dst),
-            CvBackendKind::Neon,
-        );
+        let written = neon::resize_nearest_half_row_packed4(_src, _dst);
+        if written != 0 || eidos_frame::neon_ready() {
+            return (written, eidos_frame::NEON_BACKEND);
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -1235,12 +1260,15 @@ fn vector_resize_nearest_half_row_packed4(_src: &[u8], _dst: &mut [u8]) -> (usiz
 }
 
 fn vector_resize_nearest_half_row_rgb3(_src: &[u8], _dst: &mut [u8]) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        return (
-            neon::resize_nearest_half_row_rgb3(_src, _dst),
-            CvBackendKind::Neon,
-        );
+        let written = neon::resize_nearest_half_row_rgb3(_src, _dst);
+        if written != 0 || eidos_frame::neon_ready() {
+            return (written, eidos_frame::NEON_BACKEND);
+        }
     }
     #[allow(unreachable_code)]
     (0, CvBackendKind::ScalarSpecialized)

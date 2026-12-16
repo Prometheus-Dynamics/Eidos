@@ -21,10 +21,19 @@ pub enum SupportBackendAxis {
     PortableSimd = 1,
     X86 = 2,
     Neon = 3,
+    Rvv = 4,
+    NeonArmv7 = 5,
 }
 
 impl SupportBackendAxis {
-    pub const ALL: [Self; 4] = [Self::Scalar, Self::PortableSimd, Self::X86, Self::Neon];
+    pub const ALL: [Self; 6] = [
+        Self::Scalar,
+        Self::PortableSimd,
+        Self::X86,
+        Self::Neon,
+        Self::Rvv,
+        Self::NeonArmv7,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -32,6 +41,8 @@ impl SupportBackendAxis {
             Self::PortableSimd => "portable-simd",
             Self::X86 => "x86",
             Self::Neon => "neon",
+            Self::Rvv => "rvv",
+            Self::NeonArmv7 => "neon-armv7",
         }
     }
 
@@ -45,6 +56,8 @@ impl SupportBackendAxis {
             | CvBackendKind::X86Sse41
             | CvBackendKind::X86Avx2 => Some(Self::X86),
             CvBackendKind::Neon => Some(Self::Neon),
+            CvBackendKind::Rvv => Some(Self::Rvv),
+            CvBackendKind::NeonArmv7 => Some(Self::NeonArmv7),
         }
     }
 }
@@ -177,6 +190,8 @@ pub struct SupportRouteAvailability {
     pub portable_simd: bool,
     pub x86: bool,
     pub neon: bool,
+    pub rvv: bool,
+    pub neon_armv7: bool,
     pub serial: bool,
     pub rayon: bool,
 }
@@ -188,6 +203,8 @@ impl SupportRouteAvailability {
             portable_simd: true,
             x86: true,
             neon: true,
+            rvv: true,
+            neon_armv7: true,
             serial: true,
             rayon: true,
         }
@@ -199,6 +216,8 @@ impl SupportRouteAvailability {
             portable_simd: false,
             x86: false,
             neon: false,
+            rvv: false,
+            neon_armv7: false,
             serial: false,
             rayon: false,
         }
@@ -210,6 +229,8 @@ impl SupportRouteAvailability {
             SupportBackendAxis::PortableSimd => self.portable_simd,
             SupportBackendAxis::X86 => self.x86,
             SupportBackendAxis::Neon => self.neon,
+            SupportBackendAxis::Rvv => self.rvv,
+            SupportBackendAxis::NeonArmv7 => self.neon_armv7,
         }
     }
 
@@ -228,6 +249,8 @@ impl From<super::CompiledSupportCapabilities> for SupportRouteAvailability {
             portable_simd: compiled.portable_simd,
             x86: compiled.x86,
             neon: compiled.neon,
+            rvv: compiled.rvv,
+            neon_armv7: compiled.neon_armv7,
             serial: compiled.serial,
             rayon: compiled.rayon,
         }
@@ -1061,7 +1084,7 @@ pub fn support_route_validations_csv(
                 .map(|actual| path_kind_label(actual.selected_path).to_owned())
                 .unwrap_or_default(),
             telemetry
-                .map(|actual| backend_kind_label(actual.selected_backend).to_owned())
+                .map(|actual| actual.selected_backend.label().to_owned())
                 .unwrap_or_default(),
             selected_backend_axis
                 .map(|backend| backend.label().to_owned())
@@ -1122,20 +1145,6 @@ pub const fn path_kind_label(path: CvPathKind) -> &'static str {
         CvPathKind::DerivedLuma => "derived-luma",
         CvPathKind::Converted => "converted",
         CvPathKind::MaterializedIntermediate => "materialized-intermediate",
-    }
-}
-
-pub const fn backend_kind_label(backend: CvBackendKind) -> &'static str {
-    match backend {
-        CvBackendKind::Unknown => "unknown",
-        CvBackendKind::Scalar => "scalar",
-        CvBackendKind::ScalarSpecialized => "scalar-specialized",
-        CvBackendKind::X86Sse2 => "x86-sse2",
-        CvBackendKind::X86Ssse3 => "x86-ssse3",
-        CvBackendKind::X86Sse41 => "x86-sse4.1",
-        CvBackendKind::X86Avx2 => "x86-avx2",
-        CvBackendKind::Neon => "neon",
-        CvBackendKind::PortableSimd => "portable-simd",
     }
 }
 

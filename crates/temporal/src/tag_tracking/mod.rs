@@ -99,6 +99,8 @@
 //! disappearing never allocate.
 
 use eidos_aruco::PointF;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::LumaRows;
 
 use crate::PredictionMode;
@@ -187,6 +189,23 @@ pub struct TagTrackerConfig {
     /// A detection matches a track of its id when its centre is within this
     /// many tag sides (plus the track's margin) of the predicted centre.
     pub match_distance_sides: f32,
+    /// Incremental horizontal band-sliced discovery count:
+    /// - `0` or `1` (default): legacy monolithic full-frame search every
+    ///   `full_search_every` frames (and on start, frame-change, or track-loss
+    ///   escalation).
+    /// - `>= 2` (e.g. `4`, `6`, or `8`): suppresses startup, periodic,
+    ///   change-cue, and tag-loss monolithic full-frame searches; instead,
+    ///   each frame runs fast tracked relock plus ONE overlapping horizontal
+    ///   discovery strip so full-FOV discovery completes every
+    ///   `discovery_slices` frames while flattening worst-case `MAX` frame
+    ///   latency (`P50 ≈ P90 ≈ P99 ≈ MAX`). Explicit
+    ///   [`TagTracker::request_full_search`] calls still trigger a full search.
+    pub discovery_slices: u8,
+    /// Upper bound on novel candidate quads decoded per incremental discovery
+    /// slice when `discovery_slices >= 2` (`0` = unlimited; default `32`).
+    /// Keeps worst-case per-frame decode latency strictly bounded even on
+    /// cluttered textured scenes.
+    pub max_discovery_quads_per_slice: u16,
 }
 
 impl TagTrackerConfig {
@@ -213,6 +232,31 @@ impl TagTrackerConfig {
         prediction: PredictionMode::ConstantVelocity,
         velocity_damping: 1.0,
         match_distance_sides: 1.0,
+        discovery_slices: 0,
+        max_discovery_quads_per_slice: 32,
+    };
+
+    /// Tight velocity-adaptive tracking preset for high-FPS streams: tracks up
+    /// to 64 concurrent tags (handling dense 30–64 tag calibration boards with
+    /// zero overflow or per-frame allocation), uses a compact window margin
+    /// (`10 px + 0.12 * side + 1.0 * travel`) around the last and predicted
+    /// corners so steady or constant-velocity tags search ~2.4x fewer ROI
+    /// pixels, lowers scheduled full-search cadence to every 24 frames (3x less
+    /// amortized full-frame overhead), requires 3 consecutive blind misses
+    /// before escalating to a full search (preventing single-tag flicker
+    /// cascades on dense multi-tag boards), and retains dormant tracks for 6
+    /// frames while [`LossSearch::Recover`] (`recovery_margin_scale: 3.0`)
+    /// immediately widens on the same frame if a tag accelerates abruptly.
+    pub const FAST_TRACK: Self = Self {
+        full_search_every: 24,
+        max_tracks: 64,
+        max_missed_frames: 6,
+        loss_full_search_after: 3,
+        roi_margin: 10.0,
+        roi_margin_side: 0.12,
+        roi_margin_velocity: 1.0,
+        recovery_margin_scale: 3.0,
+        ..Self::DEFAULT
     };
 }
 
@@ -407,6 +451,23 @@ impl TagTracker {
         self.add_pending(FullSearchReason::Requested);
     }
 
+    /// Updates [`TagTrackerConfig::discovery_slices`] in place.
+    pub fn set_discovery_slices(&mut self, slices: u8) {
+        self.config.discovery_slices = slices;
+    }
+
+    /// Updates [`TagTrackerConfig::max_discovery_quads_per_slice`] in place.
+    pub fn set_max_discovery_quads_per_slice(&mut self, max_quads: u16) {
+        self.config.max_discovery_quads_per_slice = max_quads;
+    }
+
+    /// Whether incremental horizontal band-sliced discovery is active
+    /// (`discovery_slices >= 2`).
+    #[inline]
+    pub fn sliced_discovery_enabled(&self) -> bool {
+        self.config.discovery_slices >= 2
+    }
+
     fn add_pending(&mut self, reason: FullSearchReason) {
         self.pending = Some(self.pending.map_or(reason, |pending| pending.min(reason)));
     }
@@ -426,12 +487,22 @@ impl TagTracker {
         self.plan
     }
 
+    /// Records the frame's measured change cue after [`Self::plan_frame`] was
+    /// called with `None` (used when `direct_relock` defers the whole-frame
+    /// change-cue scan until a track misses).
+    pub fn set_change(&mut self, change: Option<f32>) {
+        self.change = change;
+    }
+
     /// Whether [`Self::plan_frame`] would plan the next frame as a full
     /// search for this `change` measure, without planning it. A full search
     /// that is due without the change measure (a start, the schedule, a
     /// request or a loss) is due whatever the measure: the measure only adds
     /// a reason.
     pub fn full_search_due(&self, change: Option<f32>) -> bool {
+        if self.sliced_discovery_enabled() {
+            return self.pending.is_some();
+        }
         let frame = self.next_frame;
         let threshold = self.config.change_threshold;
         let every = u64::from(self.config.full_search_every.max(1));
@@ -446,6 +517,7 @@ impl TagTracker {
     /// Plans the next frame of a `frame_width` x `frame_height` stream.
     /// `change` is the frame's change measure (see
     /// [`TagTrackerConfig::change_threshold`]), `None` when unknown.
+    #[inline(never)]
     pub fn plan_frame(
         &mut self,
         frame_width: u32,
@@ -461,16 +533,20 @@ impl TagTracker {
         // Every reason that applies; the report names the first in
         // `FullSearchReason` order.
         let mut reason = self.pending.take();
-        let mut add = |found: FullSearchReason| {
-            reason = Some(reason.map_or(found, |reason| reason.min(found)));
-        };
-        match self.last_full {
-            None => add(FullSearchReason::Start),
-            Some(last) if frame.saturating_sub(last) >= every => add(FullSearchReason::Schedule),
-            Some(_) => {}
-        }
-        if threshold > 0.0 && change.is_some_and(|change| change > threshold) {
-            add(FullSearchReason::FrameChange);
+        if !self.sliced_discovery_enabled() {
+            let mut add = |found: FullSearchReason| {
+                reason = Some(reason.map_or(found, |reason| reason.min(found)));
+            };
+            match self.last_full {
+                None => add(FullSearchReason::Start),
+                Some(last) if frame.saturating_sub(last) >= every => {
+                    add(FullSearchReason::Schedule)
+                }
+                Some(_) => {}
+            }
+            if threshold > 0.0 && change.is_some_and(|change| change > threshold) {
+                add(FullSearchReason::FrameChange);
+            }
         }
         self.plan = FramePlan {
             frame,
@@ -558,6 +634,8 @@ impl TagTracker {
     /// full-search frame: true unless `full` (the frame's full-search
     /// detections, before the window pass) reports the track. Call after
     /// [`Self::update`] on a full-search frame. No allocation.
+    #[cold]
+    #[inline(never)]
     pub fn mark_window_only<I>(&mut self, full: I)
     where
         I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
@@ -576,6 +654,8 @@ impl TagTracker {
     /// frame through one of `sightings` (detections read from
     /// full-resolution quads), and clears it once a held track's mean side
     /// reaches `release_side`. Call after [`Self::update`]. No allocation.
+    #[cold]
+    #[inline(never)]
     pub fn mark_full_res_sightings<I>(&mut self, sightings: I, release_side: f32)
     where
         I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
@@ -610,7 +690,7 @@ impl TagTracker {
         // Constant velocity no further than `prediction_horizon_frames`
         // past the last sighting: a track missed for longer waits near it.
         let horizon = u64::from(self.config.prediction_horizon_frames.max(1));
-        let gap = frame.saturating_sub(track.last_seen).min(horizon) as f32;
+        let gap = (frame.saturating_sub(track.last_seen).min(horizon) as u32) as f32;
         match self.config.prediction {
             PredictionMode::ConstantPosition => track.corners,
             PredictionMode::ConstantVelocity => {
@@ -625,11 +705,16 @@ impl TagTracker {
 
     /// Margin of `track`'s window at `frame`, full-frame pixels.
     fn margin(&self, track: &TagTrack, predicted: &[PointF; 4]) -> f32 {
-        let travel = predicted
+        let travel_sq = predicted
             .iter()
             .zip(&track.corners)
-            .map(|(p, c)| ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)).sqrt())
+            .map(|(p, c)| distance_sq(*p, *c))
             .fold(0.0f32, f32::max);
+        let travel = if travel_sq > 0.0 {
+            travel_sq.sqrt()
+        } else {
+            0.0
+        };
         let config = self.config;
         let growth = track.missed.min(config.margin_growth_misses);
         finite(config.roi_margin) * (1.0 + growth as f32)
@@ -796,59 +881,93 @@ impl TagTracker {
     {
         let frame = self.plan.frame;
         let mut update = TrackUpdate::default();
-        self.matched.clear();
-        self.matched.resize(self.tracks.len(), false);
         let known = self.tracks.len();
+        self.matched.clear();
+        self.matched.resize(known, false);
         for (id, corners) in detections {
-            let observed = centre(&corners);
-            let mut best: Option<(usize, f32)> = None;
-            for index in 0..known {
-                if self.matched[index] || self.tracks[index].id != id {
-                    continue;
-                }
-                let track = &self.tracks[index];
-                let predicted = self.predicted_corners(track, frame);
-                let d = distance(observed, centre(&predicted));
-                if d <= self.gate(track, &predicted) && best.is_none_or(|(_, b)| d < b) {
-                    best = Some((index, d));
-                }
+            self.update_detection(frame, known, id, corners, &mut update);
+        }
+        if update.matched < known {
+            self.age_unmatched_tracks(&mut update);
+        }
+        self.unreadable.clear();
+        self.rois.clear();
+        update
+    }
+
+    #[inline(never)]
+    fn update_detection(
+        &mut self,
+        frame: u64,
+        known: usize,
+        id: u32,
+        corners: [PointF; 4],
+        update: &mut TrackUpdate,
+    ) {
+        let observed = centre(&corners);
+        let mut best: Option<(usize, f32)> = None;
+        for index in 0..known {
+            if self.matched[index] || self.tracks[index].id != id {
+                continue;
             }
-            match best {
-                Some((index, _)) => {
-                    self.matched[index] = true;
-                    let track = &mut self.tracks[index];
-                    let gap = frame.saturating_sub(track.last_seen).max(1) as f32;
-                    track.velocity = core::array::from_fn(|k| PointF {
-                        x: (corners[k].x - track.corners[k].x) / gap,
-                        y: (corners[k].y - track.corners[k].y) / gap,
-                    });
-                    track.corners = corners;
-                    track.last_seen = frame;
-                    track.hits += 1;
-                    track.missed = 0;
-                    track.blind = 0;
-                    update.matched += 1;
-                }
-                None if self.tracks.len() < self.config.max_tracks => {
-                    self.tracks.push(TagTrack {
-                        key: self.next_key,
-                        id,
-                        corners,
-                        velocity: [PointF::default(); 4],
-                        last_seen: frame,
-                        first_seen: frame,
-                        hits: 1,
-                        missed: 0,
-                        blind: 0,
-                        window_only: false,
-                        full_res: false,
-                    });
-                    self.next_key += 1;
-                    update.started += 1;
-                }
-                None => update.overflow += 1,
+            let track = &self.tracks[index];
+            let predicted = self.predicted_corners(track, frame);
+            let d_sq = distance_sq(observed, centre(&predicted));
+            let gate = self.gate(track, &predicted);
+            if d_sq <= gate * gate && best.is_none_or(|(_, b_sq)| d_sq < b_sq) {
+                best = Some((index, d_sq));
             }
         }
+        match best {
+            Some((index, _)) => {
+                self.matched[index] = true;
+                let track = &mut self.tracks[index];
+                let gap_u32 = frame
+                    .saturating_sub(track.last_seen)
+                    .clamp(1, u64::from(u32::MAX)) as u32;
+                track.velocity = if gap_u32 == 1 {
+                    core::array::from_fn(|k| PointF {
+                        x: corners[k].x - track.corners[k].x,
+                        y: corners[k].y - track.corners[k].y,
+                    })
+                } else {
+                    let inv_gap = 1.0 / gap_u32 as f32;
+                    core::array::from_fn(|k| PointF {
+                        x: (corners[k].x - track.corners[k].x) * inv_gap,
+                        y: (corners[k].y - track.corners[k].y) * inv_gap,
+                    })
+                };
+                track.corners = corners;
+                track.last_seen = frame;
+                track.hits += 1;
+                track.missed = 0;
+                track.blind = 0;
+                update.matched += 1;
+            }
+            None if self.tracks.len() < self.config.max_tracks => {
+                self.tracks.push(TagTrack {
+                    key: self.next_key,
+                    id,
+                    corners,
+                    velocity: [PointF::default(); 4],
+                    last_seen: frame,
+                    first_seen: frame,
+                    hits: 1,
+                    missed: 0,
+                    blind: 0,
+                    window_only: false,
+                    full_res: false,
+                });
+                self.next_key += 1;
+                update.started += 1;
+            }
+            None => update.overflow += 1,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn age_unmatched_tracks(&mut self, update: &mut TrackUpdate) {
         // Age the tracks that were not seen; drop in place, keeping order.
         let max_missed = self.config.max_missed_frames;
         let recover = self.config.loss_search == LossSearch::Recover;
@@ -898,18 +1017,19 @@ impl TagTracker {
                 }
             }
             if keep {
-                self.tracks.swap(kept, index);
+                if kept != index {
+                    self.tracks.swap(kept, index);
+                }
                 kept += 1;
             }
             index += 1;
         }
         self.tracks.truncate(kept);
-        self.unreadable.clear();
-        if (update.missed > 0 && self.config.loss_search == LossSearch::NextFrame) || escalate {
+        if !self.sliced_discovery_enabled()
+            && ((update.missed > 0 && self.config.loss_search == LossSearch::NextFrame) || escalate)
+        {
             self.add_pending(FullSearchReason::TrackLost);
         }
-        self.rois.clear();
-        update
     }
 }
 
@@ -936,8 +1056,15 @@ fn centre(corners: &[PointF; 4]) -> PointF {
     }
 }
 
+#[inline]
+fn distance_sq(a: PointF, b: PointF) -> f32 {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    dx * dx + dy * dy
+}
+
 fn distance(a: PointF, b: PointF) -> f32 {
-    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+    distance_sq(a, b).sqrt()
 }
 
 fn mean_side(corners: &[PointF; 4]) -> f32 {
@@ -994,7 +1121,7 @@ impl FrameChangeCue {
         // Every sampled row holds `per_row` samples, row-major; a native row
         // is read as a slice (one byte a pixel), other kinds per pixel.
         let per_row = width.div_ceil(step);
-        let mut total = 0u64;
+        let mut total = 0u32;
         for (index, y) in (0..height).step_by(step).enumerate() {
             let row = rows.row(y)?;
             let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
@@ -1004,19 +1131,285 @@ impl FrameChangeCue {
             );
             if native && row.data().len() >= width {
                 let data = &row.data()[..width];
-                let mut row_total = 0u64;
+                let mut row_total = 0u32;
                 for (old, chunk) in samples.iter_mut().zip(data.chunks(step)) {
                     let value = chunk[0];
-                    row_total += u64::from(value.abs_diff(*old));
+                    row_total += u32::from(value.abs_diff(*old));
                     *old = value;
                 }
-                total += row_total;
+                total = total.saturating_add(row_total);
             } else {
                 for (old, x) in samples.iter_mut().zip((0..width).step_by(step)) {
                     let value = row.value(x)?;
-                    total += u64::from(value.abs_diff(core::mem::replace(old, value)));
+                    total = total
+                        .saturating_add(u32::from(value.abs_diff(core::mem::replace(old, value))));
                 }
             }
+        }
+        self.size = Some((width, height));
+        Ok(previous.map(|()| total as f32 / count.max(1) as f32))
+    }
+
+    /// Sparse 2×2 box-averaged equivalent of [`Self::measure`] directly on the
+    /// full-resolution `frame_rows` (whose half-resolution box level has size
+    /// `(frame_rows.width() / 2, frame_rows.len() / 2)`).
+    ///
+    /// Reads only the `step`-spaced 2×2 blocks directly from `frame_rows`
+    /// without downscaling or writing entire half-resolution rows, producing
+    /// the bit-exact same change value as downscaling the level and calling
+    /// [`Self::measure`].
+    pub fn measure_box2_luma(
+        &mut self,
+        frame_rows: LumaRows<'_>,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        self.measure_box_luma_shifted(frame_rows, 1)
+    }
+
+    /// Sparse level-equivalent change cue directly from full-resolution
+    /// `frame_rows` for either `shift == 1` (2× half-res) or `shift == 2`
+    /// (4× quarter-res, 4× fewer sampled blocks and cache-line touches).
+    pub fn measure_box_luma_shifted(
+        &mut self,
+        frame_rows: LumaRows<'_>,
+        shift: u8,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        let shift = shift.clamp(1, 2);
+        let width = frame_rows.width() >> shift;
+        let height = frame_rows.len() >> shift;
+        let step = self.step;
+        let previous = (self.size == Some((width, height))).then_some(());
+        let per_row = width.div_ceil(step);
+        let count = per_row * height.div_ceil(step);
+        if previous.is_none() {
+            self.samples.clear();
+            self.samples.resize(count, 0);
+        }
+        let native = matches!(
+            frame_rows.kind(),
+            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+        );
+        let scale = 1usize << shift;
+        let frame_w = width * scale;
+        let stride_x = step * scale;
+        let mut total = 0u32;
+        for (index, y) in (0..height).step_by(step).enumerate() {
+            let fy = y * scale;
+            let top = frame_rows.row(fy)?;
+            let bot = frame_rows.row(fy + 1)?;
+            let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
+            if native && top.data().len() >= frame_w && bot.data().len() >= frame_w {
+                let t = &top.data()[..frame_w];
+                let b = &bot.data()[..frame_w];
+                let mut row_total = 0u32;
+                for ((old, tc), bc) in samples
+                    .iter_mut()
+                    .zip(t.chunks(stride_x))
+                    .zip(b.chunks(stride_x))
+                {
+                    let sum =
+                        u16::from(tc[0]) + u16::from(tc[1]) + u16::from(bc[0]) + u16::from(bc[1]);
+                    let value = ((sum + 2) >> 2) as u8;
+                    row_total += u32::from(value.abs_diff(*old));
+                    *old = value;
+                }
+                total = total.saturating_add(row_total);
+            } else {
+                for (old, x) in samples.iter_mut().zip((0..width).step_by(step)) {
+                    let fx = x * scale;
+                    let sum = u16::from(top.value(fx)?)
+                        + u16::from(top.value(fx + 1)?)
+                        + u16::from(bot.value(fx)?)
+                        + u16::from(bot.value(fx + 1)?);
+                    let value = ((sum + 2) >> 2) as u8;
+                    total = total
+                        .saturating_add(u32::from(value.abs_diff(core::mem::replace(old, value))));
+                }
+            }
+        }
+        self.size = Some((width, height));
+        Ok(previous.map(|()| total as f32 / count.max(1) as f32))
+    }
+
+    /// Sparse level-equivalent change cue directly from a single-byte-per-pixel
+    /// strided plane (including raw Bayer8 `RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`
+    /// where every aligned 2×2 block holds `R + 2G + B`) for `shift` in `1..=2`.
+    pub fn measure_box_plane_shifted(
+        &mut self,
+        data: &[u8],
+        stride: usize,
+        frame_width: usize,
+        frame_height: usize,
+        shift: u8,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        let shift = shift.clamp(1, 2);
+        let width = frame_width >> shift;
+        let height = frame_height >> shift;
+        let step = self.step;
+        let previous = (self.size == Some((width, height))).then_some(());
+        let per_row = width.div_ceil(step);
+        let count = per_row * height.div_ceil(step);
+        if previous.is_none() {
+            self.samples.clear();
+            self.samples.resize(count, 0);
+        }
+        let scale = 1usize << shift;
+        let frame_w = width * scale;
+        let stride_x = step * scale;
+        let mut total = 0u32;
+        for (index, y) in (0..height).step_by(step).enumerate() {
+            let fy = y * scale;
+            let top_start = fy * stride;
+            let bot_start = (fy + 1) * stride;
+            let t = &data[top_start..top_start + frame_w];
+            let b = &data[bot_start..bot_start + frame_w];
+            let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
+            let mut row_total = 0u32;
+            for ((old, tc), bc) in samples
+                .iter_mut()
+                .zip(t.chunks(stride_x))
+                .zip(b.chunks(stride_x))
+            {
+                let sum = u16::from(tc[0]) + u16::from(tc[1]) + u16::from(bc[0]) + u16::from(bc[1]);
+                let value = ((sum + 2) >> 2) as u8;
+                row_total += u32::from(value.abs_diff(*old));
+                *old = value;
+            }
+            total = total.saturating_add(row_total);
+        }
+        self.size = Some((width, height));
+        Ok(previous.map(|()| total as f32 / count.max(1) as f32))
+    }
+
+    /// Sparse level-equivalent change cue directly from any [`eidos_frame::DirectLumaFormat`]
+    /// strided plane (`Plane1Bpp`, `Bayer8`, `Yuyv`, `Uyvy`, `Rgb565Le`, `Rgb565Be`)
+    /// for `shift` in `1..=2`, with zero intermediate conversion buffer.
+    pub fn measure_box_direct_shifted(
+        &mut self,
+        fmt: eidos_frame::DirectLumaFormat,
+        data: &[u8],
+        stride: usize,
+        frame_width: usize,
+        frame_height: usize,
+        shift: u8,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        if matches!(
+            fmt,
+            eidos_frame::DirectLumaFormat::Plane1Bpp | eidos_frame::DirectLumaFormat::Bayer8
+        ) {
+            return self.measure_box_plane_shifted(data, stride, frame_width, frame_height, shift);
+        }
+        let shift = shift.clamp(1, 2);
+        let width = frame_width >> shift;
+        let height = frame_height >> shift;
+        let step = self.step;
+        let previous = (self.size == Some((width, height))).then_some(());
+        let per_row = width.div_ceil(step);
+        let count = per_row * height.div_ceil(step);
+        if previous.is_none() {
+            self.samples.clear();
+            self.samples.resize(count, 0);
+        }
+        let scale = 1usize << shift;
+        let frame_w_bytes = width * scale * 2;
+        let stride_x_bytes = step * scale * 2;
+        let mut total = 0u32;
+        for (index, y) in (0..height).step_by(step).enumerate() {
+            let fy = y * scale;
+            let top_start = fy * stride;
+            let bot_start = (fy + 1) * stride;
+            let t = &data[top_start..top_start + frame_w_bytes];
+            let b = &data[bot_start..bot_start + frame_w_bytes];
+            let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
+            let mut row_total = 0u32;
+            match fmt {
+                eidos_frame::DirectLumaFormat::Yuyv => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let sum = u16::from(tc[0])
+                            + u16::from(tc[2])
+                            + u16::from(bc[0])
+                            + u16::from(bc[2]);
+                        let value = ((sum + 2) >> 2) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Uyvy => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let sum = u16::from(tc[1])
+                            + u16::from(tc[3])
+                            + u16::from(bc[1])
+                            + u16::from(bc[3]);
+                        let value = ((sum + 2) >> 2) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Rgb565Le => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let p00 = u16::from_le_bytes([tc[0], tc[1]]);
+                        let p01 = u16::from_le_bytes([tc[2], tc[3]]);
+                        let p10 = u16::from_le_bytes([bc[0], bc[1]]);
+                        let p11 = u16::from_le_bytes([bc[2], bc[3]]);
+                        let rs = u32::from(p00 >> 11)
+                            + u32::from(p01 >> 11)
+                            + u32::from(p10 >> 11)
+                            + u32::from(p11 >> 11);
+                        let gs = u32::from((p00 >> 5) & 0x3F)
+                            + u32::from((p01 >> 5) & 0x3F)
+                            + u32::from((p10 >> 5) & 0x3F)
+                            + u32::from((p11 >> 5) & 0x3F);
+                        let bs = u32::from(p00 & 0x1F)
+                            + u32::from(p01 & 0x1F)
+                            + u32::from(p10 & 0x1F)
+                            + u32::from(p11 & 0x1F);
+                        let value = ((rs * 633 + gs * 607 + bs * 239 + 512) >> 10) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Rgb565Be => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let p00 = u16::from_be_bytes([tc[0], tc[1]]);
+                        let p01 = u16::from_be_bytes([tc[2], tc[3]]);
+                        let p10 = u16::from_be_bytes([bc[0], bc[1]]);
+                        let p11 = u16::from_be_bytes([bc[2], bc[3]]);
+                        let rs = u32::from(p00 >> 11)
+                            + u32::from(p01 >> 11)
+                            + u32::from(p10 >> 11)
+                            + u32::from(p11 >> 11);
+                        let gs = u32::from((p00 >> 5) & 0x3F)
+                            + u32::from((p01 >> 5) & 0x3F)
+                            + u32::from((p10 >> 5) & 0x3F)
+                            + u32::from((p11 >> 5) & 0x3F);
+                        let bs = u32::from(p00 & 0x1F)
+                            + u32::from(p01 & 0x1F)
+                            + u32::from(p10 & 0x1F)
+                            + u32::from(p11 & 0x1F);
+                        let value = ((rs * 633 + gs * 607 + bs * 239 + 512) >> 10) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Plane1Bpp
+                | eidos_frame::DirectLumaFormat::Bayer8 => unreachable!(),
+            }
+            total = total.saturating_add(row_total);
         }
         self.size = Some((width, height));
         Ok(previous.map(|()| total as f32 / count.max(1) as f32))
@@ -1068,17 +1461,19 @@ impl FrameChangeCue {
             );
             if native && row.data().len() >= width {
                 let data = &row.data()[..width];
-                let mut row_total = 0u64;
+                let mut row_total = 0u32;
                 for (i, (sample, chunk)) in new.iter_mut().zip(data.chunks(step)).enumerate() {
                     let value = chunk[0];
-                    row_total += u64::from(value.abs_diff(old_at(i)));
+                    row_total += u32::from(value.abs_diff(old_at(i)));
                     *sample = value;
                 }
-                slices.total += row_total;
+                slices.total = slices.total.saturating_add(row_total);
             } else {
                 for (i, (sample, x)) in new.iter_mut().zip((0..width).step_by(step)).enumerate() {
                     let value = row.value(x)?;
-                    slices.total += u64::from(value.abs_diff(old_at(i)));
+                    slices.total = slices
+                        .total
+                        .saturating_add(u32::from(value.abs_diff(old_at(i))));
                     *sample = value;
                 }
             }
@@ -1122,7 +1517,7 @@ pub struct ChangeCueSlices {
     previous: bool,
     /// The next row to measure (a multiple of the step).
     next_row: usize,
-    total: u64,
+    total: u32,
     samples: Vec<u8>,
 }
 

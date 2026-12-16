@@ -190,32 +190,27 @@ impl ContourFinder {
             return;
         }
 
-        let contour = if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
-            trace_suzuki_abe_border_i16::<true>(
-                &mut self.suzuki_labels_i16,
-                &mut self.point_buffers,
-                self.config.roi_offset,
-                width,
-                height,
-                start_x as isize,
-                start_y as isize,
-                neighbor_x,
-                neighbor_y,
-                nbd,
-            )
+        macro_rules! trace_border {
+            ($simple:literal) => {
+                trace_suzuki_abe_border_i16::<$simple>(
+                    &mut self.suzuki_labels_i16,
+                    &mut self.point_buffers,
+                    self.config.roi_offset,
+                    width,
+                    height,
+                    start_x as isize,
+                    start_y as isize,
+                    neighbor_x,
+                    neighbor_y,
+                    nbd,
+                )
+            };
+        }
+        let simple = self.config.approximation == ContourApproximationMode::ChainApproxSimple;
+        let contour = if simple {
+            trace_border!(true)
         } else {
-            trace_suzuki_abe_border_i16::<false>(
-                &mut self.suzuki_labels_i16,
-                &mut self.point_buffers,
-                self.config.roi_offset,
-                width,
-                height,
-                start_x as isize,
-                start_y as isize,
-                neighbor_x,
-                neighbor_y,
-                nbd,
-            )
+            trace_border!(false)
         };
         self.record_suzuki_border_trace(contour.points.len());
 

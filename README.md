@@ -1,35 +1,55 @@
 # Eidos
 
-Rust workspace for Eidos.
+Eidos is a computer-vision library in Rust: it turns images into geometry and
+estimates geometry from observations ([docs/scope.md](docs/scope.md)).
+
+- **Image operations:** filter, colour, geometry, mask, contour, draw,
+  sampling, motion and features, with scalar code by default and opt-in
+  SSE2/AVX2, NEON (AArch64 and ARMv7) and RVV kernels.
+- **Tags and calibration targets:** the staged ArUco/AprilTag detector and
+  its tracked form, ChArUco and chessboard detection, tag pose and multi-tag
+  camera pose.
+- **Estimation:** camera and rig calibration, PnP, least-squares solvers, a
+  live tag-and-feature mapper, dense depth and TSDF meshing.
+- **Daedalus nodes:** every operation as a
+  [Daedalus](https://github.com/Prometheus-Dynamics/Daedalus) graph node,
+  linked in process (`eidos-daedalus`) or loaded as a plugin
+  (`eidos-daedalus-plugin`, a `cdylib`).
+- **Without `std`:** the op crates, the tag detector and the `eidos` facade
+  build as `no_std` + `alloc` for microcontrollers.
 
 ## Workspace Layout
 
 - `crates/eidos`: facade crate for end users
 - `crates/core`: shared core types and errors (`eidos-core`)
 - `crates/<area>`: implementation crates keep their `eidos-*` package names while using short folder names
+- `crates/daedalus`, `crates/daedalus-plugin`: the Daedalus nodes and the loader plugin
+- `crates/accel*`: the acceleration inventory (which op has which backend)
+- `crates/benches`, `benches/`: benchmarks, replay tools and the mapper gate
 - `examples/`: top-level examples package
-- `docs/`: repository-level guides
-- `scripts/`: local validation helpers
-- `testing/`: validation notes and CI-facing test surfaces
-- `.github/workflows/`: GitHub Actions pipelines
-
-## Setup Checklist
-
-1. Update `repository`, `homepage`, and authors in `Cargo.toml`.
-2. Adjust feature flags and optional dependencies to fit the domain.
-3. Expand `docs/README.md`, `docs/development.md`, `docs/testing.md`, and `testing/README.md`.
+- `docs/`: guides, one page per area (see the index below)
+- `scripts/`: the landing gate and local validation helpers
+- `testing/`: test images and CI data
 
 ## Development
 
-Common workspace commands:
+`scripts/setup-workarea.sh` sets up the working area (build output, caches
+and logs outside the checkout). The landing gate runs the checks a change
+needs and records what ran ([docs/gate.md](docs/gate.md)):
 
 ```bash
-./scripts/repo-clean.sh
+scripts/gate.sh --dry-run        # which lanes this change selects
+scripts/nice-run.sh scripts/gate.sh
+scripts/gate.sh --only host      # the host lanes only; the rest are recorded as behind
+```
+
+The single commands behind it:
+
+```bash
 cargo fmt --check
-./scripts/check-file-sizes.sh
-cargo test --workspace
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo doc --workspace --no-deps
+./scripts/ci.sh checks           # text checks: formatting, file sizes, names, inventory
+./scripts/ci.sh                  # all host checks: clippy, tests
+./scripts/check-nostd.sh         # the no_std builds
 ```
 
 ## Embedding Eidos
@@ -45,44 +65,101 @@ cargo doc --workspace --no-deps
   # eidos-detectors, and any other eidos-* crate the app uses.
   ```
 
-- **Styx frame types.** Frames are `styx_core::buffer::FrameLease` from
-  `styx-core-rs`. An app that pins Styx another way (by path, or by another
-  revision) should `[patch]` `styx-core-rs` from
-  `https://github.com/Prometheus-Dynamics/Styx.git`. That way both sides share
-  one `FrameLease` type. A mismatch gives two distinct `FrameLease` types, and
-  apps that pass frames through type-erased graphs only see that at runtime.
+- **SIMD features.** The default build is portable scalar Rust, so a plain
+  dependency runs none of the NEON kernels. On aarch64 ask for them in the
+  consumer's own manifest:
+
+  ```toml
+  eidos = { git = "...", features = ["neon", "simd"] }
+  ```
+
+  Then check that they reached the final binary with a test of the
+  consumer's own, which fails on a build that has the portable path where
+  the target has kernels:
+
+  ```rust
+  #[test]
+  fn eidos_has_its_fast_paths() {
+      assert!(eidos::detectors::tag_simd_complete(), "{:?}", eidos::detectors::TAG_SIMD_PATHS);
+  }
+  ```
+
+  Every crate of the tag detector also has `SIMD_PATH`
+  (`eidos_core::SimdPath`).
+
+  The published board figures for the tag detector come from:
+
+  | Setting | Value |
+  |---|---|
+  | Features | `graph`, `simd`, `neon` |
+  | Profile | release: `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "unwind"` |
+  | `RUSTFLAGS` | `-C target-cpu=cortex-a76` |
+  | Target | `aarch64-unknown-linux-musl` |
+  | Search | full, at half size (the default): `TrackedTagDetector::apply_still_frame_into` |
+
+  A profile is the final binary's, so a consumer sets its own. LTO is worth
+  about 9% of a frame's instructions and the CPU flag about 1% on a
+  Cortex-A76 ([docs/pgo.md](docs/pgo.md)). A search at full size reads four
+  times the pixels and is not what the figures show.
+
+- **Reproducible results.** For one compiler, target and feature set,
+  the detector gives the same output for the same frames, bit for bit.
+  Another compiler version can move corners slightly. Rust 1.99.0 and
+  1.100.1 building the same source changed corner coordinates on most
+  frames of a test set: by 0.0001 px typically, by 0.34 px at the 99th
+  percentile. On two frames it changed which tags were found. Corner
+  error against rendered truth stays within the bounds that
+  `crates/detectors/tests/corner_truth.rs` checks on every compiler the
+  gate uses. A toolchain bump goes through the gate's detections-identical
+  check as an output change ([docs/gate.md](docs/gate.md)).
+
+- **Styx frame types.** Frames are `styx_frame::FrameLease` from the Styx
+  `next` leaf crate `styx-frame` (re-exported as `eidos_core::FrameLease`).
+  Styx `next` has no umbrella crate (`styx-core-rs` and the `styx` facade are
+  gone; Styx `docs/guide/dev-to-next.md`). An app that pins Styx another way
+  (by path, or by another revision) should `[patch]` every Styx crate Eidos
+  uses from `https://github.com/Prometheus-Dynamics/Styx.git`, so both sides
+  share one `FrameLease` type.
+  The detector entry points (`ArucoDetector::apply`, `apply_with_report`,
+  `apply_into`, `CharucoDetector::detect`, `ChessboardDetector::detect_frame`,
+  `TrackedTagDetector::apply_frame_into`, `apply_still_frame_into`,
+  `measure_change`) take `&FrameLease<M>` for any pool metadata `M`, so a
+  host's own pool hands frames over without a copy; the read window is open
+  for the call. Their `*_ref` forms and the stage argument structs take
+  `eidos_core::FrameRef`, a borrowed view (`FrameRef::new(entry, read.bytes(),
+  kind)` over a read the caller holds, or `lease.frame_ref()`). API change:
+  code that builds a stage argument struct from an Eidos lease now writes
+  `frame.into()`; the structs hold only the borrowed view, so the copy-free
+  path is the only one.
 
 - **Daedalus nodes (optional).** The `daedalus` feature of the `eidos` facade
   adds `eidos::daedalus` (the `eidos-daedalus` crate): Eidos operations as
-  [Daedalus](https://github.com/Prometheus-Dynamics/Daedalus) graph nodes. It
-  turns on `styx-core-rs`'s own `daedalus` feature, which registers the frame
-  type; without the feature nothing in Eidos depends on Daedalus.
+  [Daedalus](https://github.com/Prometheus-Dynamics/Daedalus) `next` graph
+  nodes. Without the feature nothing in Eidos depends on Daedalus.
 
   ```toml
   eidos = { version = "1", features = ["daedalus"] }
-  daedalus = { package = "daedalus-rs", version = "3", features = ["engine", "plugins"] }
   ```
 
-  - **Plugin.** `eidos::daedalus::install(&mut registry)` installs Styx's
-    `StyxFramesPlugin` (unless present) and `EidosPlugin` (plugin id
-    `eidos`). The `eidos-daedalus-plugin` crate exports the same plugin as a
-    `cdylib` for `daedalus::PluginLibrary` (plugin ABI 9, Daedalus 3). Its
-    frame and hand-off types are Rust types, which only Daedalus's Rust-ABI
-    install path carries: build it in the same `cargo build` as the host
-    (workspace, lockfile, toolchain and Daedalus features), and expect
-    `install_into` to return `InstallPath::RustAbi`; a library from another
-    build would fall back to the stable path, which has no Rust types.
-  - **Shipping the plugin in a product.** `eidos-daedalus-plugin` is
-    `cdylib`-only, so a product workspace cannot build it as a member or
-    forward `simd`/`neon` to it. Add a one-line leaf crate instead
-    (`crate-type = ["cdylib"]`, depending on `eidos-daedalus` with `dylib`,
-    with features `simd = ["eidos-daedalus/simd"]`,
-    `neon = ["eidos-daedalus/neon"]`, `x86 = ["eidos-daedalus/x86"]`) whose
-    `lib.rs` is `eidos_daedalus::export_eidos_plugin!();`, and build it in
-    the same `cargo build` as the engine that loads it (one workspace,
-    lockfile and toolchain, so the boundary types and features match). The
-    template is in [docs/daedalus.md](docs/daedalus.md#shipping-the-plugin-from-a-product-workspace).
-  - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
+  - **In-process (the full node set).** `eidos::daedalus::register(&mut registry)`
+    registers every hand-written `#[node]` record, the detector node groups
+    and every op-catalog node into a `daedalus_registry::Registry`;
+    `register_serializers` adds the host inspection serializers. Node ids
+    are `eidos:<name>` (`PLUGIN_ID` is `eidos`). Daedalus `next` has no
+    Rust-ABI plugin path and no plugin fingerprints: a Rust host that wants
+    Eidos's nodes links the crate and registers them (Daedalus
+    `docs/migration-from-dev.md`, "Plugins that were built with their host").
+  - **Loader plugin.** `eidos-daedalus-plugin` is a `cdylib`
+    (`libeidos_daedalus_plugin.so`) with the C-ABI entry points
+    `daedalus_plugin_shapes` and `daedalus_plugin_describe`, opened with
+    `daedalus_loader::Loader` (or by `daedalusd`) and joined into a registry.
+    It exports the full node set: every hand-written node, the copy
+    conversions, the four detector groups and every catalog operation. A
+    frame crosses the boundary as Styx's `styx:frame` foreign value with no
+    pixel copy (wrap the plugin's backend with
+    `styx_daedalus::with_plugin_frames`); the other host-facing types cross
+    in their packed `WireForm`.
+- **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
     `.refine`, `.pose` (tag pose through the camera's pinhole or fisheye
     lens model, with both IPPE solutions and the ambiguity),
@@ -96,21 +173,27 @@ cargo doc --workspace --no-deps
     demand, windows around predicted tags in between), which expand into
     stage nodes: `eidos:detectors.track_plan` (the tracker and its plan),
     `.track_windows` (the window search), the ArUco stages, `.track_loss`
-    and `.track_update`, reporting exactly what the detector in one node,
-    `eidos:detectors.tracked_detect`, reports. The ArUco stages and the
+    and `.track_update`, reporting exactly what `TrackedTagDetector`
+    reports. The ArUco stages and the
     window search are `shareable` (Daedalus's structural sharing of flat
     graphs in an `ExecutionDomain`); the tracker's stages are not. Run a
     tracked group as its own graph: Daedalus schedules repeated node ids by
     index, not along the edges, so it does not mix with other groups in one
     graph ([docs/daedalus.md](docs/daedalus.md#tracked-detector-groups));
+    One-node forms for a live pipeline: `eidos:detectors.apriltag_pose`
+    (detection, tag poses, optional multi-tag camera pose and an annotated
+    preview frame in one pass, with a live `family` choice),
+    `eidos:draw.tag_overlay` (the preview drawing alone) and
+    `eidos:export.apriltag_json` (detections and poses as one JSON string);
     and a node for every other operation
     (`eidos:filter.*`, `eidos:mask.*`, `eidos:color.*`, `eidos:contour.*`,
     `eidos:draw.*`, ...), generated from the op crates' catalogs
     (`eidos_core::catalog`), so a new op is a node without Daedalus code.
     Parameters are config ports with defaults and ranges, derived from the
-    ops' config structs. Frames come in as Styx `FrameLease`s
-    (`styx:framelease`); mask prep uses the frame's half-size pyramid
-    companion when it has one.
+    ops' config structs. Frames come in as Styx frames
+    (`styx:frame`, `StyxFrame`, read in place through their lease); mask prep takes the frame's half-size level as an
+    optional `level` input the host pairs with the frame (e.g. an ISP output
+    by entry id), and falls back to the frame itself without it.
   - **Type keys** (a stable contract): `eidos:mask`, `eidos:runs`,
     `eidos:quads`, `eidos:detections`, `eidos:rejected_markers`,
     `eidos:refined_corners`, `eidos:tag_poses`, `eidos:tag_pose_solutions`,
@@ -121,20 +204,20 @@ cargo doc --workspace --no-deps
   - **Templates.** `eidos::daedalus::templates` builds the detector graph
     (`detector_graph`, `detector_document`) and the one-node group graph
     (`detector_group_graph`, `detector_group_document`) as Daedalus graphs or
-    `GraphDocument`s; the detector graph takes optional tag pose and
-    multi-tag pose tails, with the camera as a constant or a held host input; `detector_group_graph_for(registry, dictionary,
+    `GraphDoc`s; the detector graph takes optional tag pose and
+    multi-tag pose tails, with the camera as a constant or a held host input; `detector_group_graph_for(dictionary,
     SearchMode)` picks the full or the tracked group with one value.
 
   See [docs/daedalus.md](docs/daedalus.md) for the node catalog, parameters
   and templates.
 
-- **One Daedalus for Styx and Eidos.** `daedalus-rs` is a git dependency
-  with the same spec Styx uses: `branch = "dev"` of
-  `https://github.com/Prometheus-Dynamics/Daedalus.git`. Cargo treats
-  `branch` and `rev` as different sources, and two `daedalus` crates mean two
-  incompatible type registries. An app must depend on Daedalus with that same
-  spec, or patch Styx, Eidos and Daedalus all to one checkout. `Cargo.lock`
-  records the commit each build used.
+- **One Daedalus for Styx and Eidos.** Eidos pins the Daedalus `next`
+  crates (`daedalus`, `daedalus-registry`, `daedalus-cpu`, `daedalus-loader`
+  and the rest) by `rev`, at the rev Styx pins, and the two pins move as a
+  pair (TODO DO-2). Two `daedalus` crates mean two incompatible type
+  registries. An app must depend on Daedalus with that same spec, or patch
+  Styx, Eidos and Daedalus all to one checkout. `Cargo.lock` records the
+  commit each build used.
 
 - **Developing against local checkouts.** To build against sibling Styx and
   Daedalus checkouts (for example unpushed changes), override the git sources
@@ -143,26 +226,31 @@ cargo doc --workspace --no-deps
 
   ```toml
   [patch."https://github.com/Prometheus-Dynamics/Styx.git"]
-  styx = { path = "../Styx/crates/styx" }
-  styx-capture = { path = "../Styx/crates/capture" }
-  styx-codec = { path = "../Styx/crates/codec" }
-  styx-core-rs = { path = "../Styx/crates/core" }
-  styx-kernel = { path = "../Styx/crates/kernel" }
-  styx-v4l2 = { path = "../Styx/crates/v4l2" }
+  styx-controls = { path = "../Styx/crates/core/controls" }
+  styx-daedalus = { path = "../Styx/crates/out/daedalus" }
+  styx-format = { path = "../Styx/crates/core/format" }
+  styx-frame = { path = "../Styx/crates/core/frame" }
+  styx-math = { path = "../Styx/crates/core/math" }
+  styx-simd = { path = "../Styx/crates/core/simd" }
 
   [patch."https://github.com/Prometheus-Dynamics/Daedalus.git"]
-  daedalus-rs = { path = "../Daedalus/crates/daedalus" }
+  daedalus = { path = "../Daedalus/core/daedalus" }
+  daedalus-abi = { path = "../Daedalus/core/abi" }
+  daedalus-cpu = { path = "../Daedalus/backends/cpu" }
+  daedalus-cpu-author = { path = "../Daedalus/backends/cpu-author" }
+  daedalus-dmabuf = { path = "../Daedalus/backends/dmabuf" }
+  daedalus-loader = { path = "../Daedalus/core/loader" }
+  daedalus-registry = { path = "../Daedalus/core/registry" }
+  daedalus-runner = { path = "../Daedalus/core/runner" }
+  daedalus-types = { path = "../Daedalus/core/types" }
   ```
 
   Paths are relative to the directory holding `.cargo`. Patch every Styx
-  crate the lockfile has, so all of them come from one checkout; the local
-  Styx's own Daedalus dependency then resolves to the patched Daedalus too.
-  While the override is active Cargo rewrites those `Cargo.lock` entries to
-  path sources (same packages and versions, no `source` line). Restore the
-  committed lock (`git checkout Cargo.lock`) before committing: it pins
-  Styx's `dev` branch and Daedalus's rev to exact commits. Dropping the
-  override without restoring the lock makes Cargo re-resolve those entries
-  from git, which takes the Styx branch's current head.
+  and Daedalus crate the lockfile has, so all of them come from one
+  checkout. While the override is active Cargo rewrites those `Cargo.lock`
+  entries to path sources (same packages and versions, no `source` line).
+  Restore the committed lock (`git checkout Cargo.lock`) before committing:
+  it pins Styx and Daedalus to exact revs.
 
 ### Without `std`
 
@@ -200,7 +288,7 @@ pub fn blur(out: &'static mut [u8]) -> EidosResult<LumaFrame> {
     // The input, read in place.
     let size = Resolution::new(WIDTH, HEIGHT).expect("non-zero size");
     let src = FrameLease::from_region(
-        FrameMeta::new(MediaFormat::with_default_color(FourCc::R8, size), 0),
+        FrameMeta::new(MediaFormat::with_defaults(FourCc::R8, size), 0),
         core::iter::once(PlaneLayout { offset: 0, len: PIXELS.len(), stride: 64 }).collect(),
         MemoryRegion::from_static(&PIXELS),
     );
@@ -210,7 +298,7 @@ pub fn blur(out: &'static mut [u8]) -> EidosResult<LumaFrame> {
         FourCc::R8, WIDTH, HEIGHT, region,
     )?)?;
     let config = BlurConfig { radius: 2, border: BorderMode::Reflect101 };
-    GaussianBlur::new(config).apply(FrameToFrameArgs { src: &src, dst: &mut dst })?;
+    GaussianBlur::new(config).apply(FrameToFrameArgs { src: (&src).into(), dst: &mut dst })?;
     Ok(dst)
 }
 ```
@@ -227,12 +315,21 @@ frames and the proven targets.
 
 - [Image operations competitive parity work board](docs/image-ops-roadmap.md): authoritative OpenCV 5/image-rs scope, remaining counts, execution order, and benchmark evidence
 - [docs/daedalus.md](docs/daedalus.md): Eidos as Daedalus graph nodes (optional `daedalus` feature): node catalog, type keys, parameters, templates
+- [docs/calibration-session.md](docs/calibration-session.md): a camera calibration session on a board: the host calls and payloads over the calibration graph
 - [docs/scope.md](docs/scope.md): what belongs in Eidos and what does not, with examples
 - [docs/depth.md](docs/depth.md): dense depth: plane-sweep stereo with SGM for a moving camera, depth consistency, and rectified SGBM and BM with OpenCV's semantics
-- [docs/README.md](docs/README.md): repository documentation index
-- [docs/development.md](docs/development.md): repo layout, commands, and validation conventions
-- [docs/testing.md](docs/testing.md): default and extended validation surfaces
+- [docs/mapping.md](docs/mapping.md), [docs/reconstruction.md](docs/reconstruction.md), [docs/pose.md](docs/pose.md), [docs/stereo.md](docs/stereo.md), [docs/rig.md](docs/rig.md), [docs/calibration-boards.md](docs/calibration-boards.md): the mapper, TSDF meshing, tag pose, stereo, rigs and calibration targets
+- [docs/backend-matrix.md](docs/backend-matrix.md), [docs/backend-coverage.md](docs/backend-coverage.md): which operation has which backend
+- [docs/cm5-backlog.md](docs/cm5-backlog.md): board timings on one Cortex-A76 core
+- [TODO.md](TODO.md): the work list
 - [CHANGELOG.md](CHANGELOG.md): release history and notable workspace changes
-- [testing/README.md](testing/README.md): local and CI validation entry points
 - [scripts/ci.sh](scripts/ci.sh): shared local CI entry point
+- [docs/gate.md](docs/gate.md): the landing gate (`scripts/gate.sh`): lanes, default selection, reuse, records
 - [scripts/repo-clean.sh](scripts/repo-clean.sh): pre-commit cleanup and verification entry point
+- [docs/api-review.md](docs/api-review.md): the public surface after the port to Styx and Daedalus `next`
+
+## Licence
+
+Eidos is licensed under the GNU General Public License, version 2 or (at your
+option) any later version (`GPL-2.0-or-later`); see [LICENSE](LICENSE).
+Third-party code keeps its own licence.

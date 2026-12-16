@@ -9,7 +9,10 @@ use rayon::prelude::*;
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -17,7 +20,10 @@ mod vector;
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -39,6 +45,8 @@ impl DifferenceOfGaussians {
             packed_luma_ring: Vec::new(),
             packed_luma_tags: Vec::new(),
             kernel: Vec::new(),
+            small_exact: Default::default(),
+            large_exact: Default::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterDifferenceOfGaussians),
         }
     }
@@ -63,6 +71,8 @@ impl DifferenceOfGaussians {
             + self.large_ring_tags.capacity() * core::mem::size_of::<usize>()
             + self.packed_luma_ring.capacity()
             + self.packed_luma_tags.capacity() * core::mem::size_of::<usize>()
+            + self.small_exact.capacity_bytes()
+            + self.large_exact.capacity_bytes()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -80,9 +90,9 @@ impl DifferenceOfGaussians {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         if self.config.small_radius > self.config.large_radius {
             self.metrics.finish(timer);
@@ -104,7 +114,7 @@ impl DifferenceOfGaussians {
         self.metrics.select_path(path);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
@@ -130,7 +140,7 @@ impl DifferenceOfGaussians {
                 u64::from(descriptor.width) * u64::from(descriptor.height),
                 || {
                     dog_1_2_clamp_parallel(
-                        rows,
+                        &rows,
                         args.dst.as_frame_mut(),
                         &mut self.small_horizontal_ring,
                         &mut self.large_horizontal_ring,
@@ -163,7 +173,7 @@ impl DifferenceOfGaussians {
                 u64::from(descriptor.width) * u64::from(descriptor.height),
                 || {
                     dog_1_2_clamp_ring(
-                        rows,
+                        &rows,
                         &mut dst_rows,
                         &mut self.small_horizontal_ring,
                         &mut self.large_horizontal_ring,
@@ -190,68 +200,75 @@ impl DifferenceOfGaussians {
         }
         self.small.resize(width.saturating_mul(height), 0);
         self.large.resize(width.saturating_mul(height), 0);
-        if self.config.border == BorderMode::Clamp {
+        // The tight-plane Clamp route sums in u32, exact up to radius 6; a
+        // longer radius takes the exact Gaussian inside `gaussian_to_buffer`.
+        let u32_max = crate::blur::baseline::GAUSSIAN_U32_MAX_RADIUS;
+        let clamp = self.config.border == BorderMode::Clamp;
+        let small_tight = clamp && self.config.small_radius <= u32_max;
+        let large_tight = clamp && self.config.large_radius <= u32_max;
+        if small_tight || large_tight {
             let materialize_start = Instant::now();
             self.luma.resize(width.saturating_mul(height), 0);
-            materialize_luma(rows, width, height, &mut self.luma)?;
+            materialize_luma(&rows, width, height, &mut self.luma)?;
             self.metrics
                 .record_stage_timing(2, materialize_start.elapsed().as_nanos());
-            let small_start = Instant::now();
-            gaussian_to_buffer_luma_clamp(
-                self.config.small_radius,
-                &self.luma,
-                width,
-                height,
-                &mut self.small,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            );
-            self.metrics
-                .record_stage_timing(3, small_start.elapsed().as_nanos());
-            let large_start = Instant::now();
-            gaussian_to_buffer_luma_clamp(
-                self.config.large_radius,
-                &self.luma,
-                width,
-                height,
-                &mut self.large,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            );
-            self.metrics
-                .record_stage_timing(4, large_start.elapsed().as_nanos());
-        } else {
-            let small_start = Instant::now();
-            gaussian_to_buffer(
-                self.config.small_radius,
-                self.config.border,
-                rows,
-                width,
-                height,
-                &mut self.small,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            )?;
-            self.metrics
-                .record_stage_timing(3, small_start.elapsed().as_nanos());
-            let large_start = Instant::now();
-            gaussian_to_buffer(
-                self.config.large_radius,
-                self.config.border,
-                rows,
-                width,
-                height,
-                &mut self.large,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            )?;
-            self.metrics
-                .record_stage_timing(4, large_start.elapsed().as_nanos());
         }
+        let small_start = Instant::now();
+        if small_tight {
+            gaussian_to_buffer_luma_clamp(
+                self.config.small_radius,
+                &self.luma,
+                width,
+                height,
+                &mut self.small,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+            );
+        } else {
+            gaussian_to_buffer(
+                self.config.small_radius,
+                self.config.border,
+                &rows,
+                width,
+                height,
+                &mut self.small,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+                &mut self.small_exact,
+            )?;
+        }
+        self.metrics
+            .record_stage_timing(3, small_start.elapsed().as_nanos());
+        let large_start = Instant::now();
+        if large_tight {
+            gaussian_to_buffer_luma_clamp(
+                self.config.large_radius,
+                &self.luma,
+                width,
+                height,
+                &mut self.large,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+            );
+        } else {
+            gaussian_to_buffer(
+                self.config.large_radius,
+                self.config.border,
+                &rows,
+                width,
+                height,
+                &mut self.large,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+                &mut self.large_exact,
+            )?;
+        }
+        self.metrics
+            .record_stage_timing(4, large_start.elapsed().as_nanos());
         let combine_start = Instant::now();
         let small = self.small.as_slice();
         let large = self.large.as_slice();
@@ -364,13 +381,19 @@ fn dog_kernel(
 /// their rows; vector-layer builds note theirs and fall back to this.
 fn dog_ring_backend(width: usize) -> CvBackendKind {
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let _ = width;
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if width >= 8 {
-        return CvBackendKind::Neon;
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -395,13 +418,19 @@ fn dog_absdiff_backend(width: usize) -> CvBackendKind {
     dog_absdiff_vector_backend()
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn dog_absdiff_vector_backend() -> CvBackendKind {
-    CvBackendKind::Neon
+    eidos_frame::NEON_BACKEND
 }
 
 #[cfg(all(
-    not(all(feature = "neon", target_arch = "aarch64")),
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )),
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
@@ -414,7 +443,10 @@ fn dog_absdiff_vector_backend() -> CvBackendKind {
 }
 
 #[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn dog_absdiff_vector_backend() -> CvBackendKind {
@@ -426,7 +458,7 @@ fn dog_absdiff_vector_backend() -> CvBackendKind {
 }
 
 fn dog_1_2_clamp_ring(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     small_ring: &mut Vec<DogSum>,
     large_ring: &mut Vec<DogSum>,
@@ -500,7 +532,7 @@ fn dog_1_2_clamp_ring(
 
 #[cfg(feature = "rayon")]
 fn dog_1_2_clamp_parallel(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     small_horizontal: &mut Vec<DogSum>,
     large_horizontal: &mut Vec<DogSum>,
@@ -612,10 +644,16 @@ fn dog_combine_1_2_full_row(
     l4: &[DogSum],
     dst: &mut [u8],
 ) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     let x = super::neon::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -623,7 +661,10 @@ fn dog_combine_1_2_full_row(
     #[cfg(all(
         feature = "simd",
         not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         ))
     ))]
@@ -632,7 +673,10 @@ fn dog_combine_1_2_full_row(
     // these scalar loops, which LLVM auto-vectorizes in `u16` lanes.
     #[cfg(not(any(
         feature = "simd",
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let x = 0;
@@ -654,7 +698,7 @@ fn dog_combine_pixel(s: [DogSum; 3], l: [DogSum; 5]) -> u8 {
 }
 
 fn ensure_horizontal_rows_1_2(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     y: usize,
     small_ring: &mut [DogSum],
@@ -701,7 +745,7 @@ fn ensure_horizontal_rows_1_2(
 }
 
 fn ensure_horizontal_row(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     y: usize,
     radius: usize,
@@ -788,7 +832,10 @@ fn horizontal_rows_u8_radius1_radius2(
     radius1: &mut [DogSum],
     radius2: &mut [DogSum],
 ) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let row_len = width.min(row.len());
         let radius1_len = width.min(radius1.len());
@@ -802,7 +849,10 @@ fn horizontal_rows_u8_radius1_radius2(
         }
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -874,7 +924,10 @@ fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [DogSum]) {
 }
 
 fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [DogSum]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let row_len = width.min(row.len());
         let out_len = width.min(out.len());
@@ -883,7 +936,10 @@ fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [DogSum]) {
         }
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -926,7 +982,10 @@ fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [DogSum]) {
 #[cfg(not(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 )))]
@@ -962,7 +1021,7 @@ fn horizontal_interior(
 }
 
 fn materialize_luma(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     height: usize,
     dst: &mut [u8],

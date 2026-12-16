@@ -607,8 +607,8 @@ impl PointQuadIFromFitLinesFinder {
             return (None, PointQuadIFromFitLinesReport { accepted: false });
         }
         for (before, after) in args.original.iter().zip(corners.iter()) {
-            let dx = (after.x - before.x) as f32;
-            let dy = (after.y - before.y) as f32;
+            let dx = (i64::from(after.x) - i64::from(before.x)) as f32;
+            let dy = (i64::from(after.y) - i64::from(before.y)) as f32;
             if (dx * dx + dy * dy).sqrt() > config.max_corner_move {
                 return (None, PointQuadIFromFitLinesReport { accepted: false });
             }
@@ -740,8 +740,8 @@ pub fn point_quad_i_contains_f32(corners: [PointI; 4], point: PointF) -> bool {
     for index in 0..4 {
         let a = corners[index];
         let b = corners[(index + 1) & 3];
-        let cross = (b.x - a.x) as f32 * (point.y - a.y as f32)
-            - (b.y - a.y) as f32 * (point.x - a.x as f32);
+        let cross = (i64::from(b.x) - i64::from(a.x)) as f32 * (point.y - a.y as f32)
+            - (i64::from(b.y) - i64::from(a.y)) as f32 * (point.x - a.x as f32);
         if cross.abs() <= f32::EPSILON {
             continue;
         }
@@ -762,8 +762,8 @@ pub fn point_i_distance_x100(a: PointI, b: PointI) -> i64 {
 }
 
 pub fn point_i_distance(a: PointI, b: PointI) -> f32 {
-    let dx = (b.x - a.x) as f32;
-    let dy = (b.y - a.y) as f32;
+    let dx = (i64::from(b.x) - i64::from(a.x)) as f32;
+    let dy = (i64::from(b.y) - i64::from(a.y)) as f32;
     (dx * dx + dy * dy).sqrt()
 }
 
@@ -774,7 +774,7 @@ pub fn point_f32_distance(a: (f32, f32), b: (f32, f32)) -> f32 {
 }
 
 pub fn point_i_side_angle(a: PointI, b: PointI) -> f32 {
-    ((b.y - a.y) as f32).atan2((b.x - a.x) as f32)
+    ((i64::from(b.y) - i64::from(a.y)) as f32).atan2((i64::from(b.x) - i64::from(a.x)) as f32)
 }
 
 pub fn angle_parallel_delta(a: f32, b: f32) -> f32 {
@@ -849,8 +849,8 @@ pub fn point_quad_i_near_center_x4(
 pub fn point_quad_i_avg_corner_dist2(a: [PointI; 4], b: [PointI; 4]) -> f32 {
     let mut sum = 0.0;
     for (a, b) in a.iter().zip(&b) {
-        let dx = (a.x - b.x) as f32;
-        let dy = (a.y - b.y) as f32;
+        let dx = (i64::from(a.x) - i64::from(b.x)) as f32;
+        let dy = (i64::from(a.y) - i64::from(b.y)) as f32;
         sum += dx * dx + dy * dy;
     }
     sum * 0.25
@@ -877,8 +877,8 @@ pub fn point_quad_i_min_cyclic_corner_dist2(a: [PointI; 4], b: [PointI; 4]) -> f
 }
 
 fn point_i_dist2_f32(a: PointI, b: PointI) -> f32 {
-    let dx = (a.x - b.x) as f32;
-    let dy = (a.y - b.y) as f32;
+    let dx = (i64::from(a.x) - i64::from(b.x)) as f32;
+    let dy = (i64::from(a.y) - i64::from(b.y)) as f32;
     dx * dx + dy * dy
 }
 

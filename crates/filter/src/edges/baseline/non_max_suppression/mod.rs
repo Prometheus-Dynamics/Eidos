@@ -22,10 +22,10 @@ pub(crate) fn non_max_suppression_rows(
             })?
             .data();
         if width >= 3 && height >= 3 {
-            non_max_suppression_interior_row(mag_rows, ori, width, height, threshold, y, dst)
+            non_max_suppression_interior_row(&mag_rows, ori, width, height, threshold, y, dst)
         } else {
             for x in 0..width {
-                dst[x] = non_max_suppression_pixel(mag_rows, ori, width, height, threshold, x, y)?;
+                dst[x] = non_max_suppression_pixel(&mag_rows, ori, width, height, threshold, x, y)?;
             }
             Ok(())
         }
@@ -34,7 +34,7 @@ pub(crate) fn non_max_suppression_rows(
 
 /// One output row of a frame at least three pixels wide and tall.
 pub(crate) fn non_max_suppression_interior_row(
-    mag_rows: eidos_core::VisibleRows<'_>,
+    mag_rows: &eidos_core::VisibleRows<'_>,
     ori: &[u8],
     width: usize,
     height: usize,
@@ -98,8 +98,11 @@ pub(crate) fn non_max_suppression_interior_row(
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn non_max_suppression_pixel(
-    mag_rows: eidos_core::VisibleRows<'_>,
+    mag_rows: &eidos_core::VisibleRows<'_>,
     orientation_row: &[u8],
     width: usize,
     height: usize,
@@ -109,7 +112,7 @@ pub(crate) fn non_max_suppression_pixel(
 ) -> EidosResult<u8> {
     let value = mag_rows
         .row(y)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "NMS magnitude row is outside edge data",
         })?
         .data()[x];

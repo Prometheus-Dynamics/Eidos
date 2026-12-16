@@ -1,41 +1,11 @@
 use super::*;
 use crate::types::ComponentRun;
 use alloc::collections::VecDeque;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::MaskFrame;
 use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 mod roi_features;
-
-#[test]
-fn ccl_band_plan_splits_height_without_empty_ranges() {
-    let plan = CclBandPlan::new(1280, 800, 3);
-
-    assert_eq!(plan.width, 1280);
-    assert_eq!(plan.height, 800);
-    assert_eq!(
-        plan.bands,
-        vec![
-            CclBandRange {
-                index: 0,
-                start_y: 0,
-                end_y: 267,
-            },
-            CclBandRange {
-                index: 1,
-                start_y: 267,
-                end_y: 534,
-            },
-            CclBandRange {
-                index: 2,
-                start_y: 534,
-                end_y: 800,
-            },
-        ]
-    );
-    assert!(plan.bands.iter().all(|range| !range.is_empty()));
-    assert!(plan.bands[1].contains_y(400));
-    assert!(!plan.bands[1].contains_y(534));
-}
 
 #[test]
 fn ccl_band_boundary_runs_follow_connectivity_overlap_rules() {
@@ -68,45 +38,56 @@ fn ccl_band_boundary_runs_follow_connectivity_overlap_rules() {
 
 #[test]
 fn run_length_banded_without_label_image_matches_full_stats() {
-    let mut mask = FrameFixture::new(FixtureSize {
-        width: 12,
-        height: 9,
-    })
-    .build_mask()
-    .expect("mask");
-    mask.as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            if (1..=7).contains(&y) {
-                row.data()[2..=4].fill(255);
-            }
-            if y >= 4 {
-                row.data()[8..=10].fill(255);
-            }
-            if y == 8 {
-                row.data()[0] = 255;
-            }
-        });
+    crate::accel::conform_scalar(
+        &[
+            "eidos.mask.component_stats_block2x2_run_length",
+            "eidos.mask.component_stats_run_length",
+        ],
+        || {
+            let mut mask = FrameFixture::new(FixtureSize {
+                width: 12,
+                height: 9,
+            })
+            .build_mask()
+            .expect("mask");
+            mask.as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    if (1..=7).contains(&y) {
+                        row.data()[2..=4].fill(255);
+                    }
+                    if y >= 4 {
+                        row.data()[8..=10].fill(255);
+                    }
+                    if y == 8 {
+                        row.data()[0] = 255;
+                    }
+                });
 
-    let mut full = ConnectedComponents::new();
-    let full = full
-        .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
-        .expect("full")
-        .clone();
+            let mut full = ConnectedComponents::new();
+            let full = full
+                .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+                .expect("full")
+                .clone();
 
-    let mut banded = ConnectedComponents::new();
-    let found = banded
-        .apply_run_length_banded_without_label_image(ConnectedComponentsArgs { mask: &mask }, 3)
-        .expect("banded")
-        .clone();
+            let mut banded = ConnectedComponents::new();
+            let found = banded
+                .apply_run_length_banded_without_label_image(
+                    ConnectedComponentsArgs { mask: &mask },
+                    3,
+                )
+                .expect("banded")
+                .clone();
 
-    assert_eq!(
-        component_stats_without_labels(&found.items),
-        component_stats_without_labels(&full.items)
+            assert_eq!(
+                component_stats_without_labels(&found.items),
+                component_stats_without_labels(&full.items)
+            );
+            assert!(banded.labels().is_empty());
+            assert_eq!(banded.diagnostics().label_bytes, 0);
+        },
     );
-    assert!(banded.labels().is_empty());
-    assert_eq!(banded.diagnostics().label_bytes, 0);
 }
 
 #[test]
@@ -390,78 +371,80 @@ fn connected_components_exposes_four_and_eight_connectivity_policy() {
 
 #[test]
 fn connected_components_match_independent_label_oracle_for_connectivity_modes() {
-    let pixels = [
-        255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 0, 255,
-        0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0,
-    ];
-    let mask = mask_frame(7, 5, 3, &pixels);
+    crate::accel::conform_scalar(&["eidos.mask.connected_components"], || {
+        let pixels = [
+            255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 0, 255, 0,
+            255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0,
+        ];
+        let mask = mask_frame(7, 5, 3, &pixels);
 
-    for connectivity in [Connectivity::Four, Connectivity::Eight] {
-        let (expected_components, expected_labels) =
-            connected_components_oracle(&pixels, 7, 5, connectivity);
+        for connectivity in [Connectivity::Four, Connectivity::Eight] {
+            let (expected_components, expected_labels) =
+                connected_components_oracle(&pixels, 7, 5, connectivity);
 
-        let mut components = ConnectedComponents::with_connectivity(connectivity);
-        let found = components
-            .apply(ConnectedComponentsArgs { mask: &mask })
-            .expect("components")
-            .clone();
-        assert_eq!(
-            found.items, expected_components,
-            "connectivity {connectivity:?}"
-        );
-        assert_eq!(
-            components.labels(),
-            expected_labels,
-            "connectivity {connectivity:?}"
-        );
+            let mut components = ConnectedComponents::with_connectivity(connectivity);
+            let found = components
+                .apply(ConnectedComponentsArgs { mask: &mask })
+                .expect("components")
+                .clone();
+            assert_eq!(
+                found.items, expected_components,
+                "connectivity {connectivity:?}"
+            );
+            assert_eq!(
+                components.labels(),
+                expected_labels,
+                "connectivity {connectivity:?}"
+            );
 
-        let mut rle = ConnectedComponents::with_connectivity(connectivity);
-        let rle_found = rle
-            .apply_run_length(ConnectedComponentsArgs { mask: &mask })
-            .expect("run length")
-            .clone();
-        assert_eq!(
-            rle_found.items, expected_components,
-            "run length {connectivity:?}"
-        );
-        assert_eq!(rle.labels(), expected_labels, "run length {connectivity:?}");
+            let mut rle = ConnectedComponents::with_connectivity(connectivity);
+            let rle_found = rle
+                .apply_run_length(ConnectedComponentsArgs { mask: &mask })
+                .expect("run length")
+                .clone();
+            assert_eq!(
+                rle_found.items, expected_components,
+                "run length {connectivity:?}"
+            );
+            assert_eq!(rle.labels(), expected_labels, "run length {connectivity:?}");
 
-        let mut block = ConnectedComponents::with_algorithm_and_connectivity(
-            ConnectedComponentsAlgorithm::Block2x2RunLength,
-            connectivity,
-        );
-        let block_found = block
-            .apply(ConnectedComponentsArgs { mask: &mask })
-            .expect("block run length")
-            .clone();
-        assert_eq!(
-            block_found.items, expected_components,
-            "block run length {connectivity:?}"
-        );
-        assert_eq!(
-            block.labels(),
-            expected_labels,
-            "block run length {connectivity:?}"
-        );
+            let mut block = ConnectedComponents::with_algorithm_and_connectivity(
+                ConnectedComponentsAlgorithm::Block2x2RunLength,
+                connectivity,
+            );
+            let block_found = block
+                .apply(ConnectedComponentsArgs { mask: &mask })
+                .expect("block run length")
+                .clone();
+            assert_eq!(
+                block_found.items, expected_components,
+                "block run length {connectivity:?}"
+            );
+            assert_eq!(
+                block.labels(),
+                expected_labels,
+                "block run length {connectivity:?}"
+            );
 
-        let mut bdt = ConnectedComponents::with_algorithm_and_connectivity(
-            ConnectedComponentsAlgorithm::BlockDecisionTree,
-            connectivity,
-        );
-        let bdt_found = bdt
-            .apply(ConnectedComponentsArgs { mask: &mask })
-            .expect("block decision tree")
-            .clone();
-        assert_eq!(
-            bdt_found.items, expected_components,
-            "block decision tree {connectivity:?}"
-        );
-        assert_eq!(
-            bdt.labels(),
-            expected_labels,
-            "block decision tree {connectivity:?}"
-        );
-    }
+            let mut bdt = ConnectedComponents::with_algorithm_and_connectivity(
+                ConnectedComponentsAlgorithm::BlockDecisionTree,
+                connectivity,
+            );
+            let bdt_found = bdt
+                .apply(ConnectedComponentsArgs { mask: &mask })
+                .expect("block decision tree")
+                .clone();
+            assert_eq!(
+                bdt_found.items, expected_components,
+                "block decision tree {connectivity:?}"
+            );
+            assert_eq!(
+                bdt.labels(),
+                expected_labels,
+                "block decision tree {connectivity:?}"
+            );
+        }
+    });
 }
 
 fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> MaskFrame {
@@ -470,14 +453,14 @@ fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> 
         .build_mask()
         .expect("mask");
     {
-        let mut planes = mask.as_frame_mut().planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = mask.as_frame_mut().write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         let width = width as usize;
         for (index, value) in pixels.iter().enumerate() {
             let y = index / width;
             let x = index % width;
-            plane.data()[y * stride + x] = *value;
+            plane.data[y * stride + x] = *value;
         }
     }
     mask

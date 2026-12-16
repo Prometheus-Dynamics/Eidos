@@ -1,17 +1,15 @@
 use super::*;
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 mod corner_accuracy;
+mod corner_light;
 mod corner_order;
 mod corner_refine;
 mod decode_policy;
 mod dedup;
-mod fastedge_guards;
-mod final_geometry_cleanup;
 mod grid_evidence;
 mod marker_validation;
-mod predecode_pregate;
 mod primitives;
 mod subpixel;
 
@@ -387,7 +385,7 @@ fn bit_grid_sampler_reads_quad_from_luma_frame() {
         sample_mode: crate::BitGridSampleMode::Point,
     })
     .apply(BitGridSamplerArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quad: &quad,
     })
     .expect("sample");
@@ -401,7 +399,7 @@ fn bit_grid_sampler_reads_quad_from_luma_frame() {
         sample_mode: crate::BitGridSampleMode::Point,
     })
     .sample_packed_bytes(BitGridSamplerArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quad: &quad,
     })
     .expect("packed sample");
@@ -430,7 +428,7 @@ fn quad_detection_decoder_returns_structured_detection() {
         crate::QuadDecodePolicy::POINT_128,
     )
     .apply(DecodeQuadsArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quads: &quads,
     })
     .expect("decode")
@@ -479,7 +477,7 @@ fn quad_detection_decoder_config_names_payload_only_sampling() {
         },
     )
     .apply(DecodeQuadsArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quads: &quads,
     })
     .expect("decode")
@@ -517,7 +515,7 @@ fn quad_detection_decoder_clears_reused_output_when_candidate_rejects() {
     QuadDetectionDecoder::new(dict, 0)
         .apply_into(
             DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut output,
@@ -656,7 +654,8 @@ fn spatial_merge_can_reuse_side_scratch() {
     ArucoQuads::merge_spatial_with_scratch(&[&source], config, &mut out, &mut scratch);
     let centers_capacity = scratch.centers.capacity();
     let areas_capacity = scratch.areas.capacity();
-    let grid_capacity = scratch.grid.capacity();
+    let grid_len = scratch.grid.len();
+    let bucket_capacities: Vec<usize> = scratch.grid.values().map(Vec::capacity).collect();
 
     out.items.clear();
     ArucoQuads::merge_spatial_with_scratch(&[&source], config, &mut out, &mut scratch);
@@ -664,7 +663,11 @@ fn spatial_merge_can_reuse_side_scratch() {
     assert_eq!(out.items, source.items);
     assert_eq!(scratch.centers.capacity(), centers_capacity);
     assert_eq!(scratch.areas.capacity(), areas_capacity);
-    assert_eq!(scratch.grid.capacity(), grid_capacity);
+    assert_eq!(scratch.grid.len(), grid_len);
+    assert_eq!(
+        scratch.grid.values().map(Vec::capacity).collect::<Vec<_>>(),
+        bucket_capacities
+    );
 }
 
 #[test]
@@ -830,4 +833,331 @@ fn write_bordered_grid_to_frame(frame: &mut FrameLease, grid: &BitGrid, border: 
                 row.data()[x + border] = if grid.bit(x, grid_y) { 255 } else { 0 };
             }
         });
+}
+
+#[test]
+fn project_tag_axes_f32_matches_f64_projection_across_pinhole_and_fisheye() {
+    use eidos_calibration::{
+        CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Point3,
+        RodriguesVector, Se3Transform, Translation3, project_camera_point_checked,
+        rodrigues_to_matrix, square_object_corners,
+    };
+
+    let side = 0.16f64;
+    let axis_len = 0.08f32;
+    let truth = Se3Transform {
+        rotation: rodrigues_to_matrix(RodriguesVector {
+            x: 0.22,
+            y: -0.31,
+            z: 0.18,
+        }),
+        translation: Translation3 {
+            x: 0.14,
+            y: -0.09,
+            z: 1.25,
+        },
+    };
+    let cameras = [
+        CameraCalibration {
+            intrinsics: CameraIntrinsics::new(910.0, 908.0, 637.0, 402.0),
+            distortion: DistortionCoefficients::default(),
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        },
+        CameraCalibration {
+            intrinsics: CameraIntrinsics::new(910.0, 908.0, 637.0, 402.0),
+            distortion: DistortionCoefficients {
+                k1: -0.25,
+                k2: 0.09,
+                p1: 0.0008,
+                p2: -0.0005,
+                ..DistortionCoefficients::default()
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        },
+        CameraCalibration {
+            intrinsics: CameraIntrinsics::new(430.0, 431.0, 641.5, 398.25),
+            distortion: DistortionCoefficients {
+                k1: -0.035,
+                k2: 0.006,
+                k3: -0.0021,
+                k4: 0.0003,
+                ..DistortionCoefficients::default()
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Fisheye,
+        },
+    ];
+    let obj_corners = square_object_corners(side);
+    let r = truth.rotation.m;
+    let t = truth.translation;
+    for cal64 in cameras {
+        let cal32 = CameraCalibrationF32::from_calibration(&cal64);
+        let mut corners = [PointF { x: 0.0, y: 0.0 }; 4];
+        for (dst, obj) in corners.iter_mut().zip(&obj_corners) {
+            let cam_pt = Point3 {
+                x: r[0][0] * obj.x + r[0][1] * obj.y + r[0][2] * obj.z + t.x,
+                y: r[1][0] * obj.x + r[1][1] * obj.y + r[1][2] * obj.z + t.y,
+                z: r[2][0] * obj.x + r[2][1] * obj.y + r[2][2] * obj.z + t.z,
+            };
+            let px = project_camera_point_checked(cam_pt, &cal64).expect("proj");
+            *dst = PointF {
+                x: px.u as f32,
+                y: px.v as f32,
+            };
+        }
+        let sol = estimate_tag_pose_solution_f32(7, corners, &cal32, side as f32).expect("sol");
+        let pose = sol.best_tag_pose();
+        let axes_from_sol = sol.project_axes(&cal32, axis_len).expect("axes sol");
+        let axes_from_pose = project_tag_axes_f32(&pose, &cal32, axis_len).expect("axes pose");
+
+        let axis_pts = [
+            Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Point3 {
+                x: f64::from(axis_len),
+                y: 0.0,
+                z: 0.0,
+            },
+            Point3 {
+                x: 0.0,
+                y: f64::from(axis_len),
+                z: 0.0,
+            },
+            Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: f64::from(axis_len),
+            },
+        ];
+        for (i, obj) in axis_pts.iter().enumerate() {
+            let cam_pt = Point3 {
+                x: r[0][0] * obj.x + r[0][1] * obj.y + r[0][2] * obj.z + t.x,
+                y: r[1][0] * obj.x + r[1][1] * obj.y + r[1][2] * obj.z + t.y,
+                z: r[2][0] * obj.x + r[2][1] * obj.y + r[2][2] * obj.z + t.z,
+            };
+            let want = project_camera_point_checked(cam_pt, &cal64).expect("want");
+            assert!(
+                (f64::from(axes_from_sol[i].0) - want.u).abs() < 0.05
+                    && (f64::from(axes_from_sol[i].1) - want.v).abs() < 0.05,
+                "sol axis {i} mismatch: got {:?}, want ({}, {})",
+                axes_from_sol[i],
+                want.u,
+                want.v
+            );
+            assert!(
+                (axes_from_pose[i].0 - axes_from_sol[i].0).abs() < 1e-3
+                    && (axes_from_pose[i].1 - axes_from_sol[i].1).abs() < 1e-3,
+                "pose vs sol axis {i} mismatch"
+            );
+        }
+
+        let cube_from_sol = sol.project_cube(&cal32, side as f32).expect("cube sol");
+        let cube_from_pose = project_tag_cube_f32(&pose, &cal32, side as f32).expect("cube pose");
+        let half = side * 0.5;
+        let cube_pts = [
+            Point3 {
+                x: -half,
+                y: -half,
+                z: 0.0,
+            },
+            Point3 {
+                x: half,
+                y: -half,
+                z: 0.0,
+            },
+            Point3 {
+                x: half,
+                y: half,
+                z: 0.0,
+            },
+            Point3 {
+                x: -half,
+                y: half,
+                z: 0.0,
+            },
+            Point3 {
+                x: -half,
+                y: -half,
+                z: -side,
+            },
+            Point3 {
+                x: half,
+                y: -half,
+                z: -side,
+            },
+            Point3 {
+                x: half,
+                y: half,
+                z: -side,
+            },
+            Point3 {
+                x: -half,
+                y: half,
+                z: -side,
+            },
+        ];
+        for (i, obj) in cube_pts.iter().enumerate() {
+            let cam_pt = Point3 {
+                x: r[0][0] * obj.x + r[0][1] * obj.y + r[0][2] * obj.z + t.x,
+                y: r[1][0] * obj.x + r[1][1] * obj.y + r[1][2] * obj.z + t.y,
+                z: r[2][0] * obj.x + r[2][1] * obj.y + r[2][2] * obj.z + t.z,
+            };
+            let want = project_camera_point_checked(cam_pt, &cal64).expect("want cube");
+            assert!(
+                (f64::from(cube_from_sol[i].0) - want.u).abs() < 0.08
+                    && (f64::from(cube_from_sol[i].1) - want.v).abs() < 0.08,
+                "sol cube vertex {i} mismatch: got {:?}, want ({}, {})",
+                cube_from_sol[i],
+                want.u,
+                want.v
+            );
+            assert!(
+                (cube_from_pose[i].0 - cube_from_sol[i].0).abs() < 1e-3
+                    && (cube_from_pose[i].1 - cube_from_sol[i].1).abs() < 1e-3,
+                "pose vs sol cube vertex {i} mismatch"
+            );
+        }
+    }
+}
+
+#[test]
+fn estimate_tag_poses_f32_with_executor_matches_serial_bit_for_bit() {
+    use eidos_calibration::{
+        CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Point3,
+        RodriguesVector, Se3Transform, Translation3, project_camera_point_checked,
+        rodrigues_to_matrix, square_object_corners,
+    };
+
+    struct WeightedSyncExecutor(&'static [u32]);
+    impl eidos_core::BandExecutor for WeightedSyncExecutor {
+        fn worker_count(&self) -> usize {
+            self.0.len()
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            eidos_core::for_each_weighted_band(total_rows, self.0, f);
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            eidos_core::for_each_weighted_band_mut(total_rows, dst_stride, dst, self.0, f);
+        }
+    }
+
+    let side = 0.16f64;
+    let obj_corners = square_object_corners(side);
+    let cal64 = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(910.0, 908.0, 637.0, 402.0),
+        distortion: DistortionCoefficients {
+            k1: -0.22,
+            k2: 0.08,
+            p1: 0.0005,
+            p2: -0.0004,
+            ..DistortionCoefficients::default()
+        },
+        undistort_iters: 5,
+        lens_model: LensModel::Pinhole,
+    };
+    let cal32 = CameraCalibrationF32::from_calibration(&cal64);
+
+    for count in [5usize, 20usize] {
+        let mut detections = ArucoDetections::default();
+        let mut refined = RefinedCorners::default();
+        for i in 0..count {
+            let fi = i as f64;
+            let truth = Se3Transform {
+                rotation: rodrigues_to_matrix(RodriguesVector {
+                    x: 0.15 + 0.02 * (fi % 5.0),
+                    y: -0.25 + 0.03 * (fi % 4.0),
+                    z: 0.10 * (fi % 3.0),
+                }),
+                translation: Translation3 {
+                    x: -0.35 + 0.04 * fi,
+                    y: -0.15 + 0.02 * (fi % 7.0),
+                    z: 1.1 + 0.08 * (fi % 6.0),
+                },
+            };
+            let r = truth.rotation.m;
+            let t = truth.translation;
+            let mut corners = [PointF { x: 0.0, y: 0.0 }; 4];
+            let mut int_corners = [PointI { x: 0, y: 0 }; 4];
+            for k in 0..4 {
+                let obj = obj_corners[k];
+                let cam_pt = Point3 {
+                    x: r[0][0] * obj.x + r[0][1] * obj.y + r[0][2] * obj.z + t.x,
+                    y: r[1][0] * obj.x + r[1][1] * obj.y + r[1][2] * obj.z + t.y,
+                    z: r[2][0] * obj.x + r[2][1] * obj.y + r[2][2] * obj.z + t.z,
+                };
+                let px = project_camera_point_checked(cam_pt, &cal64).expect("proj");
+                corners[k] = PointF {
+                    x: px.u as f32,
+                    y: px.v as f32,
+                };
+                int_corners[k] = PointI {
+                    x: px.u.round() as i32,
+                    y: px.v.round() as i32,
+                };
+            }
+            detections.items.push(ArucoDetection2d {
+                id: i as u32,
+                rotation: 0,
+                hamming_distance: 0,
+                quad: ArucoQuad {
+                    corners: int_corners,
+                },
+            });
+            refined.items.push(RefinedQuad {
+                corners,
+                refined: true,
+            });
+        }
+
+        let mut serial = Vec::new();
+        estimate_tag_poses_f32_with_executor(
+            &detections,
+            Some(&refined),
+            &cal32,
+            side as f32,
+            &eidos_core::InlineExecutor,
+            &mut serial,
+        )
+        .expect("serial");
+        assert_eq!(serial.len(), count);
+        for (i, sol) in serial.iter().enumerate() {
+            let direct = estimate_tag_pose_solution_f32(
+                detections.items[i].id,
+                refined.items[i].corners,
+                &cal32,
+                side as f32,
+            )
+            .expect("direct");
+            assert_eq!(*sol, direct, "prepared vs direct mismatch at {i}");
+        }
+
+        for weights in [&[1u32, 1][..], &[5, 3, 1][..]] {
+            let exec = WeightedSyncExecutor(weights);
+            let mut parallel = Vec::new();
+            estimate_tag_poses_f32_with_executor(
+                &detections,
+                Some(&refined),
+                &cal32,
+                side as f32,
+                &exec,
+                &mut parallel,
+            )
+            .expect("parallel");
+            assert_eq!(
+                parallel, serial,
+                "parallel pose batch mismatch for count={count}, weights={weights:?}"
+            );
+        }
+    }
 }

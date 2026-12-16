@@ -3,7 +3,7 @@ use crate::ops::baseline::{
     PackedColorTransform, convert_packed_color, convert_packed_color_prepared,
     convert_packed_color_roi,
 };
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 
 pub(crate) const RGB_TO_YCBCR: PackedColorTransform =
     PackedColorTransform::Split(rgb_to_ycbcr_rows, rgb_to_ycbcr_row);

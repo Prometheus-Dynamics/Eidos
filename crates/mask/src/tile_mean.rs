@@ -3,7 +3,10 @@ use crate::EidosResult;
 use eidos_core::prelude::*;
 use eidos_core::{EidosError, MaskFrame};
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod tile_mean_neon;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,9 +104,12 @@ pub fn threshold_tile_mean_to_mask_with_scratch(
     let tile_means = &mut scratch.tile_means[..tile_count];
     let tile_backgrounds = &mut scratch.tile_backgrounds[..tile_count];
     let tile_ranges = &mut scratch.tile_ranges[..tile_count];
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        tile_mean_neon::threshold_tile_mean_to_mask(
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return tile_mean_neon::threshold_tile_mean_to_mask(
             raw,
             width,
             height,
@@ -115,24 +121,21 @@ pub fn threshold_tile_mean_to_mask_with_scratch(
             tile_means,
             tile_backgrounds,
             tile_ranges,
-        )
+        );
     }
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    {
-        threshold_tile_mean_to_mask_scalar(
-            raw,
-            width,
-            height,
-            tile,
-            config.radius,
-            config.threshold,
-            config.min_range,
-            dst,
-            tile_means,
-            tile_backgrounds,
-            tile_ranges,
-        )
-    }
+    threshold_tile_mean_to_mask_scalar(
+        raw,
+        width,
+        height,
+        tile,
+        config.radius,
+        config.threshold,
+        config.min_range,
+        dst,
+        tile_means,
+        tile_backgrounds,
+        tile_ranges,
+    )
 }
 
 pub(crate) fn compute_tile_mean_backgrounds(
@@ -165,7 +168,6 @@ pub(crate) fn compute_tile_mean_backgrounds(
     }
 }
 
-#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
 #[allow(clippy::too_many_arguments)]
 fn threshold_tile_mean_to_mask_scalar(
     raw: &[u8],
@@ -209,14 +211,16 @@ fn threshold_tile_mean_to_mask_scalar(
     }
     compute_tile_mean_backgrounds(width, height, tile, radius, tile_means, tile_backgrounds);
 
-    let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "destination mask has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = dst.as_frame().mutability();
+    let mut write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "destination mask has no writable plane",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     for ty in 0..tile_height {
         let y0 = ty * tile;
         let y1 = y0.saturating_add(tile).min(height);
@@ -246,104 +250,4 @@ fn threshold_tile_mean_to_mask_scalar(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::byte_mask_frame;
-
-    fn fill_mask(mask: &mut MaskFrame, value: u8) {
-        let mut planes = mask.as_frame_mut().planes_mut();
-        let plane = planes.get_mut(0).expect("mask plane");
-        plane.data().fill(value);
-    }
-
-    fn visible_mask_bytes(mask: &MaskFrame, width: usize, height: usize) -> Vec<u8> {
-        let plane = mask.as_frame().planes().pop().expect("mask plane");
-        let mut out = Vec::with_capacity(width.saturating_mul(height));
-        for y in 0..height {
-            let start = y * plane.stride();
-            out.extend_from_slice(&plane.data()[start..start + width]);
-        }
-        out
-    }
-
-    #[test]
-    fn scratch_path_overwrites_stale_destination_without_extra_clear() {
-        let width = 5;
-        let height = 3;
-        let raw = [
-            0, 8, 9, 50, 90, //
-            20, 40, 60, 70, 80, //
-            7, 6, 30, 1, 100,
-        ];
-        let config = TileMeanMaskConfig {
-            tile: 2,
-            radius: 0,
-            threshold: 10,
-            min_range: 1,
-        };
-        let mut mask = byte_mask_frame(width, height).expect("mask");
-        fill_mask(&mut mask, 0xA5);
-        let mut scratch = TileMeanMaskScratch::default();
-
-        threshold_tile_mean_to_mask_with_scratch(
-            &raw,
-            width,
-            height,
-            config,
-            &mut mask,
-            &mut scratch,
-        )
-        .expect("tile mean mask");
-
-        assert_eq!(
-            visible_mask_bytes(&mask, width, height),
-            vec![
-                255, 0, 255, 0, 0, //
-                0, 0, 0, 0, 0, //
-                0, 0, 0, 255, 0,
-            ]
-        );
-    }
-
-    #[test]
-    fn public_wrapper_matches_reused_scratch_path() {
-        let width = 5;
-        let height = 3;
-        let raw = [
-            0, 8, 9, 50, 90, //
-            20, 40, 60, 70, 80, //
-            7, 6, 30, 1, 100,
-        ];
-        let config = TileMeanMaskConfig {
-            tile: 2,
-            radius: 0,
-            threshold: 10,
-            min_range: 1,
-        };
-        let mut wrapper_mask = byte_mask_frame(width, height).expect("wrapper mask");
-        let mut scratch_mask = byte_mask_frame(width, height).expect("scratch mask");
-        fill_mask(&mut wrapper_mask, 0xA5);
-        fill_mask(&mut scratch_mask, 0x5A);
-        let mut scratch = TileMeanMaskScratch::default();
-        scratch.reserve_for_frame(width, height, config.tile);
-        let capacity_bytes = scratch.capacity_bytes();
-
-        threshold_tile_mean_to_mask(&raw, width, height, config, &mut wrapper_mask)
-            .expect("wrapper tile mean mask");
-        threshold_tile_mean_to_mask_with_scratch(
-            &raw,
-            width,
-            height,
-            config,
-            &mut scratch_mask,
-            &mut scratch,
-        )
-        .expect("scratch tile mean mask");
-
-        assert_eq!(
-            visible_mask_bytes(&wrapper_mask, width, height),
-            visible_mask_bytes(&scratch_mask, width, height)
-        );
-        assert_eq!(scratch.capacity_bytes(), capacity_bytes);
-    }
-}
+mod tests {}

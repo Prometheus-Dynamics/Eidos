@@ -110,6 +110,7 @@ fn map() -> KnownTagPoses {
                     mul(ry(yaw), ry(8.0 * (k as f64 - 0.5))),
                     [centre.x, centre.y, centre.z],
                 ),
+                placement: None,
             });
         }
     }

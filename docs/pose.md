@@ -30,11 +30,37 @@ lens, and how well it does against synthetic ground truth and OpenCV.
    multi-tag solve). Noise is isotropic in the distorted image, not in the
    undistorted one, so this is the maximum-likelihood pose for Gaussian
    corner noise.
-4. **Report.** `solve_square_pnp` returns `SquarePoseSolution`: the better
-   pose, the other ("flip"), each with its root mean square reprojection
-   error in pixels, and the ambiguity `best_rms / alternative_rms` (both
-   raised by 1e-6 px, capped at 1). Near 0 the pose is certain; near 1
-   (small or distant tags nearly head-on) the corners fit both poses.
+4. **Report.** `solve_square_pnp` returns the better refined pose and the
+   other closed-form IPPE branch, each with its own RMS reprojection error
+   in pixels. Near head-on, both refinements can reach the same minimum.
+   Keeping the original branch farther from the best rotation preserves
+   the alternative in that case. The alternative is absent if the initial
+   rotations differ by less than about 0.057° or it cannot be projected.
+
+   The ambiguity score compares the **initial** pixel errors on the best
+   branch and the other branch. For errors `a` and `b`, the ratio is
+   `min(1, sqrt((a² + f²) / (b² + f²)))`. The RMS floor `f` is about
+   0.21 px for 0.3 px of corner noise per coordinate. The ratio is weighted
+   by `c² / (c² + c₀²)`, where `c = 2 sin(angle / 2)` for the angle between
+   the starting rotations and `c₀` is the chord for 3°. A score near 1
+   means two distinct branches fit about equally well. A missing alternative
+   scores zero. Filters based on object-space error should continue to
+   compute that error separately for each returned pose.
+
+   When detector characterization supplies an independent standard
+   deviation `σ` in pixels per corner coordinate, the native
+   `solve_square_pnp_with_corner_sigma` and
+   `MultiTagPoseSolver::solve_with_corner_sigma_into` use `f = σ / √2`.
+   Both keep the same poses and reprojection errors. A one-inlier map
+   forwards the adjusted single-tag score to fusion. Joint scores still
+   compare camera hypotheses. Use the default solver when the noise is
+   unknown. A square fit leaves only two residual degrees of freedom and
+   even a mirrored pose can fit closely.
+
+   After a relocalization the live mapper does not choose between them frame
+   by frame for a lone tag with few points: it fuses the tag's pose with the
+   last live pose along the poorly measured directions (see
+   `docs/mapping.md`, Pose).
 
 Nothing allocates: the square solver works on arrays and the refinement
 streams its 6x6 normal equations over the caller's slices.
@@ -50,22 +76,55 @@ reads right to left: `a_from_c = a_from_b * b_from_c`.
   the optical axis. A camera-frame point `(x, y, z)` with `z > 0` projects
   to `u = fx x/z + skew y/z + cx`, `v = fy y/z + cy` before distortion
   (`project_camera_point_with_jacobian`).
-- **Tag (object) frame** (`square_object_corners(side)`): origin at the
-  centre of the marker's black square; `+X` along the marker's top edge,
-  from corner 0 to corner 1 (to the right as the marker is printed);
-  `+Y` down the marker's left edge, from corner 0 to corner 3; `+Z = X × Y`
-  into the marker, away from its printed face. The marker faces `-Z`: a
-  camera sees the face when the camera lies on the tag's `-Z` side.
-- **Corner order**: corner 0 is the marker's top-left as printed, then
-  clockwise as seen from the front: 0 `(-s/2, -s/2, 0)` top-left, 1
-  `(+s/2, -s/2, 0)` top-right, 2 `(+s/2, +s/2, 0)` bottom-right, 3
-  `(-s/2, +s/2, 0)` bottom-left, with `s` the side
-  (`crates/aruco/src/corner_order.rs`; detections report this order).
+- **Tag (object) frame and corner order.** This is the one statement of
+  the convention; everything else in Eidos follows it.
+  - **The print.** A tag "as printed" is OpenCV's marker image for the
+    ArUco dictionaries and the AprilTag library's `apriltag_to_image` for
+    the AprilTag families (16h5, 25h9, 36h10, 36h11): the official tag
+    images, and WPILib's, which are the same bitmaps.
+    `tools/apriltag_dictionaries.py` writes Eidos's AprilTag tables from
+    the AprilTag library's code tables.
+  - **Corner order.** Corner 0 is the black square's top-left corner as
+    printed, then clockwise as seen from the front: 0 `(-s/2, -s/2, 0)`
+    top-left, 1 `(+s/2, -s/2, 0)` top-right, 2 `(+s/2, +s/2, 0)`
+    bottom-right, 3 `(-s/2, +s/2, 0)` bottom-left, with `s` the side of
+    the black square (`square_object_corners(side)`). Detections report
+    this order, whatever the tag's rotation in the image.
+  - **Axes.** Origin at the centre of the black square; `+X` along the top
+    edge, from corner 0 to corner 1 (right as printed); `+Y` down the left
+    edge, from corner 0 to corner 3; `+Z = X x Y` into the tag, away from
+    its printed face. A camera sees the face from the tag's `-Z` side.
+  - **The AprilTag library.** Its `p[0..4]` are bottom-left, bottom-right,
+    top-right, top-left as printed: `p[i]` is Eidos's corner
+    `[3, 2, 1, 0][i]` (`apriltag_library_order`). Its tag frame
+    (`estimate_tag_pose`) is Eidos's.
+  - **OpenCV.** For the ArUco dictionaries OpenCV's corners and
+    `SOLVEPNP_IPPE_SQUARE` square are Eidos's corners. For the AprilTag
+    families OpenCV's dictionaries are a half turn from the print: its
+    corner `i` is Eidos's corner `[2, 3, 0, 1][i]` (`opencv_order`), and
+    its tag frame is turned half a turn about the face normal.
+  - **A field layout with `+X` out of the face.** A layout that gives each
+    tag a centre and a rotation of a frame with `+X` out of the printed
+    face, `+Z` up the print and `+Y` to the right of a viewer facing it
+    (WPILib's) is turned into Eidos's tag frame by one fixed rotation:
+    `reference_from_tag = reference_from_layout_tag * R` with `R`'s columns
+    `(+Y, -Z, -X)` of the layout tag frame (Eidos `+X` is layout `+Y`, `+Y`
+    is `-Z`, `+Z` is `-X`).
+  - **The check.** `crates/detectors/tests/tag_orientation_truth.rs`
+    renders the AprilTag library's own images (and OpenCV's for one ArUco
+    dictionary) at field-layout poses through a known pinhole and checks
+    each detection's corners, each tag's pose and the multi-tag camera pose
+    against the truth; a tag printed upside down fails it.
+  - **Before 2026-12-10** (Eidos dev before the rev that adds the check),
+    Eidos's AprilTag tables were OpenCV's, so for the AprilTag families
+    corner 0 was the printed bottom-right and the tag frame was turned half
+    a turn about the face normal.
 - A tag pose is `camera_from_tag`. Seen head-on with the marker upright,
   its rotation is the identity: the tag's `+X`, `+Y`, `+Z` are the
   camera's.
 - OpenCV's `SOLVEPNP_IPPE_SQUARE` object frame has `y` up and `z` out of
-  the marker: `R_eidos = R_opencv * diag(1, -1, -1)`, same translation.
+  the marker: `R_eidos = R_opencv * diag(1, -1, -1)`, same translation
+  (for the AprilTag families, after `opencv_order` on its corners).
 
 ### Uncalibrated
 
@@ -131,6 +190,53 @@ reference_from_tag }`:
   the counts of unknown and unsolved tags, and per tag its own solution,
   its pose implied by the joint solve (`camera_from_reference *
   reference_from_tag`), its error under it and whether it was an inlier.
+
+### Rotation given
+
+`MultiTagPoseSolver::solve_with_rotation_into` takes the rotation from
+outside the image (the rig's rotation in the reference frame, e.g. a
+rig's inertial heading with its pitch and roll; the camera's own rotation
+when there are no extrinsics) and solves only where the camera is: three
+parameters instead of six.
+
+1. every known tag is solved on its own, as above (per-tag results are
+   still reported);
+2. each tag gives the camera translation for the given rotation in closed
+   form (`translation_for_rotation`: linear least squares on the
+   undistorted normalized corners), scored on all tags; the best few
+   distinct ones are refined on all corners (`refine_translation_lm`,
+   Cauchy loss);
+3. the best is refined on the tags it explains (Huber), until the inlier
+   set settles, as above.
+
+The pose's rotation is the given one exactly, and `ambiguity` is 0: with
+the rotation fixed there is no planar flip to choose between. A heading
+that disagrees with the corners shows as a higher `rms_px`, fewer inlier
+tags, or no solution (`valid` false); the tags-only pose is the fallback.
+`solve_into` is unchanged by the mode (bit-identical results).
+
+**Accuracy** (`yaw_given_replay`, the default detector on rendered
+`synth_scene` video against its true poses; the given rotation is the
+true one turned about the vertical by N(0, sigma)). Camera position error,
+median, in metres:
+
+| Scene, distance | Tags | Tags only | Given, exact | Given, 0.5 deg | Given, 1 deg |
+|---|---:|---:|---:|---:|---:|
+| backoff, 1-2 m | 1 | 0.039 | 0.003 | 0.010 | 0.017 |
+| backoff, 3-4 m | 1 | 0.47 | 0.024 | 0.042 | 0.066 |
+| backoff, 5-6 m | 1 | 1.04 | 0.049 | 0.068 | 0.087 |
+| backoff, 3 tags, 5-6 m | 2+ | 0.81 | 0.044 | 0.063 | 0.098 |
+| room 3840x2160, 2-3 m | 2+ | 0.0008 | 0.0005 | 0.016 | 0.033 |
+
+Far tags, whose corners barely fix the rotation, gain the most. Close,
+sharp tags fix it better than a 0.5 degree heading does, and there the
+tags-only pose is the better one. Given the tags-only pose's own rotation,
+the solve returns that pose (to 2e-6 m).
+
+```text
+synth_scene --scene backoff --fps 120 --seed 11 --out DIR   # BACKOFF_START=1.5 BACKOFF_FAR=5.5 [BACKOFF_TAGS=3]
+yaw_given_replay DIR --yaw-sigma-deg 0.5 [--csv OUT.csv]
+```
 
 ## Pose from general correspondences
 

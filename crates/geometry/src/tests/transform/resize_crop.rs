@@ -146,7 +146,7 @@ fn crop_reads_padded_stride_and_clips_partial_rect() {
 
     FrameCropper::new()
         .apply(CropArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             rect: RectI {
                 x: 2,
@@ -187,7 +187,7 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
 
     let unknown_alias_error = FrameCropper::new()
         .apply(CropArgs {
-            src: &unreadable_source,
+            src: (&unreadable_source).into(),
             dst: &mut read_only_destination,
             rect: mismatched_rect,
         })
@@ -205,7 +205,7 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
     .expect("GPU-only destination");
     assert!(matches!(
         FrameCropper::new().apply(CropArgs {
-            src: &unreadable_source,
+            src: (&unreadable_source).into(),
             dst: &mut unreadable_destination,
             rect: mismatched_rect,
         }),
@@ -215,7 +215,7 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
     let readable_source = FrameFixture::new(size).build().expect("readable source");
     assert!(matches!(
         FrameCropper::new().apply(CropArgs {
-            src: &readable_source,
+            src: (&readable_source).into(),
             dst: &mut read_only_destination,
             rect: mismatched_rect,
         }),
@@ -228,11 +228,17 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
     })
     .build()
     .expect("writable destination");
-    writable_destination.planes_mut()[0].data().fill(0xa5);
+    writable_destination
+        .write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(0xa5);
     let destination_before = writable_destination.planes()[0].data().to_vec();
     assert!(matches!(
         FrameCropper::new().apply(CropArgs {
-            src: &readable_source,
+            src: (&readable_source).into(),
             dst: &mut writable_destination,
             rect: RectI {
                 x: i32::MAX,
@@ -269,7 +275,7 @@ fn resize_nearest_and_linear_write_expected_pixels() {
     .expect("nearest dst");
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut nearest,
             interpolation: Interpolation::Nearest,
         })
@@ -285,7 +291,7 @@ fn resize_nearest_and_linear_write_expected_pixels() {
     .expect("linear dst");
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut linear,
             interpolation: Interpolation::Linear,
         })
@@ -360,7 +366,7 @@ fn linear_double_packed_aliases_preserve_source_padding_and_serial_route() {
                 .expect("linear-double packed3 destination");
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     interpolation: Interpolation::Linear,
                 })
@@ -424,7 +430,7 @@ fn resize_metrics_report_native_path_roi_and_supported_paths() {
     let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply_roi(ResizeRoiArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         src_roi: RectI {
             x: 0,
@@ -510,7 +516,7 @@ fn linear_double_large_r8_rayon_matches_exact_serial_oracle_and_preserves_storag
     serial_pool
         .install(|| {
             serial_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -519,7 +525,7 @@ fn linear_double_large_r8_rayon_matches_exact_serial_oracle_and_preserves_storag
     parallel_pool
         .install(|| {
             rayon_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut rayon_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -626,7 +632,7 @@ fn linear_resize_parallel_rows_match_serial_rows_and_preserve_padding() {
     serial_pool
         .install(|| {
             serial_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -635,7 +641,7 @@ fn linear_resize_parallel_rows_match_serial_rows_and_preserve_padding() {
     parallel_pool
         .install(|| {
             rayon_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut rayon_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -684,7 +690,7 @@ fn area_resize_downscales_integer_ratios() {
 
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             interpolation: Interpolation::Area,
         })
@@ -757,7 +763,7 @@ fn half_area_and_linear_packed_aliases_match_oracle_and_preserve_storage() {
                     .expect("packed half destination");
                     let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                     op.apply(ResizeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         interpolation,
                     })
@@ -873,10 +879,15 @@ fn nearest_half_packed3_aliases_match_even_pixel_oracle_and_preserve_storage() {
                 .stride_padding(destination_padding)
                 .build()
                 .expect("packed3 nearest-half destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     interpolation: Interpolation::Nearest,
                 })
@@ -940,7 +951,7 @@ fn half_area_resize_reports_specialized_backend() {
     let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ResizeArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         interpolation: Interpolation::Area,
     })
@@ -955,7 +966,8 @@ fn half_area_resize_reports_specialized_backend() {
                 | CvBackendKind::PortableSimd
                 | CvBackendKind::X86Sse2
                 | CvBackendKind::X86Avx2
-                | CvBackendKind::Neon
+                | eidos_frame::NEON_BACKEND
+                | CvBackendKind::Rvv
         ),
         "unexpected backend: {backend:?}"
     );
@@ -971,12 +983,22 @@ fn expected_half_resize_backend(interpolation: Interpolation, dst_width: usize) 
     if dst_width < eidos_frame::row_kernels::simd::U8_LANES {
         return CvBackendKind::ScalarSpecialized;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        CvBackendKind::Neon
+        if eidos_frame::neon_ready() {
+            eidos_frame::NEON_BACKEND
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -984,7 +1006,10 @@ fn expected_half_resize_backend(interpolation: Interpolation, dst_width: usize) 
         CvBackendKind::X86Sse2
     }
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     {
@@ -1021,7 +1046,7 @@ fn half_resize_simd_prefixes_and_scalar_tails_match_full_frame_oracles() {
             );
             let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
             op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 interpolation,
             })
@@ -1095,7 +1120,7 @@ fn half_resize_simd_rayon_matches_serial_on_large_padded_frames() {
         serial_pool
             .install(|| {
                 serial_op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                     interpolation,
                 })
@@ -1104,7 +1129,7 @@ fn half_resize_simd_rayon_matches_serial_on_large_padded_frames() {
         parallel_pool
             .install(|| {
                 parallel_op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                     interpolation,
                 })
@@ -1157,7 +1182,7 @@ fn resize_luma_modes_match_full_frame_oracles() {
     let mut nearest = luma_frame(7, 3, 2, &[0; 21]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut nearest,
             interpolation: Interpolation::Nearest,
         })
@@ -1170,7 +1195,7 @@ fn resize_luma_modes_match_full_frame_oracles() {
     let mut linear = luma_frame(4, 6, 1, &[0; 24]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut linear,
             interpolation: Interpolation::Linear,
         })
@@ -1187,7 +1212,7 @@ fn resize_luma_modes_match_full_frame_oracles() {
     let mut area = luma_frame(3, 2, 4, &[0; 6]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &area_src,
+            src: (&area_src).into(),
             dst: &mut area,
             interpolation: Interpolation::Area,
         })
@@ -1234,7 +1259,7 @@ fn area_quarter_fast_path_matches_packed_oracle_and_preserves_padding() {
 
         NearestResizer::new()
             .apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 interpolation: Interpolation::Area,
             })
@@ -1320,10 +1345,15 @@ fn packed4_nearest_quarter_facade_matches_oracle_padding_and_scalar_route() {
                 .stride_padding(DESTINATION_PADDING)
                 .build()
                 .expect("packed4 nearest-quarter destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     interpolation: Interpolation::Nearest,
                 })
@@ -1363,7 +1393,7 @@ fn resize_luma_modes_preserve_padding_on_one_column_frames() {
     let mut nearest = luma_frame(1, 3, 2, &[0; 3]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut nearest,
             interpolation: Interpolation::Nearest,
         })
@@ -1377,7 +1407,7 @@ fn resize_luma_modes_preserve_padding_on_one_column_frames() {
     let mut linear = luma_frame(1, 4, 2, &[0; 4]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut linear,
             interpolation: Interpolation::Linear,
         })
@@ -1411,7 +1441,7 @@ fn packed_color_and_roi_resize_paths_use_first_plane_pixels() {
 
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut packed,
             interpolation: Interpolation::Nearest,
         })
@@ -1438,7 +1468,7 @@ fn packed_color_and_roi_resize_paths_use_first_plane_pixels() {
 
     NearestResizer::new()
         .apply_roi(ResizeRoiArgs {
-            src: &roi_src,
+            src: (&roi_src).into(),
             dst: &mut roi_dst,
             src_roi: RectI {
                 x: 1,
@@ -1469,7 +1499,7 @@ fn rotate_non_square_frame_requires_destination_with_swapped_dimensions() {
     .expect("wrong dst");
 
     let err = match FrameRotator::new().apply(RotateArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut wrong,
         rotation: Rotation::Rotate90,
     }) {
@@ -1503,7 +1533,7 @@ fn flip_writes_to_matching_destination() {
 
     let mut op = FrameFlipper::new().with_metrics_level(CvMetricsLevel::Summary);
     op.apply(FlipArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         axis: FlipAxis::Both,
     })
@@ -1617,12 +1647,18 @@ fn crop_direct_layouts_share_rectangular_copy_and_preserve_padding_source_and_me
         .stride_padding(11)
         .build()
         .expect("crop destination");
-        destination.planes_mut()[0].data().fill(0xa5);
+        destination
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0xa5);
         let mut operation = FrameCropper::new().with_metrics_level(CvMetricsLevel::Summary);
 
         operation
             .apply(CropArgs {
-                src: &source,
+                src: (&source).into(),
                 dst: &mut destination,
                 rect,
             })
@@ -1708,11 +1744,16 @@ fn vertical_flip_direct_layouts_preserve_pixels_padding_source_and_metrics() {
             .stride_padding(11)
             .build()
             .expect("vertical destination");
-        dst.planes_mut()[0].data().fill(0xa5);
+        dst.write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0xa5);
         let mut op = FrameFlipper::new().with_metrics_level(CvMetricsLevel::Summary);
 
         op.apply(FlipArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             axis: FlipAxis::Vertical,
         })
@@ -1766,8 +1807,11 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
         .format(format)
         .build()
         .expect("read-only chroma flip destination");
-        for mut plane in flip_dst.planes_mut() {
-            plane.data().fill(0xa5);
+        {
+            let mut write = flip_dst.write().expect("write");
+            for plane_idx in 0..write.planes() {
+                write.plane(plane_idx).expect("plane").data.fill(0xa5);
+            }
         }
         let flip_before = flip_dst
             .planes()
@@ -1778,7 +1822,7 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
 
         let flip_error = flipper
             .apply(FlipArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut flip_dst,
                 axis: FlipAxis::Both,
             })
@@ -1817,8 +1861,11 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
             .format(format)
             .build()
             .expect("read-only chroma rotate destination");
-            for mut plane in rotate_dst.planes_mut() {
-                plane.data().fill(0x5a);
+            {
+                let mut write = rotate_dst.write().expect("write");
+                for plane_idx in 0..write.planes() {
+                    write.plane(plane_idx).expect("plane").data.fill(0x5a);
+                }
             }
             let rotate_before = rotate_dst
                 .planes()
@@ -1829,7 +1876,7 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
 
             let rotate_error = rotator
                 .apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut rotate_dst,
                     rotation,
                 })
@@ -1895,7 +1942,7 @@ fn flip_parallel_rows_match_full_frame_oracle_and_preserve_padding() {
 
     pool.install(|| {
         op.apply(FlipArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             axis: FlipAxis::Both,
         })
@@ -1915,68 +1962,70 @@ fn flip_parallel_rows_match_full_frame_oracle_and_preserve_padding() {
 
 #[test]
 fn rotate_flip_and_crop_luma_match_full_frame_oracles() {
-    let source = [1, 2, 3, 4, 10, 20, 30, 40, 100, 110, 120, 130];
-    let src = luma_frame(4, 3, 3, &source);
+    crate::accel::conform_scalar(&["eidos.geometry.crop"], || {
+        let source = [1, 2, 3, 4, 10, 20, 30, 40, 100, 110, 120, 130];
+        let src = luma_frame(4, 3, 3, &source);
 
-    for (rotation, dst_width, dst_height) in [
-        (Rotation::Rotate90, 3, 4),
-        (Rotation::Rotate180, 4, 3),
-        (Rotation::Rotate270, 3, 4),
-    ] {
-        let mut dst = luma_frame(
-            dst_width as u32,
-            dst_height as u32,
-            2,
-            &vec![0; dst_width * dst_height],
-        );
-        FrameRotator::new()
-            .apply(RotateArgs {
-                src: &src,
-                dst: &mut dst,
-                rotation,
+        for (rotation, dst_width, dst_height) in [
+            (Rotation::Rotate90, 3, 4),
+            (Rotation::Rotate180, 4, 3),
+            (Rotation::Rotate270, 3, 4),
+        ] {
+            let mut dst = luma_frame(
+                dst_width as u32,
+                dst_height as u32,
+                2,
+                &vec![0; dst_width * dst_height],
+            );
+            FrameRotator::new()
+                .apply(RotateArgs {
+                    src: (&src).into(),
+                    dst: &mut dst,
+                    rotation,
+                })
+                .expect("rotate");
+            assert_eq!(
+                visible_luma_bytes(&dst, dst_width, dst_height),
+                rotate_luma_oracle(&source, 4, 3, rotation),
+                "rotation {rotation:?}"
+            );
+        }
+
+        for axis in [FlipAxis::Horizontal, FlipAxis::Vertical, FlipAxis::Both] {
+            let mut dst = luma_frame(4, 3, 2, &[0; 12]);
+            FrameFlipper::new()
+                .apply(FlipArgs {
+                    src: (&src).into(),
+                    dst: &mut dst,
+                    axis,
+                })
+                .expect("flip");
+            assert_eq!(
+                visible_luma_bytes(&dst, 4, 3),
+                flip_luma_oracle(&source, 4, 3, axis),
+                "axis {axis:?}"
+            );
+        }
+
+        let mut crop = luma_frame(2, 2, 4, &[0; 4]);
+        let rect = RectI {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 2,
+        };
+        FrameCropper::new()
+            .apply(CropArgs {
+                src: (&src).into(),
+                dst: &mut crop,
+                rect,
             })
-            .expect("rotate");
+            .expect("crop");
         assert_eq!(
-            visible_luma_bytes(&dst, dst_width, dst_height),
-            rotate_luma_oracle(&source, 4, 3, rotation),
-            "rotation {rotation:?}"
+            visible_luma_bytes(&crop, 2, 2),
+            crop_luma_oracle(&source, 4, rect)
         );
-    }
-
-    for axis in [FlipAxis::Horizontal, FlipAxis::Vertical, FlipAxis::Both] {
-        let mut dst = luma_frame(4, 3, 2, &[0; 12]);
-        FrameFlipper::new()
-            .apply(FlipArgs {
-                src: &src,
-                dst: &mut dst,
-                axis,
-            })
-            .expect("flip");
-        assert_eq!(
-            visible_luma_bytes(&dst, 4, 3),
-            flip_luma_oracle(&source, 4, 3, axis),
-            "axis {axis:?}"
-        );
-    }
-
-    let mut crop = luma_frame(2, 2, 4, &[0; 4]);
-    let rect = RectI {
-        x: 1,
-        y: 1,
-        width: 2,
-        height: 2,
-    };
-    FrameCropper::new()
-        .apply(CropArgs {
-            src: &src,
-            dst: &mut crop,
-            rect,
-        })
-        .expect("crop");
-    assert_eq!(
-        visible_luma_bytes(&crop, 2, 2),
-        crop_luma_oracle(&source, 4, rect)
-    );
+    });
 }
 
 #[test]
@@ -1997,7 +2046,7 @@ fn rotate_flip_and_crop_luma_match_one_column_oracles_without_touching_padding()
         );
         FrameRotator::new()
             .apply(RotateArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 rotation,
             })
@@ -2015,7 +2064,7 @@ fn rotate_flip_and_crop_luma_match_one_column_oracles_without_touching_padding()
         let mut dst = luma_frame(1, 5, 3, &[0; 5]);
         FrameFlipper::new()
             .apply(FlipArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 axis,
             })
@@ -2038,7 +2087,7 @@ fn rotate_flip_and_crop_luma_match_one_column_oracles_without_touching_padding()
     let mut crop = luma_frame(1, 3, 3, &[0; 3]);
     FrameCropper::new()
         .apply(CropArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut crop,
             rect,
         })
@@ -2081,7 +2130,7 @@ fn rotate_preserves_packed_pixel_channel_groups() {
 
     FrameRotator::new()
         .apply(RotateArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             rotation: Rotation::Rotate90,
         })
@@ -2144,11 +2193,16 @@ fn quarter_turn_word_tiles_cover_all_direct_layout_tails_and_padding() {
                     .stride_padding(destination_padding)
                     .build()
                     .expect("quarter-turn destination");
-                    dst.planes_mut()[0].data().fill(0xa5);
+                    dst.write()
+                        .expect("write")
+                        .plane(0)
+                        .expect("plane")
+                        .data
+                        .fill(0xa5);
 
                     FrameRotator::new()
                         .apply(RotateArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             rotation,
                         })
@@ -2231,11 +2285,16 @@ fn quarter_turn_later_bands_and_tiles_cover_all_direct_layouts() {
                     .stride_padding(13)
                     .build()
                     .expect("later-band quarter-turn destination");
-                    dst.planes_mut()[0].data().fill(0xa5);
+                    dst.write()
+                        .expect("write")
+                        .plane(0)
+                        .expect("plane")
+                        .data
+                        .fill(0xa5);
 
                     FrameRotator::new()
                         .apply(RotateArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             rotation,
                         })
@@ -2297,11 +2356,16 @@ fn quarter_turn_luma_source_blocks_cover_block_boundaries_and_padding() {
                 .stride_padding(11)
                 .build()
                 .expect("blocked luma quarter-turn destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
 
                 FrameRotator::new()
                     .apply(RotateArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         rotation,
                     })
@@ -2354,11 +2418,16 @@ fn quarter_turn_scalar_metrics_cover_luma_packed3_and_packed4() {
             .stride_padding(5)
             .build()
             .expect("scalar-metrics quarter-turn destination");
-            dst.planes_mut()[0].data().fill(0xa5);
+            dst.write()
+                .expect("write")
+                .plane(0)
+                .expect("plane")
+                .data
+                .fill(0xa5);
             let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
 
             op.apply(RotateArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 rotation,
             })
@@ -2441,12 +2510,17 @@ fn quarter_turn_parallel_bands_match_oracles_and_preserve_padding() {
         .stride_padding(5)
         .build()
         .expect("parallel quarter-turn destination");
-        dst.planes_mut()[0].data().fill(0xa5);
+        dst.write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0xa5);
         let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
 
         pool.install(|| {
             op.apply(RotateArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 rotation,
             })
@@ -2509,12 +2583,17 @@ fn quarter_turn_parallel_packed_layouts_match_oracles_padding_and_metrics() {
             .stride_padding(5)
             .build()
             .expect("parallel packed quarter-turn destination");
-            dst.planes_mut()[0].data().fill(0xa5);
+            dst.write()
+                .expect("write")
+                .plane(0)
+                .expect("plane")
+                .data
+                .fill(0xa5);
             let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
 
             pool.install(|| {
                 op.apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     rotation,
                 })
@@ -2619,7 +2698,7 @@ fn horizontal_flip_and_rotate_180_cover_word_tails_for_every_direct_layout() {
                 .expect("tail-layout flip destination");
             FrameFlipper::new()
                 .apply(FlipArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut flipped,
                     axis: FlipAxis::Horizontal,
                 })
@@ -2638,7 +2717,7 @@ fn horizontal_flip_and_rotate_180_cover_word_tails_for_every_direct_layout() {
                 .expect("tail-layout rotate destination");
             FrameRotator::new()
                 .apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut rotated,
                     rotation: Rotation::Rotate180,
                 })
@@ -2707,7 +2786,7 @@ fn packed_horizontal_flip_and_rotate_180_cover_every_odd_width_through_129() {
                 .expect("odd-width flip destination");
             FrameFlipper::new()
                 .apply(FlipArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut flipped,
                     axis: FlipAxis::Horizontal,
                 })
@@ -2726,7 +2805,7 @@ fn packed_horizontal_flip_and_rotate_180_cover_every_odd_width_through_129() {
                 .expect("odd-width rotate destination");
             FrameRotator::new()
                 .apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut rotated,
                     rotation: Rotation::Rotate180,
                 })
@@ -2793,11 +2872,16 @@ fn packed_horizontal_flip_covers_tiled_row_and_group_boundaries() {
                     .stride_padding(13)
                     .build()
                     .expect("tiled horizontal destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
 
                 FrameFlipper::new()
                     .apply(FlipArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         axis: FlipAxis::Horizontal,
                     })

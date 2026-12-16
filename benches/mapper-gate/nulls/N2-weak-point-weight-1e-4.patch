@@ -1,0 +1,13 @@
+diff --git a/crates/mapping/src/mapper.rs b/crates/mapping/src/mapper.rs
+index 408c37c1..51a4a99b 100644
+--- a/crates/mapping/src/mapper.rs
++++ b/crates/mapping/src/mapper.rs
+@@ -126,7 +126,7 @@ const INLIER_PX: f64 = 4.0;
+ /// The pose refinement's weight of a map point that is not confident (short
+ /// baseline, far, or off its sightings after a window adjustment): it still
+ /// counts, but a floor below the tag corners and confident points.
+-const WEAK_POINT_WEIGHT: f64 = 0.25;
++const WEAK_POINT_WEIGHT: f64 = 0.25 * (1.0 + 1e-4); // Null perturbation N2.
+ /// Shadow alternates kept at once, and the frames an alternate must lead over
+ /// the committed pose before it takes over.
+ /// The best alternate takes over at `COMMIT_RATIO` (likelihood ratio); one

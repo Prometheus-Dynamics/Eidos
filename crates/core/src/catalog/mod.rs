@@ -26,7 +26,7 @@ pub use params::{
     NoParams, OpParams, ParamEnum, ParamField, ParamKind, ParamSpec, ParamValue, ParamVariant,
 };
 
-use crate::{CvOperationId, CvPathDeclaration, EidosError, EidosResult};
+use crate::{CvOperationId, CvPathDeclaration, EidosError, EidosResult, FrameLease, FrameRef};
 
 /// Declares [`IoKind`] with each kind's stable name and Rust type.
 macro_rules! io_kinds {
@@ -219,15 +219,35 @@ pub trait CatalogOp: Send {
 }
 
 /// An operation's input values, parallel to its descriptor's inputs.
+///
+/// A frame input is read with [`OpInputs::frame`] as a borrowed
+/// [`FrameRef`]: an integration that reads frames of any build (another
+/// metadata type, another build's frame) passes them in the parallel
+/// `frames` slice of [`OpInputs::with_frames`]; without one, a frame input is
+/// a [`FrameLease`] among the values, viewed in place.
 #[derive(Clone, Copy)]
 pub struct OpInputs<'a> {
     values: &'a [Option<&'a dyn Any>],
+    frames: &'a [Option<FrameRef<'a>>],
 }
 
 impl<'a> OpInputs<'a> {
     /// `None` is an optional input that has no value.
     pub fn new(values: &'a [Option<&'a dyn Any>]) -> Self {
-        Self { values }
+        Self {
+            values,
+            frames: &[],
+        }
+    }
+
+    /// Like [`OpInputs::new`], with `frames` parallel to `values`: a
+    /// `Some` frame is what [`OpInputs::frame`] reads at that index (the
+    /// value there may be anything, or `None`).
+    pub fn with_frames(
+        values: &'a [Option<&'a dyn Any>],
+        frames: &'a [Option<FrameRef<'a>>],
+    ) -> Self {
+        Self { values, frames }
     }
 
     /// Input `index`, which must be present and of type `T`.
@@ -252,6 +272,26 @@ impl<'a> OpInputs<'a> {
             }
             None => Ok(None),
         }
+    }
+
+    /// Frame input `index`, which must be present: the integration's frame
+    /// at that index, else a [`FrameLease`] value viewed in place.
+    #[inline]
+    pub fn frame(&self, index: usize) -> EidosResult<FrameRef<'a>> {
+        self.optional_frame(index)?
+            .ok_or(EidosError::InvalidOperationPort {
+                reason: "missing input",
+            })
+    }
+
+    /// Optional frame input `index`: `None` without a value, an error when
+    /// the value there is not a frame.
+    #[inline]
+    pub fn optional_frame(&self, index: usize) -> EidosResult<Option<FrameRef<'a>>> {
+        if let Some(frame) = self.frames.get(index).copied().flatten() {
+            return Ok(Some(frame));
+        }
+        Ok(self.optional::<FrameLease>(index)?.map(FrameRef::from))
     }
 }
 

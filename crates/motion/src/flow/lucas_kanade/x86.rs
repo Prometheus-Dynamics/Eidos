@@ -11,13 +11,12 @@
 
 use core::arch::x86_64::{
     __m128i, _mm_add_epi16, _mm_add_epi32, _mm_loadl_epi64, _mm_loadu_si128, _mm_madd_epi16,
-    _mm_mullo_epi16, _mm_packs_epi32, _mm_packus_epi16, _mm_set1_epi16, _mm_set1_epi32,
-    _mm_setzero_si128, _mm_slli_epi32, _mm_srai_epi32, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_sub_epi16, _mm_sub_epi32, _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8,
-    _mm_unpacklo_epi16, _mm_xor_si128,
+    _mm_mullo_epi16, _mm_packs_epi32, _mm_set1_epi16, _mm_set1_epi32, _mm_setzero_si128,
+    _mm_slli_epi32, _mm_srai_epi32, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32,
+    _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 
-use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
+use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, avx2, round_values, scalar};
 
 /// Products of at most this many `i16` pairs are summed in 32-bit lanes
 /// before they are flushed to 64 bits: 8 vectors of 4 pair sums, each pair
@@ -115,6 +114,25 @@ fn round_narrow<const SHIFT: i32>(lo: __m128i, hi: __m128i) -> __m128i {
     }
 }
 
+/// Fused single-pass AVX2 window preparation for `size == 21`, returning
+/// `None` when AVX2 is unavailable so the caller falls back to SSE2 passes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_window_21(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    w: Bilinear,
+    out_values: &mut [i16],
+    out_dx: &mut [i16],
+    out_dy: &mut [i16],
+) -> Option<(i64, i64, i64)> {
+    if !avx2::available() {
+        return None;
+    }
+    // SAFETY: AVX2 is available (checked above); `avx2::prepare_window_21` asserts slice bounds.
+    Some(unsafe { avx2::prepare_window_21(src, stride, origin, w, out_values, out_dx, out_dy) })
+}
+
 /// Bilinear pixel values of a window, in [`super::VALUE_ONE`] units.
 pub(super) fn interp_window_pixels(
     src: &[u8],
@@ -124,6 +142,10 @@ pub(super) fn interp_window_pixels(
     w: Bilinear,
     out: &mut [i16],
 ) {
+    if size >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::interp_window_pixels(src, stride, origin, size, w, out) };
+    }
     if size < 8 {
         return scalar::interp_window_pixels(src, stride, origin, size, w, out);
     }
@@ -170,6 +192,10 @@ pub(super) fn interp_window_planes(
     w: Bilinear,
     out: &mut [i16],
 ) {
+    if size >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::interp_window_planes(src, stride, origin, size, w, out) };
+    }
     if size < 8 {
         return scalar::interp_window_planes(src, stride, origin, size, w, out);
     }
@@ -201,42 +227,6 @@ fn bilinear_planes(a: __m128i, b: __m128i, c: __m128i, d: __m128i, w: Taps) -> (
     bilinear_sums(a, b, c, d, w)
 }
 
-/// The residual of a window: its bilinear pixel values minus the previous
-/// patch's `values`, in [`super::VALUE_ONE`] units.
-pub(super) fn difference_window(
-    src: &[u8],
-    stride: usize,
-    origin: usize,
-    size: usize,
-    w: Bilinear,
-    values: &[i16],
-    out: &mut [i16],
-) {
-    if size < 8 {
-        return scalar::difference_window(src, stride, origin, size, w, values, out);
-    }
-    let taps = taps(w);
-    for wy in 0..size {
-        let top = origin + wy * stride;
-        let r0 = &src[top..top + size + 1];
-        let r1 = &src[top + stride..top + stride + size + 1];
-        let base = wy * size;
-        for x in chunk_starts(size) {
-            let (lo, hi) = bilinear_sums(
-                load8_u8(&r0[x..]),
-                load8_u8(&r0[x + 1..]),
-                load8_u8(&r1[x..]),
-                load8_u8(&r1[x + 1..]),
-                taps,
-            );
-            let pixels = round_narrow::<{ VALUE_SHIFT as i32 }>(lo, hi);
-            // SAFETY: SSE2 is the x86-64 baseline.
-            let diff = unsafe { _mm_sub_epi16(pixels, load8_i16(&values[base + x..])) };
-            store8_i16(&mut out[base + x..], diff);
-        }
-    }
-}
-
 /// Adds the four `i32` lanes of `lanes` into `total`.
 #[inline(always)]
 fn flush(lanes: __m128i, total: &mut i64) {
@@ -246,36 +236,92 @@ fn flush(lanes: __m128i, total: &mut i64) {
     *total += buf.iter().map(|&v| v as i64).sum::<i64>();
 }
 
-/// The exact sum of products `a[i] * b[i]`, for values of magnitude at most
-/// 8192 (see [`scalar::dot`]).
-pub(super) fn dot(a: &[i16], b: &[i16]) -> i64 {
+/// The Gram sums of two windows (see [`scalar::gram`]), one pass.
+pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let n = a.len().min(b.len());
-    let (a, b) = (&a[..n], &b[..n]);
-    let mut total = 0i64;
-    let mut acc = zero();
+    if n >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::gram(a, b) };
+    }
+    let (mut xx, mut xy, mut yy) = (0i64, 0i64, 0i64);
+    let (mut axx, mut axy, mut ayy) = (zero(), zero(), zero());
     let mut pending = 0;
     let mut x = 0;
     while x + 8 <= n {
+        let (va, vb) = (load8_i16(&a[x..]), load8_i16(&b[x..]));
         // SAFETY: SSE2 is the x86-64 baseline.
-        acc = unsafe { _mm_add_epi32(acc, _mm_madd_epi16(load8_i16(&a[x..]), load8_i16(&b[x..]))) };
+        unsafe {
+            axx = _mm_add_epi32(axx, _mm_madd_epi16(va, va));
+            axy = _mm_add_epi32(axy, _mm_madd_epi16(va, vb));
+            ayy = _mm_add_epi32(ayy, _mm_madd_epi16(vb, vb));
+        }
         x += 8;
         pending += 1;
         if pending == FLUSH_VECTORS {
-            flush(acc, &mut total);
-            acc = zero();
+            flush(axx, &mut xx);
+            flush(axy, &mut xy);
+            flush(ayy, &mut yy);
+            (axx, axy, ayy) = (zero(), zero(), zero());
             pending = 0;
         }
     }
-    flush(acc, &mut total);
+    flush(axx, &mut xx);
+    flush(axy, &mut xy);
+    flush(ayy, &mut yy);
     for i in x..n {
-        total += a[i] as i64 * b[i] as i64;
+        xx += a[i] as i64 * a[i] as i64;
+        xy += a[i] as i64 * b[i] as i64;
+        yy += b[i] as i64 * b[i] as i64;
     }
-    total
+    (xx, xy, yy)
+}
+
+/// The sums `(a . x, a . y)` of one window against two others (see
+/// [`scalar::dot2`]), one pass over `a`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
+    let n = a.len().min(x.len()).min(y.len());
+    if n >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::dot2(a, x, y) };
+    }
+    let (mut sx, mut sy) = (0i64, 0i64);
+    let (mut acc_x, mut acc_y) = (zero(), zero());
+    let mut pending = 0;
+    let mut i = 0;
+    while i + 8 <= n {
+        let va = load8_i16(&a[i..]);
+        // SAFETY: SSE2 is the x86-64 baseline.
+        unsafe {
+            acc_x = _mm_add_epi32(acc_x, _mm_madd_epi16(va, load8_i16(&x[i..])));
+            acc_y = _mm_add_epi32(acc_y, _mm_madd_epi16(va, load8_i16(&y[i..])));
+        }
+        i += 8;
+        pending += 1;
+        if pending == FLUSH_VECTORS {
+            flush(acc_x, &mut sx);
+            flush(acc_y, &mut sy);
+            (acc_x, acc_y) = (zero(), zero());
+            pending = 0;
+        }
+    }
+    flush(acc_x, &mut sx);
+    flush(acc_y, &mut sy);
+    for k in i..n {
+        sx += a[k] as i64 * x[k] as i64;
+        sy += a[k] as i64 * y[k] as i64;
+    }
+    (sx, sy)
 }
 
 /// The exact sum of absolute values.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
     let n = a.len();
+    if n >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::abs_sum(a) };
+    }
     let mut total = 0i64;
     let mut acc = zero();
     let mut pending = 0;
@@ -324,6 +370,10 @@ pub(super) fn scharr_vertical(
     diff: &mut [i16],
 ) {
     let n = smooth.len();
+    if n >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::scharr_vertical(above, row, below, smooth, diff) };
+    }
     let mut x = 0;
     while x + 8 <= n {
         let (a, r, b) = (
@@ -363,6 +413,10 @@ pub(super) fn scharr_horizontal(
     out_y: &mut [i16],
 ) {
     let n = smooth.len();
+    if n > 17 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::scharr_horizontal(smooth, diff, out_x, out_y) };
+    }
     let mut x = 1;
     // Chunks of eight interior columns `x..x + 8`, reading one column either
     // side of them.
@@ -394,54 +448,202 @@ pub(super) fn scharr_horizontal(
     }
 }
 
-/// One output row of the 2x2 area reduction: `out[x]` is the mean of
-/// `top[2x]`, `top[2x + 1]`, `bottom[2x]` and `bottom[2x + 1]`, rounded as
-/// `(a + b + c + d + 2) / 4`.
-pub(super) fn reduce_row(top: &[u8], bottom: &[u8], out: &mut [u8]) {
-    let n = out.len();
-    let ones = unsafe { _mm_set1_epi16(1) };
-    let mut x = 0;
-    while x + 8 <= n {
-        // Sixteen source bytes make eight outputs: their pair sums come from
-        // `pmaddwd` against ones, one 4-lane half at a time.
-        let pairs = |s: &[u8]| -> (__m128i, __m128i) {
-            let v = &s[2 * x..][..16];
-            // SAFETY: `v` is 16 bytes; `loadu` reads exactly 16.
-            let bytes = unsafe { _mm_loadu_si128(v.as_ptr().cast()) };
-            let zero = zero();
-            // SAFETY: SSE2 is the x86-64 baseline.
-            unsafe {
-                (
-                    _mm_madd_epi16(_mm_unpacklo_epi8(bytes, zero), ones),
-                    _mm_madd_epi16(_mm_unpackhi_epi8(bytes, zero), ones),
-                )
-            }
-        };
-        let (t_lo, t_hi) = pairs(top);
-        let (b_lo, b_hi) = pairs(bottom);
-        // SAFETY: SSE2 is the x86-64 baseline.
-        let (lo, hi) = unsafe {
-            let two = _mm_set1_epi32(2);
-            (
-                _mm_srai_epi32::<2>(_mm_add_epi32(_mm_add_epi32(t_lo, b_lo), two)),
-                _mm_srai_epi32::<2>(_mm_add_epi32(_mm_add_epi32(t_hi, b_hi), two)),
-            )
-        };
-        // SAFETY: SSE2 is the x86-64 baseline; the sums are at most 255.
-        let packed = unsafe { _mm_packus_epi16(_mm_packs_epi32(lo, hi), zero()) };
-        let out8 = &mut out[x..x + 8];
-        // SAFETY: `out8` is 8 bytes; `storel` writes exactly 8.
-        unsafe { _mm_storel_epi64(out8.as_mut_ptr().cast(), packed) };
-        x += 8;
+/// The residual of a window: its bilinear pixel values minus the previous
+/// patch's `values`, in [`super::VALUE_ONE`] units.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn difference_window(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    out: &mut [i16],
+) {
+    if size >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::difference_window(src, stride, origin, size, w, values, out) };
     }
-    for x in x..n {
-        let sum = top[2 * x] as u32
-            + top[2 * x + 1] as u32
-            + bottom[2 * x] as u32
-            + bottom[2 * x + 1] as u32;
-        out[x] = ((sum + 2) / 4) as u8;
+    if size < 8 {
+        return scalar::difference_window(src, stride, origin, size, w, values, out);
+    }
+    let taps = taps(w);
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let r0 = &src[top..top + size + 1];
+        let r1 = &src[top + stride..top + stride + size + 1];
+        let base = wy * size;
+        let vals = &values[base..][..size];
+        let row = &mut out[base..][..size];
+        for x in chunk_starts(size) {
+            let (lo, hi) = bilinear_sums(
+                load8_u8(&r0[x..]),
+                load8_u8(&r0[x + 1..]),
+                load8_u8(&r1[x..]),
+                load8_u8(&r1[x + 1..]),
+                taps,
+            );
+            let val = round_narrow::<{ VALUE_SHIFT as i32 }>(lo, hi);
+            // SAFETY: SSE2 is the x86-64 baseline.
+            let diff = unsafe { _mm_sub_epi16(val, load8_i16(&vals[x..])) };
+            store8_i16(&mut row[x..], diff);
+        }
     }
 }
+
+/// Fused residual + `(diff . dx, diff . dy)` without writing a residual buffer.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn difference_dot2(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    dx: &[i16],
+    dy: &[i16],
+    scratch: &mut [i16],
+) -> (i64, i64) {
+    if (16..=128).contains(&size) && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::difference_dot2(src, stride, origin, size, w, values, dx, dy) };
+    }
+    if size < 8 {
+        return scalar::difference_dot2(src, stride, origin, size, w, values, dx, dy, scratch);
+    }
+    let taps = taps(w);
+    let (w00, w01, w10, w11) = (
+        w.w00 as i16 as i32,
+        w.w01 as i16 as i32,
+        w.w10 as i16 as i32,
+        w.w11 as i16 as i32,
+    );
+    let (mut sx, mut sy) = (0i64, 0i64);
+    let (mut acc_x, mut acc_y) = (zero(), zero());
+    let mut pending = 0;
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let r0 = &src[top..top + size + 1];
+        let r1 = &src[top + stride..top + stride + size + 1];
+        let base = wy * size;
+        let (vals, gx, gy) = (
+            &values[base..][..size],
+            &dx[base..][..size],
+            &dy[base..][..size],
+        );
+        let mut x = 0;
+        while x + 8 <= size {
+            let (lo, hi) = bilinear_sums(
+                load8_u8(&r0[x..]),
+                load8_u8(&r0[x + 1..]),
+                load8_u8(&r1[x..]),
+                load8_u8(&r1[x + 1..]),
+                taps,
+            );
+            let val = round_narrow::<{ VALUE_SHIFT as i32 }>(lo, hi);
+            // SAFETY: SSE2 is the x86-64 baseline.
+            unsafe {
+                let diff = _mm_sub_epi16(val, load8_i16(&vals[x..]));
+                acc_x = _mm_add_epi32(acc_x, _mm_madd_epi16(diff, load8_i16(&gx[x..])));
+                acc_y = _mm_add_epi32(acc_y, _mm_madd_epi16(diff, load8_i16(&gy[x..])));
+            }
+            x += 8;
+            pending += 1;
+            if pending == FLUSH_VECTORS {
+                flush(acc_x, &mut sx);
+                flush(acc_y, &mut sy);
+                (acc_x, acc_y) = (zero(), zero());
+                pending = 0;
+            }
+        }
+        for k in x..size {
+            let acc = r0[k] as i32 * w00
+                + r0[k + 1] as i32 * w01
+                + r1[k] as i32 * w10
+                + r1[k + 1] as i32 * w11;
+            let diff = (round_values(acc) - vals[k] as i32) as i16 as i64;
+            sx += diff * gx[k] as i64;
+            sy += diff * gy[k] as i64;
+        }
+    }
+    flush(acc_x, &mut sx);
+    flush(acc_y, &mut sy);
+    (sx, sy)
+}
+
+/// Fused residual + sum of absolute values without writing a residual buffer.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn difference_abs_sum(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    scratch: &mut [i16],
+) -> i64 {
+    if size >= 16 && avx2::available() {
+        // SAFETY: AVX2 is present (checked above).
+        return unsafe { avx2::difference_abs_sum(src, stride, origin, size, w, values) };
+    }
+    if size < 8 {
+        return scalar::difference_abs_sum(src, stride, origin, size, w, values, scratch);
+    }
+    let taps = taps(w);
+    let (w00, w01, w10, w11) = (
+        w.w00 as i16 as i32,
+        w.w01 as i16 as i32,
+        w.w10 as i16 as i32,
+        w.w11 as i16 as i32,
+    );
+    let mut total = 0i64;
+    let mut acc = zero();
+    let mut pending = 0;
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let r0 = &src[top..top + size + 1];
+        let r1 = &src[top + stride..top + stride + size + 1];
+        let vals = &values[wy * size..][..size];
+        let mut x = 0;
+        while x + 8 <= size {
+            let (lo, hi) = bilinear_sums(
+                load8_u8(&r0[x..]),
+                load8_u8(&r0[x + 1..]),
+                load8_u8(&r1[x..]),
+                load8_u8(&r1[x + 1..]),
+                taps,
+            );
+            let val = round_narrow::<{ VALUE_SHIFT as i32 }>(lo, hi);
+            // SAFETY: SSE2 is the x86-64 baseline.
+            unsafe {
+                let diff = _mm_sub_epi16(val, load8_i16(&vals[x..]));
+                let dlo = _mm_srai_epi32::<16>(_mm_unpacklo_epi16(diff, diff));
+                let dhi = _mm_srai_epi32::<16>(_mm_unpackhi_epi16(diff, diff));
+                acc = _mm_add_epi32(acc, _mm_add_epi32(abs32(dlo), abs32(dhi)));
+            }
+            x += 8;
+            pending += 1;
+            if pending == FLUSH_VECTORS {
+                flush(acc, &mut total);
+                acc = zero();
+                pending = 0;
+            }
+        }
+        for k in x..size {
+            let s = r0[k] as i32 * w00
+                + r0[k + 1] as i32 * w01
+                + r1[k] as i32 * w10
+                + r1[k + 1] as i32 * w11;
+            let diff = (round_values(s) - vals[k] as i32) as i16;
+            total += diff.unsigned_abs() as i64;
+        }
+    }
+    flush(acc, &mut total);
+    total
+}
+
+/// The 2x2 area reduction is the scalar kernel on x86 (it measured faster there).
+pub(super) use super::scalar::{gather_row_i16, gather_row_u8, reduce_row};
 
 #[cfg(test)]
 mod tests {
@@ -479,7 +681,7 @@ mod tests {
     #[test]
     fn window_kernels_match_scalar_exactly() {
         let mut rng = Lcg(7);
-        for size in (1..=30).chain([41, 64]) {
+        for size in (1..=72).chain([95]) {
             for _ in 0..40 {
                 let w = Bilinear::new(rng.fraction(), rng.fraction());
                 // A window inside a source with a row of slack on each side.
@@ -505,31 +707,100 @@ mod tests {
                 assert_eq!(got, want, "difference_window size {size}");
 
                 let (x, y) = (&derivs_x[..size * size], &derivs_y[..size * size]);
-                assert_eq!(dot(x, y), scalar::dot(x, y), "dot size {size}");
-                assert_eq!(dot(x, x), scalar::dot(x, x), "dot size {size}");
+                assert_eq!(gram(x, y), scalar::gram(x, y), "gram size {size}");
+                assert_eq!(
+                    dot2(&values, x, y),
+                    scalar::dot2(&values, x, y),
+                    "dot2 size {size}"
+                );
                 assert_eq!(
                     abs_sum(&want),
                     scalar::abs_sum(&want),
                     "abs_sum size {size}"
+                );
+                assert_eq!(
+                    difference_dot2(&pixels, stride, origin, size, w, &values, x, y, &mut got),
+                    scalar::dot2(&want, x, y),
+                    "difference_dot2 size {size}"
+                );
+                assert_eq!(
+                    difference_abs_sum(&pixels, stride, origin, size, w, &values, &mut got),
+                    scalar::abs_sum(&want),
+                    "difference_abs_sum size {size}"
                 );
             }
         }
     }
 
     #[test]
-    fn dot_stays_exact_at_the_flush_bound() {
+    fn prepare_window_21_matches_multipass_exactly() {
+        let mut rng = Lcg(211);
+        for _ in 0..80 {
+            let w = Bilinear::new(rng.fraction(), rng.fraction());
+            let stride = 24 + (rng.next() % 13) as usize;
+            let origin = (rng.next() % 7) as usize;
+            let len = origin + 24 * stride + 24;
+            let pixels: Vec<u8> = (0..len).map(|_| rng.pixel()).collect();
+
+            let mut want_v = vec![0i16; 441];
+            let mut want_dx = vec![0i16; 441];
+            let mut want_dy = vec![0i16; 441];
+            scalar::interp_window_pixels(&pixels, stride, origin + stride + 1, 21, w, &mut want_v);
+            let mut smooth = vec![0i16; 24];
+            let mut diff = vec![0i16; 24];
+            let mut tile_dx = vec![0i16; 22 * 24];
+            let mut tile_dy = vec![0i16; 22 * 24];
+            for r in 0..22 {
+                let above = &pixels[origin + r * stride..][..24];
+                let mid = &pixels[origin + (r + 1) * stride..][..24];
+                let below = &pixels[origin + (r + 2) * stride..][..24];
+                scalar::scharr_vertical(above, mid, below, &mut smooth, &mut diff);
+                scalar::scharr_horizontal(
+                    &smooth,
+                    &diff,
+                    &mut tile_dx[r * 24..][..24],
+                    &mut tile_dy[r * 24..][..24],
+                );
+            }
+            scalar::interp_window_planes(&tile_dx, 24, 1, 21, w, &mut want_dx);
+            scalar::interp_window_planes(&tile_dy, 24, 1, 21, w, &mut want_dy);
+            let want_gram = scalar::gram(&want_dx, &want_dy);
+
+            let mut got_v = vec![0i16; 441];
+            let mut got_dx = vec![0i16; 441];
+            let mut got_dy = vec![0i16; 441];
+            if let Some(got_gram) = prepare_window_21(
+                &pixels,
+                stride,
+                origin,
+                w,
+                &mut got_v,
+                &mut got_dx,
+                &mut got_dy,
+            ) {
+                assert_eq!(got_v, want_v, "prepare_window_21 values mismatch");
+                assert_eq!(got_dx, want_dx, "prepare_window_21 dx mismatch");
+                assert_eq!(got_dy, want_dy, "prepare_window_21 dy mismatch");
+                assert_eq!(got_gram, want_gram, "prepare_window_21 gram mismatch");
+            }
+        }
+    }
+
+    #[test]
+    fn gram_stays_exact_at_the_flush_bound() {
         // Every product at the extreme 8160 * 8160, over several flush blocks.
         for len in [8, 255, 256, 257, 441, 1000] {
             let a = vec![8160i16; len];
             let b = vec![-8160i16; len];
-            assert_eq!(dot(&a, &b), scalar::dot(&a, &b), "len {len}");
+            assert_eq!(gram(&a, &b), scalar::gram(&a, &b), "len {len}");
+            assert_eq!(dot2(&a, &b, &b), scalar::dot2(&a, &b, &b), "len {len}");
         }
     }
 
     #[test]
     fn build_kernels_match_scalar_exactly() {
         let mut rng = Lcg(11);
-        for width in (1..=40).chain([63, 64, 65, 1280]) {
+        for width in (1..=72).chain([95, 127, 129, 1280]) {
             let row =
                 |rng: &mut Lcg, n: usize| -> Vec<u8> { (0..n).map(|_| rng.pixel()).collect() };
             let (above, mid, below) = (

@@ -11,7 +11,7 @@ use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig,
     CompactRunImage, CompactRunSlices, RunQuadSlices,
 };
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 /// A scene of `width` x `height`: `kind` 0 is markers, a ring and noise, 1
@@ -100,7 +100,7 @@ fn whole(src: &FrameLease) -> (CompactRunImage, ArucoQuads) {
     let mut finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
     let mut runs = CompactRunImage::default();
     let mut quads = ArucoQuads::default();
-    prep.apply_runs_into(src, &mut runs).expect("runs");
+    prep.apply_runs_into(src.into(), &mut runs).expect("runs");
     finder.apply_runs_into(&runs, &mut quads).expect("quads");
     (runs, quads)
 }
@@ -146,12 +146,12 @@ fn sliced_runs_and_quads_match_the_whole_frame_for_every_slicing() {
         let (expected_runs, expected_quads) = whole(&src);
         let height = height as usize;
         for plan in plans(height) {
-            prep.begin_runs_slices(&src, &mut runs, &mut mask_slices)
+            prep.begin_runs_slices((&src).into(), &mut runs, &mut mask_slices)
                 .expect("begin");
             finder.begin_runs_slices(&mut quad_slices);
             for &mark in &plan {
                 let done = prep
-                    .advance_runs_slices(&src, mark, &mut runs, &mut mask_slices)
+                    .advance_runs_slices((&src).into(), mark, &mut runs, &mut mask_slices)
                     .expect("advance");
                 finder
                     .advance_runs_slices(&runs, done, &mut quad_slices)

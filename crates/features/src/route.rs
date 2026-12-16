@@ -4,7 +4,8 @@
 //! fused multiply-add), so a route changes speed only.
 //!
 //! An explicitly enabled architecture backend keeps priority on its target
-//! (`neon` on AArch64, `x86` on x86); `simd` (portable vectors through
+//! (`neon` on AArch64, `x86` on x86, `rvv` on riscv64, whose kernels fall
+//! back to scalar per call when the core has no V); `simd` (portable vectors through
 //! `wide`) is the fallback for builds that enable it without one.
 
 use eidos_core::CvBackendKind;
@@ -22,6 +23,13 @@ pub(crate) enum Route {
     X86,
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     Neon,
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    Rvv,
+    /// 32-bit ARM NEON (inline assembly; NEON detected at run time, each
+    /// kernel falling back to scalar per call without it). Ops with no
+    /// ARMv7 kernel run their scalar code on this route.
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    Armv7,
 }
 
 impl Route {
@@ -39,9 +47,19 @@ impl Route {
         {
             Self::X86
         }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        {
+            Self::Rvv
+        }
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        {
+            Self::Armv7
+        }
         #[cfg(all(
             not(all(feature = "neon", target_arch = "aarch64")),
             not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))),
+            not(all(feature = "rvv", target_arch = "riscv64")),
+            not(all(feature = "neon", target_arch = "arm", target_os = "linux")),
             feature = "simd"
         ))]
         {
@@ -50,8 +68,24 @@ impl Route {
         #[cfg(not(any(
             all(feature = "neon", target_arch = "aarch64"),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "rvv", target_arch = "riscv64"),
+            all(feature = "neon", target_arch = "arm", target_os = "linux"),
             feature = "simd"
         )))]
+        {
+            Self::Scalar
+        }
+    }
+
+    /// The route an op with no ARMv7 kernel runs on the ARMv7 route: the
+    /// portable kernels where `simd` is on, else scalar.
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    pub(crate) fn armv7_fallback() -> Self {
+        #[cfg(feature = "simd")]
+        {
+            Self::Simd
+        }
+        #[cfg(not(feature = "simd"))]
         {
             Self::Scalar
         }
@@ -68,6 +102,10 @@ impl Route {
         routes.push(Self::X86);
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         routes.push(Self::Neon);
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        routes.push(Self::Rvv);
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        routes.push(Self::Armv7);
         routes
     }
 }

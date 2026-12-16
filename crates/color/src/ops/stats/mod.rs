@@ -120,6 +120,7 @@ impl PercentileAccumulator {
         }
     }
 
+    #[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
     #[inline(always)]
     fn add_rgb(&mut self, r: u8, g: u8, b: u8) {
         self.count = self.count.saturating_add(1);
@@ -128,6 +129,7 @@ impl PercentileAccumulator {
         increment_histogram_bin(&mut self.histograms[2], b);
     }
 
+    #[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
     #[inline(always)]
     fn add_rgba(&mut self, r: u8, g: u8, b: u8, a: u8) {
         self.add_rgb(r, g, b);
@@ -180,8 +182,8 @@ impl ColorStats {
             }),
         );
         let result = (|| {
-            let src = validate_readable(args.src)?;
-            let channels = packed_channels(src.format_class(), descriptor.fourcc)?;
+            let src_class = validate_readable_ref(args.src)?;
+            let channels = packed_channels(src_class, descriptor.fourcc)?;
             validate_roi(args.src, args.roi)?;
             stats_roi(args.src, channels, args.roi)
         })();
@@ -210,9 +212,9 @@ impl ColorStats {
             None,
         );
         let result = (|| {
-            let src = validate_readable(args.src)?;
-            let channels = packed_channels(src.format_class(), descriptor.fourcc)?;
-            validate_same_dimensions(args.src, args.mask.as_frame())?;
+            let src_class = validate_readable_ref(args.src)?;
+            let channels = packed_channels(src_class, descriptor.fourcc)?;
+            validate_same_dimensions_ref(args.src, args.mask.as_frame())?;
             validate_mask_dst(args.mask)?;
             stats_masked(args.src, channels, args.mask)
         })();
@@ -302,13 +304,13 @@ eidos_core::impl_cv_instrumented_op!(
 fn calculate_full_stats(
     args: ColorStatsArgs<'_>,
 ) -> EidosResult<(ColorStatsResult, CvBackendKind, RowExecutionReport)> {
-    let src = validate_readable(args.src)?;
-    let channels = packed_channels(src.format_class(), args.src.descriptor().fourcc)?;
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = packed_channels(src_class, args.src.descriptor().fourcc)?;
     let width = args.src.plane_shape(0)?.width;
     let bytes_per_pixel = channels.bytes_per_pixel();
     let offsets = packed_channel_offsets(channels);
     let (accumulator, execution) = eidos_frame::row_execution::fold_visible_rows(
-        src.frame(),
+        args.src,
         0,
         StatsAccumulator::new,
         |accumulator, _, row| {
@@ -336,16 +338,42 @@ fn calculate_full_stats(
 fn calculate_full_percentiles(
     args: ColorStatsArgs<'_>,
 ) -> EidosResult<(ColorPercentiles, [[u32; 256]; 4], RowExecutionReport)> {
-    let src = validate_readable(args.src)?;
-    let channels = packed_channels(src.format_class(), args.src.descriptor().fourcc)?;
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = packed_channels(src_class, args.src.descriptor().fourcc)?;
     let width = args.src.plane_shape(0)?.width;
     let bytes_per_pixel = channels.bytes_per_pixel();
     let offsets = packed_channel_offsets(channels);
     let (accumulator, execution) = eidos_frame::row_execution::fold_visible_rows(
-        src.frame(),
+        args.src,
         0,
         PercentileAccumulator::new,
         |accumulator, _, row| {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::ops::rvv_counts::count_channels(
+                row,
+                bytes_per_pixel,
+                width,
+                &[offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)][..offsets.channel_count],
+                &mut accumulator.histograms,
+            ) {
+                let pixels = (row.len() / bytes_per_pixel).min(width) as u64;
+                accumulator.count = accumulator.count.saturating_add(pixels);
+                return Ok(());
+            }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            {
+                let pixels = width.min(row.len() / bytes_per_pixel);
+                let order = [offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)];
+                crate::ops::histogram::neon::count_packed_row(
+                    &mut accumulator.histograms,
+                    row,
+                    width,
+                    order,
+                    bytes_per_pixel,
+                );
+                accumulator.count = accumulator.count.saturating_add(pixels as u64);
+            }
+            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             if let Some(alpha) = offsets.a {
                 for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
                     accumulator.add_rgba(
@@ -393,6 +421,7 @@ fn packed_channels(format_class: FrameFormatClass, fourcc: FourCc) -> EidosResul
     }
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 #[inline(always)]
 fn increment_histogram_bin(histogram: &mut [u32; 256], value: u8) {
     histogram[value as usize] = histogram[value as usize].saturating_add(1);

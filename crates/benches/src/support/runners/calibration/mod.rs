@@ -14,51 +14,59 @@ pub(crate) fn run_calibration_catalog_row(
     match row.operation {
         "solve_fixed_intrinsics" => {
             let mut op = eidos_calibration::FixedIntrinsicsSolver::new();
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    op.evaluate(&objects, &images, calibration)
-                        .map(|r| r.residuals.len() as u64)
-                        .unwrap_or(0),
-                );
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        op.evaluate(&objects, &images, calibration)
+                            .map(|r| r.residuals.len() as u64)
+                            .unwrap_or(0),
+                    );
+                }
+            });
         }
         "calibrate_camera" => {
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    eidos_calibration::calibrate_camera(
-                        &views,
-                        eidos_calibration::CameraCalibrationConfig::default(),
-                    )
-                    .map(|fit| fit.poses.len() as u64)
-                    .unwrap_or(0),
-                );
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        eidos_calibration::calibrate_camera(
+                            &views,
+                            eidos_calibration::CameraCalibrationConfig::default(),
+                        )
+                        .map(|fit| fit.poses.len() as u64)
+                        .unwrap_or(0),
+                    );
+                }
+            });
         }
         "undistort_map" => {
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    eidos_calibration::UndistortRemap::build(
-                        &calibration,
-                        (size.width.min(256), size.height.min(256)),
-                        (size.width.min(256), size.height.min(256)),
-                        eidos_calibration::NewCamera::Same,
-                    )
-                    .map(|m| m.points.len() as u64)
-                    .unwrap_or(0),
-                );
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        eidos_calibration::UndistortRemap::build(
+                            &calibration,
+                            (size.width.min(256), size.height.min(256)),
+                            (size.width.min(256), size.height.min(256)),
+                            eidos_calibration::NewCamera::Same,
+                        )
+                        .map(|m| m.points.len() as u64)
+                        .unwrap_or(0),
+                    );
+                }
+            });
         }
         "estimate_pose" => {
             let pairs = synthetic_planar_pairs();
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    eidos_calibration::estimate_planar_pnp(
-                        &pairs,
-                        eidos_calibration::PlanarPnpConfig::default(),
-                    )
-                    .is_some() as u64,
-                );
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        eidos_calibration::estimate_planar_pnp(
+                            &pairs,
+                            eidos_calibration::PlanarPnpConfig::default(),
+                        )
+                        .is_some() as u64,
+                    );
+                }
+            });
         }
         "solve_stereo" => {
             // A side-by-side pair 10 cm apart with a small relative turn.
@@ -75,17 +83,19 @@ pub(crate) fn run_calibration_catalog_row(
                 calibration,
                 right_from_left,
             );
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    eidos_calibration::stereo_rectify(
-                        &model,
-                        (size.width, size.height),
-                        eidos_calibration::StereoRectifyConfig::default(),
-                    )
-                    .map(|r| r.p2.m[0][3].to_bits())
-                    .unwrap_or(0),
-                );
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        eidos_calibration::stereo_rectify(
+                            &model,
+                            (size.width, size.height),
+                            eidos_calibration::StereoRectifyConfig::default(),
+                        )
+                        .map(|r| r.p2.m[0][3].to_bits())
+                        .unwrap_or(0),
+                    );
+                }
+            });
         }
         _ => return missing_runner("calibration", row.operation),
     }

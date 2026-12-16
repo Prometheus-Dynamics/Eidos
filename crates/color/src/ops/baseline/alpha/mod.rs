@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 /// Whether `wide` unpremultiplies on the lanes: 0.6x of the scalar table on
 /// x86-64 rows.

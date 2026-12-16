@@ -177,30 +177,77 @@ mod tests {
 
     #[test]
     fn reciprocal_stretch_matches_the_table_for_every_range_value_and_tail() {
-        let mut derived = 0;
-        for range in 1..=255u8 {
-            let Some(reciprocal) = derive_exact_u8_stretch_reciprocal(range) else {
-                continue;
-            };
-            derived += 1;
-            for low in [0, (255 - range) / 2, 255 - range] {
-                let mut table = [0u8; 256];
-                build_stretch_table(low, low + range, &mut table);
-                for len in (0..70).chain([256, 300]) {
-                    let src: Vec<u8> = (0..len)
-                        .map(|i| (i * 37 + usize::from(range)) as u8)
-                        .collect();
-                    let mut row = src.clone();
-                    stretch_row_reciprocal_in_place(&mut row, low, range, reciprocal);
-                    let expected: Vec<u8> = src.iter().map(|&v| table[usize::from(v)]).collect();
-                    assert_eq!(row, expected, "range {range} low {low} len {len}");
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let mut derived = 0;
+                for range in 1..=255u8 {
+                    let Some(reciprocal) = derive_exact_u8_stretch_reciprocal(range) else {
+                        continue;
+                    };
+                    derived += 1;
+                    for low in [0, (255 - range) / 2, 255 - range] {
+                        let mut table = [0u8; 256];
+                        build_stretch_table(low, low + range, &mut table);
+                        for len in (0..70).chain([256, 300]) {
+                            let src: Vec<u8> = (0..len)
+                                .map(|i| (i * 37 + usize::from(range)) as u8)
+                                .collect();
+                            let mut row = src.clone();
+                            stretch_row_reciprocal_in_place(&mut row, low, range, reciprocal);
+                            let expected: Vec<u8> =
+                                src.iter().map(|&v| table[usize::from(v)]).collect();
+                            assert_eq!(row, expected, "range {range} low {low} len {len}");
+                        }
+                        let mut every: Vec<u8> = (0..=255).collect();
+                        stretch_row_reciprocal_in_place(&mut every, low, range, reciprocal);
+                        assert_eq!(every, table, "range {range} low {low}");
+                    }
                 }
-                let mut every: Vec<u8> = (0..=255).collect();
-                stretch_row_reciprocal_in_place(&mut every, low, range, reciprocal);
-                assert_eq!(every, table, "range {range} low {low}");
-            }
-        }
-        // All but five ranges have the reciprocal form.
-        assert_eq!(derived, 250);
+                // All but five ranges have the reciprocal form.
+                assert_eq!(derived, 250);
+            },
+        );
     }
 }

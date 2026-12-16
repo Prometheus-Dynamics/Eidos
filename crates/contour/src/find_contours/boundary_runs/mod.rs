@@ -46,10 +46,14 @@ pub(crate) fn push_scanline_run_boundary_points(
         return;
     }
 
-    let top = mask_rows[y - 1];
-    let bottom = mask_rows[y + 1];
-    for x in left + 1..right {
-        if top[x] == 0 || bottom[x] == 0 {
+    // The run's interior in the rows above and below, sliced once.
+    let interior = left + 1..right;
+    let (top, bottom) = (
+        &mask_rows[y - 1][interior.clone()],
+        &mask_rows[y + 1][interior.clone()],
+    );
+    for (x, (&top, &bottom)) in interior.zip(top.iter().zip(bottom)) {
+        if top == 0 || bottom == 0 {
             points.push(PointI {
                 x: (x as i32).saturating_add(roi_offset.x),
                 y: (y as i32).saturating_add(roi_offset.y),
@@ -121,6 +125,53 @@ pub(crate) fn push_frame_boundary_points(
             y: (y as i32).saturating_add(roi_offset.y),
         });
     }
+}
+
+/// A full frame's border as a tracer follows it: [`push_frame_boundary_points`],
+/// a one-row or one-column frame walked there and back when
+/// `there_and_back` (the CCOMP tracers), and only the turns when
+/// `chain_approx_simple`.
+pub(crate) fn push_traced_frame_points(
+    points: &mut Vec<PointI>,
+    roi_offset: PointI,
+    width: usize,
+    height: usize,
+    there_and_back: bool,
+    chain_approx_simple: bool,
+) {
+    let first = points.len();
+    push_frame_boundary_points(points, roi_offset, width, height);
+    if there_and_back && (width == 1) != (height == 1) {
+        for index in (first + 1..points.len() - 1).rev() {
+            points.push(points[index]);
+        }
+    }
+    if chain_approx_simple {
+        keep_chain_turns(points, first);
+    }
+}
+
+/// ChainApproxSimple over a traced chain, the tracers' rule: a point that
+/// continues the last emitted point's step replaces it.
+fn keep_chain_turns(points: &mut Vec<PointI>, first: usize) {
+    let mut kept = first;
+    let mut emitted = None;
+    let mut previous = None;
+    for index in first..points.len() {
+        let point = points[index];
+        let step = previous.map(|p: PointI| ((point.x - p.x).signum(), (point.y - p.y).signum()));
+        previous = Some(point);
+        if kept >= first + 2 && step.is_some() && emitted == step {
+            points[kept - 1] = point;
+            continue;
+        }
+        if kept > first {
+            emitted = step;
+        }
+        points[kept] = point;
+        kept += 1;
+    }
+    points.truncate(kept);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

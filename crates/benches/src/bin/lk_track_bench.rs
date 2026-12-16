@@ -37,7 +37,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_features::{GoodFeatures, GoodFeaturesConfig, KeyPoint};
 use eidos_motion::{
     FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade,
@@ -133,27 +136,35 @@ fn read_pair(args: &Args) -> BenchResult<(Vec<u8>, Vec<u8>)> {
 
 /// A grey frame lease over `pixels`, built as the live mapper builds its
 /// frames.
-fn lease(args: &Args, pool: &BufferPool, pixels: &[u8], frame: u64) -> BenchResult<FrameLease> {
+fn lease(args: &Args, pool: &FramePool, pixels: &[u8], frame: u64) -> BenchResult<FrameLease> {
     let size = args.width * args.height;
-    let mut buffer = pool.lease();
-    buffer.resize(size);
-    buffer.as_mut_slice().copy_from_slice(pixels);
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    Ok(
-        FrameLease::single_plane(FrameMeta::new(format, frame), buffer, size, args.width)
-            .with_box_pyramid(1, 1)?,
-    )
+    let layouts = packed_layouts(
+        FourCc::GREY,
+        args.width as u32,
+        args.height as u32,
+        None,
+        None,
+    )?;
+    let mut lease = pool.acquire(FrameEntry::new(frame, frame, format, layouts))?;
+    {
+        let mut planes = lease.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..size].copy_from_slice(&pixels[..size]);
+    }
+    Ok(lease)
 }
 
 fn main() -> BenchResult<()> {
     let args = parse_args()?;
     let size = args.width * args.height;
     let (prev_pixels, current_pixels) = read_pair(&args)?;
-    let pool = BufferPool::with_limits(6, size, 6);
+    let pool: FramePool<()> = FramePool::host(6, BufferSize::new(size.max(1), 0))?;
     let prev = lease(&args, &pool, &prev_pixels, args.frame as u64)?;
     let current = lease(&args, &pool, &current_pixels, args.frame as u64 + 1)?;
 
@@ -197,8 +208,8 @@ fn main() -> BenchResult<()> {
             (&prev, &current)
         };
         let frames = SparseLucasKanadeArgs {
-            prev: from,
-            current: to,
+            prev: from.into(),
+            current: to.into(),
             points: &points,
         };
         let result = if args.chain {
@@ -222,16 +233,16 @@ fn main() -> BenchResult<()> {
         let (mut want_fwd, mut want_bwd) = (Vec::new(), Vec::new());
         plain.track_into(
             SparseLucasKanadeArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 points: &points,
             },
             &mut want_fwd,
         )?;
         plain.track_into(
             SparseLucasKanadeArgs {
-                prev: &current,
-                current: &prev,
+                prev: (&current).into(),
+                current: (&prev).into(),
                 points: &points,
             },
             &mut want_bwd,
@@ -263,7 +274,7 @@ fn main() -> BenchResult<()> {
     times_ms.sort_by(f64::total_cmp);
     let min = times_ms[0];
     let median = times_ms[times_ms.len() / 2];
-    let p99 = times_ms[(times_ms.len() * 99 / 100).min(times_ms.len() - 1)];
+    let p99 = times_ms[((times_ms.len() - 1) as f64 * 0.99).round() as usize];
     let mean = times_ms.iter().sum::<f64>() / times_ms.len() as f64;
 
     let tracked = out

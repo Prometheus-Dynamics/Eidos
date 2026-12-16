@@ -95,24 +95,62 @@ mod tests {
         if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
             return;
         }
-        for width in [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
-            let dst_start = 1;
-            let base_x = 4;
-            let wx = 0.375f32;
-            let wy = 0.625f32;
-            let row0 = row(width + dst_start + base_x as usize + 32, 11);
-            let row1 = row(width + dst_start + base_x as usize + 32, 13);
-            let mut actual = vec![0x7f; width];
-            let mut expected = actual.clone();
-            let written =
-                fill_linear_fixed_luma_row(&row0, &row1, &mut actual, dst_start, base_x, wx, wy);
-            for (x, expected_pixel) in expected.iter_mut().enumerate().take(written) {
-                let sx = dst_start + x + base_x as usize;
-                let top = f32::from(row0[sx]) * (1.0 - wx) + f32::from(row0[sx + 1]) * wx;
-                let bottom = f32::from(row1[sx]) * (1.0 - wx) + f32::from(row1[sx + 1]) * wx;
-                *expected_pixel = (top * (1.0 - wy) + bottom * wy + 0.5) as u8;
-            }
-            assert_eq!(actual, expected, "width {width}");
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in [0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
+                    let dst_start = 1;
+                    let base_x = 4;
+                    let wx = 0.375f32;
+                    let wy = 0.625f32;
+                    let row0 = row(width + dst_start + base_x as usize + 32, 11);
+                    let row1 = row(width + dst_start + base_x as usize + 32, 13);
+                    let mut actual = vec![0x7f; width];
+                    let mut expected = actual.clone();
+                    let written = fill_linear_fixed_luma_row(
+                        &row0,
+                        &row1,
+                        &mut actual,
+                        dst_start,
+                        base_x,
+                        wx,
+                        wy,
+                    );
+                    for (x, expected_pixel) in expected.iter_mut().enumerate().take(written) {
+                        let sx = dst_start + x + base_x as usize;
+                        let top = f32::from(row0[sx]) * (1.0 - wx) + f32::from(row0[sx + 1]) * wx;
+                        let bottom =
+                            f32::from(row1[sx]) * (1.0 - wx) + f32::from(row1[sx + 1]) * wx;
+                        *expected_pixel = (top * (1.0 - wy) + bottom * wy + 0.5) as u8;
+                    }
+                    assert_eq!(actual, expected, "width {width}");
+                }
+            },
+        );
     }
 }

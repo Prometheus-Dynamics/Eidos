@@ -97,18 +97,18 @@ fn gradient_output(
     luma_scratch: &mut Vec<u8>,
     derived_luma: &mut DerivedLumaPlane,
 ) -> EidosResult<(CvPathKind, CvBackendKind, ExecutionSummary)> {
-    validate_same_dimensions(args.src, args.magnitude.as_frame())?;
+    validate_same_dimensions_ref(args.src, args.magnitude.as_frame())?;
     validate_edge_dst(args.magnitude)?;
-    validate_no_alias_if_required(args.src, args.magnitude.as_frame())?;
+    validate_no_alias_if_required_ref(args.src, args.magnitude.as_frame())?;
     validate_writable(args.magnitude.as_frame_mut())?;
     if let Some(orientation) = args.orientation.as_ref() {
-        validate_same_dimensions(args.src, orientation.as_frame())?;
+        validate_same_dimensions_ref(args.src, orientation.as_frame())?;
         validate_luma_dst(orientation)?;
-        validate_no_alias_if_required(args.src, orientation.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, orientation.as_frame())?;
         validate_no_alias_if_required(args.magnitude.as_frame(), orientation.as_frame())?;
     }
 
-    let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+    let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
     let src_rows = src.rows()?;
     let path = luma_source_path(src_rows.kind());
     let mut executor = ExecutionSummary::serial();
@@ -122,12 +122,12 @@ fn gradient_output(
                 // rows run in parallel. Not gated: with the decode the CM5
                 // ran 1080p packed and YUYV gradients 2x faster than serial.
                 executor = derived_luma.decode(
-                    src_rows,
+                    &src_rows,
                     eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
                 )?;
                 let src_rows = derived_luma.rows_or(src_rows)?;
                 match gradient_output_direct_native_rows_parallel(
-                    src_rows,
+                    &src_rows,
                     plan,
                     args.magnitude,
                     orientation,
@@ -138,7 +138,7 @@ fn gradient_output(
                     }
                     None => gradient_output_rows_clamp_direct(
                         config,
-                        src_rows,
+                        &src_rows,
                         args.magnitude,
                         orientation,
                         luma_scratch,
@@ -163,7 +163,7 @@ fn gradient_output(
                 }
                 gradient_output_rows(
                     config,
-                    src_rows,
+                    &src_rows,
                     &mut magnitude_rows,
                     Some(&mut orientation_rows),
                     orientation_values,
@@ -182,7 +182,7 @@ fn gradient_output(
             }
             gradient_output_rows(
                 config,
-                src_rows,
+                &src_rows,
                 &mut magnitude_rows,
                 None,
                 orientation_values,

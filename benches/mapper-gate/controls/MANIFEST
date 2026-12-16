@@ -1,0 +1,3 @@
+# Positive controls for the mapper gate: builds the gate must REJECT. Fixed 2026-11-30.
+base f8f05879
+ebedf4846fd7fb6708b466aac071bc2e992ac81be82641b2a8fdc41af4e66b56  C1-drop-every-other-sighting.patch

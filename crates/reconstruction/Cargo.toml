@@ -4,17 +4,31 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Dense reconstruction for Eidos: TSDF fusion with voxel hashing, marching cubes, raycasting and mesh export."
 
 [dependencies]
 eidos-calibration.workspace = true
 eidos-core.workspace = true
+eidos-frame = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 
 [features]
 default = ["std"]
-std = ["eidos-calibration/std", "eidos-core/std"]
+std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame?/std"]
+rayon = ["std", "dep:rayon"]
+# The voxel projection's vector kernel (eidos-frame's lanes): `simd` takes
+# the portable backend, `x86` and `neon` the architecture ones.
+simd = ["dep:eidos-frame", "eidos-frame/simd"]
+x86 = ["dep:eidos-frame", "eidos-frame/x86"]
+neon = ["dep:eidos-frame", "eidos-frame/neon", "eidos-calibration/neon"]
+rvv = ["simd", "dep:eidos-frame", "eidos-frame/rvv"]
+backend-test-override = ["eidos-frame?/backend-test-override"]
 
 [lints.rust]
 # `deny`, not the workspace's `forbid`: the allocation-counting test installs

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use eidos::{MaskFrame, mask};
+use eidos::{MaskFrame, core::FrameLeaseCompat as _, mask};
 use eidos_examples::{output_path, save_mask_png};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut threshold = mask::ThresholdLuma::new(mask::ThresholdConfig { level: 2 });
     let start = Instant::now();
     threshold.apply(mask::ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })?;
     let operation_ms = start.elapsed().as_secs_f64() * 1_000.0;

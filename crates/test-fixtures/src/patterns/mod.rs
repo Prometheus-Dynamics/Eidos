@@ -14,12 +14,14 @@ pub(crate) fn fill_first_plane(
     row_bytes: usize,
     pattern: FixturePattern,
 ) {
-    let mut planes = frame.planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let Some(mut planes) = frame.write() else {
         return;
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let Some(plane) = planes.plane(0) else {
+        return;
+    };
+    let stride = plane.stride;
+    let data = plane.data;
     for y in 0..size.height as usize {
         let row_start = y * stride;
         let visible_end = row_start.saturating_add(row_bytes).min(data.len());
@@ -28,6 +30,19 @@ pub(crate) fn fill_first_plane(
         for byte in &mut data[visible_end..padding_end] {
             *byte = 0xA5;
         }
+    }
+}
+
+/// Fills the first plane's bytes from `start` on (past its `stride *
+/// height` rows) with `value`.
+pub(crate) fn fill_after_rows(frame: &mut FrameLease, start: usize, value: u8) {
+    let Some(mut planes) = frame.write() else {
+        return;
+    };
+    if let Some(plane) = planes.plane(0)
+        && let Some(tail) = plane.data.get_mut(start..)
+    {
+        tail.fill(value);
     }
 }
 
@@ -61,6 +76,28 @@ fn fill_visible_row(
                 }
             }
         },
+        _ => fill_byte_row(row, pattern, y),
+    }
+}
+
+/// One row of an 8-bit-per-sample plane: `pattern_value` for each byte, with
+/// the patterns that do not depend on `x` (or only through a wrapping
+/// product) hoisted out of the per-byte match, so the row is a fill or a
+/// vectorisable loop. The bytes are the same.
+fn fill_byte_row(row: &mut [u8], pattern: FixturePattern, y: usize) {
+    match pattern {
+        FixturePattern::Zero => row.fill(0),
+        FixturePattern::Solid(value) => row.fill(value),
+        FixturePattern::SubpixelGradient {
+            origin,
+            x_step,
+            y_step,
+        } => {
+            let base = origin.wrapping_add((y as u8).wrapping_mul(y_step));
+            for (x, byte) in row.iter_mut().enumerate() {
+                *byte = base.wrapping_add((x as u8).wrapping_mul(x_step));
+            }
+        }
         _ => {
             for (x, byte) in row.iter_mut().enumerate() {
                 *byte = pattern_value(pattern, x, y);

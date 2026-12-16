@@ -13,8 +13,10 @@
 
 mod board;
 mod charuco;
+mod charuco_geometry;
 mod chessboard;
 mod image;
+pub mod targets;
 pub mod view;
 
 pub use board::{BoardError, CharucoBoard, CharucoLayout, ChessboardBoard};
@@ -22,7 +24,7 @@ pub use charuco::{
     CharucoCorner, CharucoDetection, CharucoDetector, CharucoDetectorConfig, CharucoMarker,
 };
 pub use chessboard::{ChessboardDetection, ChessboardDetector, ChessboardDetectorConfig};
-pub use image::LumaRef;
+pub use targets::{LayoutTag, TargetDetector, TargetSpec, sharpness};
 
 #[cfg(test)]
 mod tests;

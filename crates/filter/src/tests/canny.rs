@@ -208,7 +208,7 @@ fn canny_matches_opencv() {
         });
         canny
             .apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("canny");
@@ -258,7 +258,7 @@ fn canny_swaps_thresholds_and_reuses_scratch() {
     let mut canny = Canny::new(CannyConfig::new(40.0, 120.0));
     canny
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut ordered,
         })
         .expect("ordered");
@@ -266,14 +266,14 @@ fn canny_swaps_thresholds_and_reuses_scratch() {
     assert!(retained > 0);
     canny
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut ordered,
         })
         .expect("again");
     assert_eq!(canny.scratch_capacity_bytes(), retained);
     Canny::new(CannyConfig::new(120.0, 40.0))
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut swapped,
         })
         .expect("swapped");
@@ -288,7 +288,7 @@ fn canny_handles_tiny_and_flat_frames() {
         let mut dst = edge_dst(width, height, 1);
         Canny::new(CannyConfig::new(10.0, 30.0))
             .apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("tiny canny");
@@ -298,7 +298,7 @@ fn canny_handles_tiny_and_flat_frames() {
     let mut dst = edge_dst(40, 9, 0);
     Canny::new(CannyConfig::new(0.0, 0.0))
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("flat canny");
@@ -337,14 +337,14 @@ fn canny_reads_packed_colour_as_its_luma() {
     let mut canny = Canny::new(config);
     canny
         .apply(EdgeArgs {
-            src: &rgb,
+            src: (&rgb).into(),
             dst: &mut from_rgb,
         })
         .expect("rgb canny");
     assert_eq!(canny.metrics().selected_path, CvPathKind::DerivedLuma);
     Canny::new(config)
         .apply(EdgeArgs {
-            src: &grey,
+            src: (&grey).into(),
             dst: &mut from_grey,
         })
         .expect("grey canny");

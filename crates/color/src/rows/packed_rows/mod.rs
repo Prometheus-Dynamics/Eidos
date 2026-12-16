@@ -16,16 +16,20 @@ mod adjust_vector;
 mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
+mod hls_luv_vector;
 mod hsv_mask_vector;
 mod hsv_vector;
 mod lab_vector;
 mod opencv_space_rows;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod spaces_rvv;
 pub(crate) use opencv_space_rows::{
     hls_to_rgb_row, luv_to_rgb_row, rgb_to_hls_row, rgb_to_luv_row, rgb_to_xyz_row, xyz_to_rgb_row,
 };
 mod pixel_vector;
 mod stats_vector;
 mod vector_pixels;
+mod xyz_vector;
 mod ycbcr_vector;
 pub(crate) use channel_order::PackedChannelOrderPlan;
 use channel_order::{PackedColorConversionPlan, PackedConversionMode, rgba_offsets};
@@ -266,16 +270,28 @@ pub(crate) fn hsv_to_rgb_row(
     Ok(CvBackendKind::ScalarSpecialized)
 }
 
-/// Uses the vector kernel where the backend splits channels natively
+/// On RVV a strip-mined row loop (`spaces_rvv::affine3_row`). Otherwise
+/// uses the vector kernel where the backend splits channels natively
 /// (AVX2, NEON) and on `wide` per [`wide_rgb_to_ycbcr`]; elsewhere the
 /// scalar rows measured faster.
 pub(crate) fn rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(result) = spaces_rvv::affine3_rows(
+        &spaces_rvv::RGB_TO_YCBCR,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return result;
+    }
     if !packed_lanes(wide_rgb_to_ycbcr(src_channels, dst_channels)) {
         return rgb_to_ycbcr_rows_scalar(src_channels, dst_channels, width, src, dst);
     }
@@ -293,7 +309,7 @@ fn rgb_to_ycbcr_rows_scalar(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     if let Some(backend) = transform_bpp4_rows_accelerated(
@@ -323,6 +339,17 @@ pub(crate) fn rgb_to_ycbcr_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(backend) = spaces_rvv::affine3_row(
+        &spaces_rvv::RGB_TO_YCBCR,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return Ok(backend);
+    }
     if packed_lanes(wide_rgb_to_ycbcr(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             ycbcr_vector::RgbToYcbcr,
@@ -351,7 +378,7 @@ fn transform_legacy_rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, rgb_to_ycbcr)
@@ -381,7 +408,7 @@ fn transform_centered_rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let mut result = Ok(());
@@ -489,9 +516,20 @@ pub(crate) fn ycbcr_to_rgb_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(result) = spaces_rvv::affine3_rows(
+        &spaces_rvv::YCBCR_TO_RGB,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return result;
+    }
     if !packed_lanes(wide_ycbcr_to_rgb(src_channels, dst_channels)) {
         return ycbcr_to_rgb_rows_scalar(src_channels, dst_channels, width, src, dst);
     }
@@ -509,7 +547,7 @@ fn ycbcr_to_rgb_rows_scalar(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     if let Some(backend) = transform_bpp4_rows_accelerated(
@@ -541,6 +579,17 @@ pub(crate) fn ycbcr_to_rgb_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(backend) = spaces_rvv::affine3_row(
+        &spaces_rvv::YCBCR_TO_RGB,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return Ok(backend);
+    }
     if packed_lanes(wide_ycbcr_to_rgb(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             ycbcr_vector::YcbcrToRgb,
@@ -579,7 +628,7 @@ fn transform_bpp4_rows_accelerated(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     transform: AcceleratedPackedRow,
 ) -> Option<CvBackendKind> {
@@ -617,7 +666,7 @@ fn transform_bpp4_rows_accelerated(
 fn transform_packed_rgb_bpp4_cross_layout_rows<F>(
     src_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>
@@ -704,10 +753,16 @@ fn packed_rgb_bpp4_layout_row<
 /// Whether the Lab kernels run on lanes: on AVX2 only, whose native
 /// 32-bit gather feeds them. Elsewhere the gathers are per-lane loops and
 /// the lanes lost to the scalar tables (Myra cells against the scalar rows,
-/// x86-64): 0.22x on the portable arrays, 0.69x on `wide`. NEON has no
-/// gather either and keeps the scalar tables untimed.
+/// x86-64): 0.22x on the portable arrays, 0.69x on `wide`. NEON's gathers
+/// are lane by lane; it runs the lanes for the rest of the arithmetic
+/// (written, untested on board).
 pub(crate) fn lab_lanes() -> bool {
-    lane_backend() == CvBackendKind::X86Avx2
+    // RVV gathers natively (`vluxei32`, `vluxei8`), as AVX2 does.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if lane_backend() == CvBackendKind::Rvv {
+        return true;
+    }
+    matches!(lane_backend(), CvBackendKind::X86Avx2 | CvBackendKind::Neon)
 }
 
 /// RGB to encoded Lab for one row.
@@ -867,7 +922,7 @@ fn transform_packed_rgb_rows<F>(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>
@@ -921,7 +976,7 @@ where
 fn transform_packed_rgb_rows_alpha_change<F>(
     src_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>
@@ -1018,7 +1073,7 @@ where
 fn transform_packed_rgb_rows_same_layout<F>(
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>

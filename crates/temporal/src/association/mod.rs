@@ -20,6 +20,8 @@
 
 use crate::TrackLifecycle;
 use crate::kalman::{ConstantVelocityBox, ConstantVelocityConfig, ConstantVelocityPoint};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// A 2D point measurement.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

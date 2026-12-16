@@ -15,8 +15,32 @@ use crate::interp_weights::{MAX_TAPS, SeparableKernel};
 use eidos_core::prelude::*;
 
 /// One output pixel: the first `bpp` bytes of the result.
+#[inline]
 pub(crate) fn sample_kernel(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
+    width: usize,
+    height: usize,
+    bpp: usize,
+    border: BorderMode,
+    point: PointF,
+    kernel: SeparableKernel,
+) -> EidosResult<[u8; 4]> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(sample) =
+        crate::kernel_neon::sample_interior(rows, width, height, bpp, point, kernel)?
+    {
+        return Ok(sample);
+    }
+    sample_kernel_scalar(rows, width, height, bpp, border, point, kernel)
+}
+
+/// [`sample_kernel`] on the portable path: the only path for a pixel whose
+/// taps leave the source, and the reference for the lane kernels.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
+pub(crate) fn sample_kernel_scalar(
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -45,16 +69,16 @@ pub(crate) fn sample_kernel(
         if inside {
             let row = rows
                 .row(y as usize)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "warp source row is outside frame data",
                 })?
                 .data();
             let start = x_first as usize * bpp;
-            let pixels =
-                row.get(start..start + taps * bpp)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "warp source pixel is outside row data",
-                    })?;
+            let pixels = row.get(start..start + taps * bpp).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "warp source pixel is outside row data",
+                }
+            })?;
             for (pixel, weight) in pixels.chunks_exact(bpp).zip(wx) {
                 for (sum, &value) in horizontal.iter_mut().zip(pixel) {
                     *sum = f32::from(value).mul_add(weight, *sum);
@@ -81,9 +105,14 @@ pub(crate) fn sample_kernel(
 }
 
 /// Writes `[x_start, x_end) x [y_start, y_end)` of `dst` from `map`.
+///
+/// Not inlined: the caller holds the source's read bracket, whose guard is
+/// dropped on every return; out of line, the per-pixel loops hold only the
+/// rows' `Copy` view.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_kernel_remap_rows<F>(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -103,6 +132,29 @@ where
     let rows =
         crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
             if dy < y_start || dy >= y_end {
+                return Ok(());
+            }
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::warp::rvv::kernel_row(
+                src_rows,
+                (src_width, src_height, bpp),
+                border,
+                map,
+                (dy, x_start, x_end),
+                kernel,
+                dst_row,
+            )? {
+                return Ok(());
+            }
+            if super::kernel_lanes::kernel_row_lanes(
+                src_rows,
+                (src_width, src_height, bpp),
+                border,
+                map,
+                (dy, x_start, x_end),
+                kernel,
+                dst_row,
+            )? {
                 return Ok(());
             }
             for dx in x_start..x_end {

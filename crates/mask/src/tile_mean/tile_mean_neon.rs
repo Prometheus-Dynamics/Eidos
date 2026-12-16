@@ -3,12 +3,17 @@
 
 use super::compute_tile_mean_backgrounds;
 use crate::EidosResult;
-use core::arch::aarch64::{
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+use eidos_core::FrameLeaseCompat as _;
+use eidos_core::{EidosError, MaskFrame};
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon as neon_arch;
+use neon_arch::{
     vaddlv_u16, vaddlvq_u16, vcleq_u8, vdup_n_u8, vdup_n_u16, vdupq_n_u8, vdupq_n_u16, vld1_u8,
     vld1q_u8, vmax_u8, vmaxq_u8, vmaxv_u8, vmaxvq_u8, vmin_u8, vminq_u8, vminv_u8, vminvq_u8,
     vpadal_u8, vpadalq_u8, vst1q_u8,
 };
-use eidos_core::{EidosError, MaskFrame};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn threshold_tile_mean_to_mask(
@@ -120,14 +125,16 @@ unsafe fn threshold_tile_mean_to_mask_neon(
     }
     compute_tile_mean_backgrounds(width, height, tile, radius, tile_means, tile_backgrounds);
 
-    let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "destination mask has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = dst.as_frame().mutability();
+    let mut write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "destination mask has no writable plane",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     for ty in 0..tile_height {
         let y0 = ty * tile;
         let y1 = y0.saturating_add(tile).min(height);

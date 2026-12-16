@@ -32,13 +32,19 @@ impl ConnectedComponents {
         #[cfg(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         ))]
         let (next_run, scan_backend) = x86::best_next_foreground_run();
         #[cfg(not(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         )))]
         let scan_backend = next_foreground_run_backend();
         self.scan_backend = scan_backend;
@@ -302,13 +308,19 @@ impl ConnectedComponents {
         #[cfg(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         ))]
         let (next_run, scan_backend) = x86::best_next_foreground_run();
         #[cfg(not(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         )))]
         let scan_backend = next_foreground_run_backend();
         self.scan_backend = scan_backend;
@@ -331,9 +343,23 @@ impl ConnectedComponents {
                 x = end_exclusive;
                 let end_x = end_exclusive - 1;
                 if next_label > u16::MAX as u32 {
-                    return self.apply_run_length_rows_with_label_policy(
+                    // Past 16-bit labels: the 32-bit route, then the filter,
+                    // the kept components numbered from 1 as below.
+                    self.apply_run_length_rows_with_label_policy(
                         mask_rows, width, height, x_offset, y_offset, false,
-                    );
+                    )?;
+                    if let Some(filter) = filter {
+                        let mut label = 0u32;
+                        self.components.items.retain_mut(|component| {
+                            let kept = component_matches_filter(*component, filter);
+                            if kept {
+                                label += 1;
+                                component.label = label;
+                            }
+                            kept
+                        });
+                    }
+                    return Ok(&self.components);
                 }
                 let mut run = CompactComponentRun {
                     start_x: start_x as u16,
@@ -513,6 +539,9 @@ impl ConnectedComponents {
         Ok(())
     }
 
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub(in crate::components) fn finalize_run_components(
         &mut self,
         width: usize,
@@ -548,7 +577,7 @@ impl ConnectedComponents {
                 .components
                 .items
                 .get_mut(final_label.saturating_sub(1) as usize)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "component RLE label index is outside component table",
                 })?;
             let run_area = (run.end_x as u32)
@@ -634,6 +663,36 @@ impl ConnectedComponents {
         self.parent_labels.push(0);
         let mut next_label = 1u32;
         let scan_start = Instant::now();
+        // The x86 and AArch64 NEON run finders (the plain foreground run from
+        // `x`, as the RVV lanes below), picked once.
+        #[cfg(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
+        ))]
+        let (next_run, scan_backend) = x86::best_next_foreground_run();
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let (next_run, scan_backend) = (
+            super::neon::next_foreground_run as fn(&[u8], usize, usize) -> Option<(usize, usize)>,
+            eidos_frame::NEON_BACKEND,
+        );
+        #[cfg(any(
+            all(
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64"),
+                not(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                ))
+            ),
+            all(feature = "neon", target_arch = "aarch64")
+        ))]
+        {
+            self.scan_backend = scan_backend;
+        }
 
         for y in 0..height {
             let row = mask_rows.row(y, "component block-RLE scan row is outside frame data")?;
@@ -641,19 +700,52 @@ impl ConnectedComponents {
             let mut x = 0usize;
             let mut previous_index = 0usize;
             while x < width {
-                while x < width && block_pair_is_background(row, x, width) {
-                    x = x.saturating_add(2);
-                }
-                if x >= width {
-                    break;
-                }
-                let mut start_x = x;
-                if row[start_x] == 0 && start_x + 1 < width && row[start_x + 1] != 0 {
-                    start_x += 1;
-                }
-                x = start_x;
-                while x < width && row[x] != 0 {
-                    x += 1;
+                // The pair skip stops on the even step before the first set
+                // byte and `start_x` lands on it, so the run is the plain
+                // foreground run from `x`.
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                let lanes = super::rvv::pick()
+                    .map(|scan| super::rvv::next_foreground_run(scan, row, x, width));
+                #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+                let lanes: Option<Option<(usize, usize)>> = None;
+                #[cfg(any(
+                    all(
+                        feature = "x86",
+                        any(target_arch = "x86", target_arch = "x86_64"),
+                        not(all(
+                            feature = "neon",
+                            any(
+                                target_arch = "aarch64",
+                                all(target_arch = "arm", target_os = "linux")
+                            )
+                        ))
+                    ),
+                    all(feature = "neon", target_arch = "aarch64")
+                ))]
+                let lanes = lanes.or(Some(next_run(row, x, width)));
+                let start_x;
+                if let Some(run) = lanes {
+                    let Some((start, end)) = run else {
+                        break;
+                    };
+                    start_x = start;
+                    x = end;
+                } else {
+                    while x < width && block_pair_is_background(row, x, width) {
+                        x = x.saturating_add(2);
+                    }
+                    if x >= width {
+                        break;
+                    }
+                    let mut start = x;
+                    if row[start] == 0 && start + 1 < width && row[start + 1] != 0 {
+                        start += 1;
+                    }
+                    x = start;
+                    while x < width && row[x] != 0 {
+                        x += 1;
+                    }
+                    start_x = start;
                 }
                 let end_x = x - 1;
                 let label = next_label;

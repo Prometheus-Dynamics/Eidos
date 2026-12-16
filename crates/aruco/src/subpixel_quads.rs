@@ -10,6 +10,8 @@
 //! corners about 1.5 px off, enough to sample bit cells of their neighbours.
 
 use crate::{ArucoQuads, PointF, RefinedCorners, RefinedQuad};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Outline offset [`rescale_quads_subpixel`] callers use by default: each
 /// side of the quad is moved this far outward, in pixels of the level the
@@ -60,6 +62,36 @@ pub fn rescale_quads_subpixel(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn inv4_fallback(v: [f32; 4]) -> [f32; 4] {
+    [1.0 / v[0], 1.0 / v[1], 1.0 / v[2], 1.0 / v[3]]
+}
+
+#[cold]
+#[inline(never)]
+fn offset_outline_corners_fallback(
+    corners: [PointF; 4],
+    lines: [(PointF, PointF); 4],
+    crosses: [f32; 4],
+    valid: [bool; 4],
+) -> [PointF; 4] {
+    let mut grown = corners;
+    for i in 0..4 {
+        if !valid[i] {
+            continue;
+        }
+        let (p, d) = lines[(i + 3) & 3];
+        let (q, e) = lines[i];
+        let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / crosses[i];
+        grown[i] = PointF {
+            x: d.x * t + p.x,
+            y: d.y * t + p.y,
+        };
+    }
+    grown
+}
+
 /// `corners` with every side moved `offset` outward (away from the inside
 /// of the quad, whichever its winding).
 pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
@@ -75,39 +107,90 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
     // In image coordinates (y down) a positive area is clockwise on screen,
     // and the outward normal of a side along `(dx, dy)` is `(dy, -dx)`.
     let sign = if twice_area >= 0.0 { offset } else { -offset };
-    let mut lines = [(PointF::default(), PointF::default()); 4];
-    for (i, line) in lines.iter_mut().enumerate() {
-        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    let mut diffs = [(0.0f32, 0.0f32); 4];
+    let mut lengths = [0.0f32; 4];
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) & 3]);
         let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let length = dx.hypot(dy);
+        let length = (dx * dx + dy * dy).sqrt();
         if length.is_nan() || length <= 0.01 {
             return corners;
         }
+        diffs[i] = (dx, dy);
+        lengths[i] = length;
+    }
+    // Batch all 4 side reciprocals with Montgomery's trick (1 division instead of 4).
+    let inv_lengths = {
+        let p01 = lengths[0] * lengths[1];
+        let p23 = lengths[2] * lengths[3];
+        let prod = p01 * p23;
+        if prod.is_finite() && prod > 1e-24 {
+            let inv_all = 1.0 / prod;
+            let inv01 = inv_all * p23;
+            let inv23 = inv_all * p01;
+            [
+                inv01 * lengths[1],
+                inv01 * lengths[0],
+                inv23 * lengths[3],
+                inv23 * lengths[2],
+            ]
+        } else {
+            inv4_fallback(lengths)
+        }
+    };
+    let mut lines = [(PointF::default(), PointF::default()); 4];
+    for i in 0..4 {
+        let a = corners[i];
+        let (dx, dy) = diffs[i];
+        let inv_length = inv_lengths[i];
         let dir = PointF {
-            x: dx / length,
-            y: dy / length,
+            x: dx * inv_length,
+            y: dy * inv_length,
         };
-        *line = (
+        lines[i] = (
             PointF {
-                x: dir.y.mul_add(sign, a.x),
-                y: (-dir.x).mul_add(sign, a.y),
+                x: dir.y * sign + a.x,
+                y: (-dir.x) * sign + a.y,
             },
             dir,
         );
     }
-    let mut grown = corners;
-    for (i, corner) in grown.iter_mut().enumerate() {
-        let (p, d) = lines[(i + 3) % 4];
-        let (q, e) = lines[i];
+    let mut crosses = [0.0f32; 4];
+    let mut valid = [false; 4];
+    for i in 0..4 {
+        let (_, d) = lines[(i + 3) & 3];
+        let (_, e) = lines[i];
         let cross = d.x * e.y - d.y * e.x;
-        if cross.abs() < 1e-4 {
-            continue;
-        }
-        let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
-        *corner = PointF {
-            x: d.x.mul_add(t, p.x),
-            y: d.y.mul_add(t, p.y),
-        };
+        crosses[i] = cross;
+        valid[i] = cross.abs() >= 1e-4;
     }
-    grown
+    if valid[0] && valid[1] && valid[2] && valid[3] {
+        // Common path: batch all 4 corner intersection reciprocals (1 division instead of 4).
+        let p01 = crosses[0] * crosses[1];
+        let p23 = crosses[2] * crosses[3];
+        let prod = p01 * p23;
+        if prod.is_finite() && prod.abs() > 1e-24 {
+            let inv_all = 1.0 / prod;
+            let inv01 = inv_all * p23;
+            let inv23 = inv_all * p01;
+            let inv_cross = [
+                inv01 * crosses[1],
+                inv01 * crosses[0],
+                inv23 * crosses[3],
+                inv23 * crosses[2],
+            ];
+            let mut grown = corners;
+            for i in 0..4 {
+                let (p, d) = lines[(i + 3) & 3];
+                let (q, e) = lines[i];
+                let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) * inv_cross[i];
+                grown[i] = PointF {
+                    x: d.x * t + p.x,
+                    y: d.y * t + p.y,
+                };
+            }
+            return grown;
+        }
+    }
+    offset_outline_corners_fallback(corners, lines, crosses, valid)
 }

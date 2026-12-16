@@ -258,13 +258,36 @@ mod tests {
 
     #[test]
     fn horizontal_rows_match_the_scalar_rows_at_every_width() {
-        horizontal_rows_match::<5>(
-            super::super::horizontal_gaussian_5tap_clamp_row,
-            horizontal_row5,
-        );
-        horizontal_rows_match::<7>(
-            super::super::horizontal_gaussian_7tap_clamp_row,
-            horizontal_row7,
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.filter.blur_gaussian", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                horizontal_rows_match::<5>(
+                    super::super::horizontal_gaussian_5tap_clamp_row,
+                    horizontal_row5,
+                );
+                horizontal_rows_match::<7>(
+                    super::super::horizontal_gaussian_7tap_clamp_row,
+                    horizontal_row7,
+                );
+            },
         );
     }
 
@@ -307,15 +330,38 @@ mod tests {
 
     #[test]
     fn vertical_rows_match_the_scalar_rows_for_every_width_and_extreme() {
-        vertical_rows_match::<5>(
-            super::super::gaussian_5tap_vertical_row,
-            vertical_row5,
-            4_080,
-        );
-        vertical_rows_match::<7>(
-            super::super::gaussian_7tap_vertical_row,
-            vertical_row7,
-            16_320,
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.filter.blur_gaussian", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                vertical_rows_match::<5>(
+                    super::super::gaussian_5tap_vertical_row,
+                    vertical_row5,
+                    4_080,
+                );
+                vertical_rows_match::<7>(
+                    super::super::gaussian_7tap_vertical_row,
+                    vertical_row7,
+                    16_320,
+                );
+            },
         );
     }
 

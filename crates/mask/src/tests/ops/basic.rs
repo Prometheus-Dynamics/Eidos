@@ -272,40 +272,64 @@ fn mask_combine_rejects_either_tight_source_aliasing_destination() {
         height: 2,
     };
     let resolution = eidos_core::Resolution::new(size.width, size.height).expect("resolution");
-    let format =
-        eidos_core::MediaFormat::new(FourCc::R8, resolution, eidos_core::ColorSpace::Unknown);
-    let layout = || {
-        vec![eidos_core::PlaneLayout {
-            offset: 0,
-            len: 16,
-            stride: 8,
-        }]
-        .into()
-    };
+    let format = eidos_core::MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
+    );
+    let layouts =
+        eidos_core::Layouts::new(&[eidos_core::PlaneLayout::new(0, 8, 16)]).expect("layouts");
 
     for alias_lhs in [true, false] {
-        let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-            eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
-        let aliased = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
-            eidos_core::FrameMeta::new(format, 0),
-            layout(),
-            backing.clone(),
-        ))
-        .expect("aliased source mask");
-        let mut dst = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
-            eidos_core::FrameMeta::new(format, 0),
-            layout(),
-            backing,
-        ))
+        let shared = std::sync::Arc::new(eidos_core::HostMemory::new(16));
+        let aliased_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+            eidos_core::BufferSize::new(16, 0),
+            [Box::new(GrayscaleArithmeticAliasBacking(shared.clone()))
+                as Box<dyn eidos_core::BufferMemory>],
+        )
+        .expect("aliased pool");
+        let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+            eidos_core::BufferSize::new(16, 0),
+            [Box::new(GrayscaleArithmeticAliasBacking(shared))
+                as Box<dyn eidos_core::BufferMemory>],
+        )
+        .expect("dst pool");
+        let mut aliased_frame = aliased_pool
+            .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+            .expect("aliased frame");
+        aliased_frame
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0x5a);
+        let aliased = MaskFrame::try_from_frame(aliased_frame).expect("aliased source mask");
+        let mut dst = MaskFrame::try_from_frame(
+            dst_pool
+                .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+                .expect("dst frame"),
+        )
         .expect("aliased destination mask");
-        let other_backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-            eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x33; 16]));
-        let other = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
-            eidos_core::FrameMeta::new(format, 0),
-            layout(),
-            other_backing,
-        ))
-        .expect("separate external source mask");
+        let other_shared = std::sync::Arc::new(eidos_core::HostMemory::new(16));
+        let other_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+            eidos_core::BufferSize::new(16, 0),
+            [Box::new(GrayscaleArithmeticAliasBacking(other_shared))
+                as Box<dyn eidos_core::BufferMemory>],
+        )
+        .expect("other pool");
+        let mut other_frame = other_pool
+            .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+            .expect("other frame");
+        other_frame
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0x33);
+        let other = MaskFrame::try_from_frame(other_frame).expect("separate external source mask");
         let (lhs, rhs) = if alias_lhs {
             (&aliased, &other)
         } else {
@@ -499,82 +523,86 @@ fn invert_copy_and_fill_preserve_padding_on_degenerate_rows() {
 
 #[test]
 fn mask_copy_fill_and_sparse_apply_support_roi_workflows() {
-    let src = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .pattern(FixturePattern::HorizontalGradient)
-    .build_mask()
-    .expect("src");
-    let mut dst = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .pattern(FixturePattern::Solid(0))
-    .stride_padding(3)
-    .build_mask()
-    .expect("dst");
-
-    MaskCopy::new()
-        .apply(MaskCopyArgs {
-            src: &src,
-            dst: &mut dst,
-            roi: Some(FrameRoi {
-                x: 1,
-                y: 1,
-                width: 3,
-                height: 1,
-            }),
+    crate::accel::conform_scalar(&["eidos.mask.copy", "eidos.mask.fill"], || {
+        let src = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
         })
-        .expect("copy roi");
-    let rows = dst.as_frame().visible_rows(0).expect("rows");
-    assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 2, 3, 0]);
-
-    MaskFill::new()
-        .apply(MaskFillArgs {
-            mask: &mut dst,
-            value: 255,
-            roi: Some(FrameRoi {
-                x: 2,
-                y: 0,
-                width: 2,
-                height: 2,
-            }),
+        .pattern(FixturePattern::HorizontalGradient)
+        .build_mask()
+        .expect("src");
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
         })
-        .expect("fill roi");
-    let rows = dst.as_frame().visible_rows(0).expect("rows");
-    assert_eq!(rows.row(0).unwrap().data(), &[0, 0, 255, 255, 0]);
-    assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 255, 255, 0]);
-    let plane = dst.as_frame().planes().pop().expect("dst plane");
-    for y in 0..3 {
-        let padding = &plane.data()[y * 8 + 5..y * 8 + 8];
-        assert_eq!(padding, &[0xA5, 0xA5, 0xA5]);
-    }
+        .pattern(FixturePattern::Solid(0))
+        .stride_padding(3)
+        .build_mask()
+        .expect("dst");
 
-    let mut applied = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .build_mask()
-    .expect("applied");
-    let changed = MaskSparseApply::new()
-        .apply(MaskSparseApplyArgs {
-            src: &dst,
-            dst: &mut applied,
-            value: 255,
+        MaskCopy::new()
+            .apply(MaskCopyArgs {
+                src: &src,
+                dst: &mut dst,
+                roi: Some(FrameRoi {
+                    x: 1,
+                    y: 1,
+                    width: 3,
+                    height: 1,
+                }),
+            })
+            .expect("copy roi");
+        {
+            let rows = dst.as_frame().visible_rows(0).expect("rows");
+            assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 2, 3, 0]);
+        }
+
+        MaskFill::new()
+            .apply(MaskFillArgs {
+                mask: &mut dst,
+                value: 255,
+                roi: Some(FrameRoi {
+                    x: 2,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                }),
+            })
+            .expect("fill roi");
+        let rows = dst.as_frame().visible_rows(0).expect("rows");
+        assert_eq!(rows.row(0).unwrap().data(), &[0, 0, 255, 255, 0]);
+        assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 255, 255, 0]);
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        for y in 0..3 {
+            let padding = &plane.data()[y * 8 + 5..y * 8 + 8];
+            assert_eq!(padding, &[0xA5, 0xA5, 0xA5]);
+        }
+
+        let mut applied = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
         })
-        .expect("sparse apply");
-    assert_eq!(changed, 5);
-    assert_eq!(
-        applied
-            .as_frame()
-            .visible_rows(0)
-            .unwrap()
-            .row(0)
-            .unwrap()
-            .data(),
-        &[0, 0, 255, 255, 0]
-    );
+        .build_mask()
+        .expect("applied");
+        let changed = MaskSparseApply::new()
+            .apply(MaskSparseApplyArgs {
+                src: &dst,
+                dst: &mut applied,
+                value: 255,
+            })
+            .expect("sparse apply");
+        assert_eq!(changed, 5);
+        assert_eq!(
+            applied
+                .as_frame()
+                .visible_rows(0)
+                .unwrap()
+                .row(0)
+                .unwrap()
+                .data(),
+            &[0, 0, 255, 255, 0]
+        );
+    });
 }
 
 #[test]
@@ -639,8 +667,8 @@ fn grayscale_arithmetic_writes_raw_and_thresholded_mask_outputs() {
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut raw,
     })
     .expect("raw abs diff");
@@ -650,8 +678,8 @@ fn grayscale_arithmetic_writes_raw_and_thresholded_mask_outputs() {
         threshold: Some(4),
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut thresholded,
     })
     .expect("thresholded add");
@@ -708,8 +736,8 @@ fn grayscale_arithmetic_metrics_report_pair_io_bytes() {
     .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect("grayscale arithmetic");
@@ -759,8 +787,8 @@ fn reported_backend_for_grayscale_arithmetic(
     let mut op = GrayscaleArithmetic::new(config).with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect("grayscale arithmetic");
@@ -940,11 +968,14 @@ fn grayscale_arithmetic_x86_metrics_match_dispatched_kernel_tiers() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn grayscale_arithmetic_neon_metrics_cover_accelerated_routes() {
-    let expected = if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        eidos_core::CvBackendKind::Neon
+    let expected = if eidos_frame::neon_ready() {
+        eidos_frame::NEON_BACKEND
     } else {
         eidos_core::CvBackendKind::ScalarSpecialized
     };
@@ -1049,8 +1080,8 @@ fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding()
 
     pool.install(|| {
         op.apply(GrayscaleArithmeticArgs {
-            lhs: &lhs,
-            rhs: &rhs,
+            lhs: (&lhs).into(),
+            rhs: (&rhs).into(),
             dst: &mut dst,
         })
     })
@@ -1065,7 +1096,7 @@ fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding()
         CvBackendKind::ScalarSpecialized
             | CvBackendKind::X86Sse2
             | CvBackendKind::X86Avx2
-            | CvBackendKind::Neon
+            | eidos_frame::NEON_BACKEND
             | CvBackendKind::PortableSimd
     ));
 }
@@ -1109,8 +1140,8 @@ fn grayscale_arithmetic_same_packed_absdiff_uses_luma_oracle() {
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect("packed absdiff");
@@ -1222,8 +1253,8 @@ fn grayscale_arithmetic_yuyv_and_packed_routes_match_luma_oracle_and_preserve_pa
                     threshold,
                 })
                 .apply(GrayscaleArithmeticArgs {
-                    lhs: &lhs,
-                    rhs: &rhs,
+                    lhs: (&lhs).into(),
+                    rhs: (&rhs).into(),
                     dst: &mut dst,
                 })
                 .expect("grayscale arithmetic");
@@ -1275,8 +1306,8 @@ fn grayscale_arithmetic_packed_absdiff_threshold_matches_ge_semantics() {
         threshold: Some(2),
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut ge_threshold,
     })
     .expect("GE packed abs diff");
@@ -1286,8 +1317,8 @@ fn grayscale_arithmetic_packed_absdiff_threshold_matches_ge_semantics() {
         threshold: Some(3),
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut gt_threshold,
     })
     .expect("GT packed abs diff");
@@ -1325,8 +1356,8 @@ fn grayscale_arithmetic_preserves_padding_on_one_column_frames() {
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: lhs.as_frame(),
-        rhs: rhs.as_frame(),
+        lhs: lhs.as_frame().into(),
+        rhs: rhs.as_frame().into(),
         dst: &mut dst,
     })
     .expect("one-column grayscale arithmetic");
@@ -1434,8 +1465,8 @@ fn grayscale_arithmetic_tight_native_planes_cover_all_ops_thresholds_and_mask_al
                     .with_metrics_level(CvMetricsLevel::Summary);
 
                     op.apply(GrayscaleArithmeticArgs {
-                        lhs: &lhs,
-                        rhs: &rhs,
+                        lhs: (&lhs).into(),
+                        rhs: (&rhs).into(),
                         dst: &mut dst,
                     })
                     .expect("tight grayscale arithmetic");
@@ -1511,8 +1542,8 @@ fn grayscale_arithmetic_strided_native_fallback_preserves_padding() {
 
             GrayscaleArithmetic::new(GrayscaleArithmeticConfig { op, threshold })
                 .apply(GrayscaleArithmeticArgs {
-                    lhs: &lhs,
-                    rhs: &rhs,
+                    lhs: (&lhs).into(),
+                    rhs: (&rhs).into(),
                     dst: &mut dst,
                 })
                 .expect("strided grayscale arithmetic");
@@ -1534,28 +1565,38 @@ fn grayscale_arithmetic_rejects_tight_source_destination_alias_before_dispatch()
         height: 2,
     };
     let resolution = eidos_core::Resolution::new(size.width, size.height).expect("resolution");
-    let format =
-        eidos_core::MediaFormat::new(FourCc::R8, resolution, eidos_core::ColorSpace::Unknown);
-    let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-        eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
-    let layout = || {
-        vec![eidos_core::PlaneLayout {
-            offset: 0,
-            len: 16,
-            stride: 8,
-        }]
-        .into()
-    };
-    let lhs = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        layout(),
-        backing.clone(),
+    let format = eidos_core::MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
     );
-    let dst_frame = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        layout(),
-        backing,
-    );
+    let layouts =
+        eidos_core::Layouts::new(&[eidos_core::PlaneLayout::new(0, 8, 16)]).expect("layouts");
+    let shared = std::sync::Arc::new(eidos_core::HostMemory::new(16));
+    let lhs_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(16, 0),
+        [Box::new(GrayscaleArithmeticAliasBacking(shared.clone()))
+            as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("lhs pool");
+    let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(16, 0),
+        [Box::new(GrayscaleArithmeticAliasBacking(shared)) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut lhs = lhs_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("lhs");
+    lhs.write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(0x5a);
+    let dst_frame = dst_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("dst");
     let mut dst = MaskFrame::try_from_frame(dst_frame).expect("destination mask");
     let rhs = FrameFixture::new(size).build().expect("rhs");
 
@@ -1564,8 +1605,8 @@ fn grayscale_arithmetic_rejects_tight_source_destination_alias_before_dispatch()
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect_err("aliased source and destination must be rejected");
@@ -1616,8 +1657,8 @@ fn grayscale_arithmetic_large_tight_native_plane_keeps_auto_rayon_route() {
 
     pool.install(|| {
         op.apply(GrayscaleArithmeticArgs {
-            lhs: &lhs,
-            rhs: &rhs,
+            lhs: (&lhs).into(),
+            rhs: (&rhs).into(),
             dst: &mut dst,
         })
     })
@@ -1684,15 +1725,91 @@ fn grayscale_arithmetic_oracle(
 }
 
 #[derive(Debug)]
-struct GrayscaleArithmeticAliasBacking(Vec<u8>);
+struct GrayscaleArithmeticAliasBacking(std::sync::Arc<eidos_core::HostMemory>);
 
-impl eidos_core::ExternalBacking for GrayscaleArithmeticAliasBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
+// SAFETY: delegates every `BufferMemory` invariant to the wrapped `HostMemory`
+// allocation, which remains valid and CPU-writable for the lifetime of this handle.
+#[allow(unsafe_code)]
+unsafe impl eidos_core::BufferMemory for GrayscaleArithmeticAliasBacking {
+    fn kind(&self) -> eidos_core::MemoryKind {
+        eidos_core::MemoryKind::Host
     }
 
-    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-        span(self.0.as_ptr() as usize, self.0.len());
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+        self.0.cpu_ptr()
+    }
+
+    fn cpu_writable(&self) -> bool {
         true
     }
+}
+
+/// Invert over widths that reach every register tail and past two
+/// registers, with and without stride padding: every byte is complemented
+/// (0 and 255 swap), and the padding is untouched.
+#[test]
+fn invert_rows_match_the_mask_rule_at_every_width_and_tail() {
+    crate::accel::conform_all(
+        &[
+            ("eidos.mask.invert", daedalus_accel::Backend::Neon32),
+            ("eidos.mask.invert", daedalus_accel::Backend::Rvv),
+            ("eidos.mask.invert", daedalus_accel::Backend::Neon64),
+            ("eidos.mask.invert", daedalus_accel::Backend::X86Avx2),
+            ("eidos.mask.invert", daedalus_accel::Backend::X86Sse2),
+        ],
+        || {
+            for width in (1u32..=70).chain([95, 96, 97, 127, 128, 129, 257, 1001]) {
+                for (height, padding) in [(1u32, 0usize), (3, 0), (2, 5)] {
+                    let size = FixtureSize { width, height };
+                    let mut mask = FrameFixture::new(size)
+                        .stride_padding(padding)
+                        .pattern(FixturePattern::DeterministicNoise {
+                            seed: 0x1a7e_0000 ^ width,
+                            low: 0,
+                            high: 3,
+                        })
+                        .build_mask()
+                        .expect("mask");
+                    let (w, h) = (width as usize, height as usize);
+                    let values = visible_mask_bytes(&mask, w, h);
+                    let expected: Vec<u8> = values.iter().map(|&value| !value).collect();
+                    InvertMask::new()
+                        .apply(InvertMaskArgs { mask: &mut mask })
+                        .expect("invert");
+                    assert_eq!(
+                        visible_mask_bytes(&mask, w, h),
+                        expected,
+                        "{width}x{height} padding {padding}"
+                    );
+                    if padding > 0 {
+                        assert_padding_bytes(mask.as_frame(), w, h, padding);
+                    }
+                }
+            }
+        },
+    );
+}
+
+/// Mask fills run eidos-frame's RVV fill rows where the core has V.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_mask_fill_runs_the_rvv_fill_rows() {
+    crate::accel::conform("eidos.mask.fill", daedalus_accel::Backend::Rvv, || {
+        mask_copy_fill_and_sparse_apply_support_roi_workflows();
+        for width in [1usize, 15, 16, 17, 33, 257, 1283] {
+            let mut row = vec![7u8; width + 3];
+            let backend = eidos_frame::fill_u8_row_with_backend(width, &mut row, 255);
+            assert_eq!(
+                backend == eidos_core::CvBackendKind::Rvv,
+                eidos_frame::rvv::available(),
+                "width {width}"
+            );
+            assert!(row[..width].iter().all(|&v| v == 255), "width {width}");
+            assert!(row[width..].iter().all(|&v| v == 7), "width {width}");
+        }
+    });
 }

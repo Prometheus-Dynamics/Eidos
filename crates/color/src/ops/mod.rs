@@ -24,9 +24,9 @@ use eidos_core::{
 };
 use eidos_frame::{
     BayerPattern, FrameFormatClass, FrameRoi, PackedChannels, mask_clear_rgb_packed_row,
-    read_rgba8, validate_host_readable_layout, validate_mask_dst, validate_no_alias_if_required,
-    validate_readable, validate_same_dimensions, validate_writable, visible_frame_bytes,
-    write_rgba8,
+    read_rgba8, validate_host_readable_layout_ref, validate_mask_dst,
+    validate_no_alias_if_required_ref, validate_readable_ref, validate_same_dimensions,
+    validate_same_dimensions_ref, validate_writable, visible_frame_bytes, write_rgba8,
 };
 
 const PACKED_COLOR_FORMATS: [(FourCc, u8); 6] = [
@@ -240,6 +240,9 @@ fn finish_color_row_operation(
     result.map(|_| ())
 }
 
+/// Below this many bytes of pixel work a row loop stays on the calling thread.
+pub(crate) const ROW_PARALLEL_MIN_BYTES: usize = 1_966_080;
+
 mod adjust;
 mod alpha;
 mod baseline;
@@ -251,6 +254,8 @@ mod mask;
 mod mask_applicator;
 mod merge_masks;
 mod policies;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv_counts;
 mod stats;
 mod to_luma;
 mod yuv;

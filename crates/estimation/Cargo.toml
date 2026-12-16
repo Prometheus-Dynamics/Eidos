@@ -4,19 +4,30 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Sparse nonlinear least squares, factor graphs, bundle adjustment and pose graphs for Eidos."
 
 [dependencies]
 eidos-calibration.workspace = true
 eidos-core.workspace = true
+eidos-frame = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 
 [features]
 default = ["std"]
 std = ["eidos-calibration/std", "eidos-core/std"]
 serde = ["std", "dep:serde", "eidos-calibration/serde"]
+# RVV 1.0 lanes for the solver's Schur complement (riscv64; scalar without V).
+neon = ["eidos-calibration/neon"]
+# Test lanes only: the EIDOS_ARMV7_NEON=0 override of the 32-bit ARM NEON
+# detection (see eidos-frame).
+backend-test-override = ["eidos-calibration/backend-test-override"]
+rvv = ["dep:eidos-frame", "eidos-frame/rvv", "eidos-calibration/rvv"]
 
 [lints.rust]
 # `deny`, not the workspace's `forbid`: the allocation-counting test installs

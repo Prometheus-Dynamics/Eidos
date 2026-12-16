@@ -103,11 +103,16 @@ fn box_blur_padded_borders_match_per_tap_route() {
                     &format!("box r{radius} {border:?}"),
                     size,
                     &src,
-                    |src, dst| BoxBlur::new(config).apply(FrameToFrameArgs { src, dst }),
+                    |src, dst| {
+                        BoxBlur::new(config).apply(FrameToFrameArgs {
+                            src: src.into(),
+                            dst,
+                        })
+                    },
                     |src, dst| {
                         blur_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             dst,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -136,11 +141,16 @@ fn gaussian_padded_borders_match_per_tap_route() {
                     &format!("gaussian r{radius} {border:?}"),
                     size,
                     &src,
-                    |src, dst| GaussianBlur::new(config).apply(FrameToFrameArgs { src, dst }),
+                    |src, dst| {
+                        GaussianBlur::new(config).apply(FrameToFrameArgs {
+                            src: src.into(),
+                            dst,
+                        })
+                    },
                     |src, dst| {
                         gaussian_blur_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             dst,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -150,6 +160,7 @@ fn gaussian_padded_borders_match_per_tap_route() {
                             &mut Vec::new(),
                             &mut Vec::new(),
                             &mut Vec::new(),
+                            &mut Default::default(),
                             &mut GaussianStageTimings::new(false),
                         )
                     },
@@ -183,12 +194,17 @@ fn local_padded_borders_match_per_tap_route() {
                         &format!("local r{radius} {mode:?} {border:?}"),
                         size,
                         &src,
-                        |src, dst| LocalFilter::new(config).apply(FrameToFrameArgs { src, dst }),
+                        |src, dst| {
+                            LocalFilter::new(config).apply(FrameToFrameArgs {
+                                src: src.into(),
+                                dst,
+                            })
+                        },
                         |src, dst| {
                             let mut rows = dst.visible_rows_mut(0)?;
                             local_filter_rows(
                                 config,
-                                oracle_rows(src)?,
+                                &oracle_rows(src)?,
                                 &mut rows,
                                 &mut Vec::new(),
                                 &mut Vec::new(),
@@ -212,12 +228,17 @@ fn median_padded_borders_match_per_tap_route() {
                     &format!("median r{radius} {border:?}"),
                     size,
                     &src,
-                    |src, dst| MedianBlur::new(config).apply(FrameToFrameArgs { src, dst }),
+                    |src, dst| {
+                        MedianBlur::new(config).apply(FrameToFrameArgs {
+                            src: src.into(),
+                            dst,
+                        })
+                    },
                     |src, dst| {
                         let mut rows = dst.visible_rows_mut(0)?;
                         median_blur_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             &mut rows,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -254,12 +275,17 @@ fn convolve_padded_borders_match_per_tap_route() {
                     &format!("convolve {side}x{side} {border:?}"),
                     size,
                     &src,
-                    |src, dst| ConvolveLuma::new(config).apply(FrameToFrameArgs { src, dst }),
+                    |src, dst| {
+                        ConvolveLuma::new(config).apply(FrameToFrameArgs {
+                            src: src.into(),
+                            dst,
+                        })
+                    },
                     |src, dst| {
                         let mut rows = dst.visible_rows_mut(0)?;
                         crate::convolution::convolve_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             &mut rows,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -292,12 +318,17 @@ fn convolve_f32_padded_borders_match_per_tap_route() {
                 &format!("convolve f32 3x3 {border:?}"),
                 size,
                 &src,
-                |src, dst| ConvolveLumaF32::new(plan).apply(FrameToFrameArgs { src, dst }),
+                |src, dst| {
+                    ConvolveLumaF32::new(plan).apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst,
+                    })
+                },
                 |src, dst| {
                     let mut rows = dst.visible_rows_mut(0)?;
                     crate::convolution::convolve_f32_rows(
                         oracle_plan.evaluator(),
-                        oracle_rows(src)?,
+                        &oracle_rows(src)?,
                         &mut rows,
                         &mut Vec::new(),
                         &mut Vec::new(),
@@ -317,7 +348,7 @@ fn skip_border_keeps_per_tap_error_on_frames_with_outside_taps() {
         border: BorderMode::Skip,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     });
     assert!(result.is_err());

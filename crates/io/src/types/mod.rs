@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use eidos_core::{CvOperationMetrics, EidosError, FrameLease, RasterRole};
+use eidos_core::{CvOperationMetrics, EidosError, FrameLease, FrameRef, RasterRole};
 use eidos_frame::FrameRoi;
 #[cfg(feature = "json")]
 use serde::{Deserialize, Serialize};
@@ -29,20 +29,20 @@ impl Default for DebugFrameRole {
 
 #[derive(Clone, Copy)]
 pub struct DumpRawPlanes<'a, P: AsRef<Path>> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub directory: P,
     pub include_padding: bool,
 }
 
 #[derive(Clone, Copy)]
 pub struct WriteDebugImage<'a, P: AsRef<Path>> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub path: P,
 }
 
 #[derive(Clone, Copy)]
 pub struct WriteDebugImageRoi<'a, P: AsRef<Path>> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub path: P,
     pub roi: FrameRoi,
 }
@@ -61,7 +61,7 @@ impl<P: AsRef<Path>> LoadDebugImage<P> {
 
 #[derive(Clone, Copy)]
 pub struct WriteDebugBundle<'a, P: AsRef<Path>> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub directory: P,
     pub role: RasterRole,
     pub include_padding: bool,
@@ -71,7 +71,7 @@ pub struct WriteDebugBundle<'a, P: AsRef<Path>> {
 impl<'a, P: AsRef<Path>> WriteDebugBundle<'a, P> {
     pub fn new(frame: &'a FrameLease, directory: P) -> Self {
         Self {
-            frame,
+            frame: frame.into(),
             directory,
             role: RasterRole::Frame,
             include_padding: false,
@@ -110,7 +110,7 @@ pub struct LoadRawFrameWithSidecar<P: AsRef<Path>, Q: AsRef<Path>> {
 
 #[derive(Clone, Copy)]
 pub struct WriteFixtureBundle<'a, P: AsRef<Path>> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub directory: P,
     pub include_padding: bool,
 }
@@ -118,7 +118,7 @@ pub struct WriteFixtureBundle<'a, P: AsRef<Path>> {
 impl<'a, P: AsRef<Path>> WriteFixtureBundle<'a, P> {
     pub fn new(frame: &'a FrameLease, directory: P) -> Self {
         Self {
-            frame,
+            frame: frame.into(),
             directory,
             include_padding: true,
         }

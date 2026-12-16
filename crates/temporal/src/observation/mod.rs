@@ -2,6 +2,8 @@ use crate::{
     ConfidenceWeightedSmoothingConfig, ObservationPoint, ObservationSmoother,
     ObservationSmoothingConfig, ObservationTrack, StructuredObservation, TemporalObservation,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl StructuredObservation {
     pub fn new(id: u64, points: Vec<ObservationPoint>) -> Self {
@@ -72,7 +74,7 @@ impl ObservationSmoother {
     }
 
     pub fn track(&self, id: u64) -> Option<&ObservationTrack> {
-        self.tracks.get(&id)
+        self.tracks.get(id)
     }
 
     pub fn apply(&mut self, observations: &mut [StructuredObservation]) {
@@ -89,10 +91,15 @@ impl ObservationSmoother {
 
     fn apply_at(&mut self, observations: &mut [StructuredObservation], frame_index: Option<u64>) {
         self.seen_ids.clear();
-        self.seen_ids.reserve(observations.len());
         for observation in observations.iter_mut() {
+            // A non-finite observation is passed through as it came, not
+            // smoothed and not stored: it counts as a missed frame of its
+            // track, so one bad value can never stick to the id.
+            if !observation_is_finite(observation) {
+                continue;
+            }
             self.seen_ids.insert(observation.id);
-            match self.tracks.get_mut(&observation.id) {
+            match self.tracks.get_mut(observation.id) {
                 Some(track) => {
                     if !should_reset_observation_track(self.config, &track.observation, observation)
                     {
@@ -125,6 +132,14 @@ impl ObservationSmoother {
         });
         observations.sort_by_key(|observation| observation.id);
     }
+}
+
+fn observation_is_finite(observation: &StructuredObservation) -> bool {
+    observation.confidence.is_finite()
+        && observation
+            .points
+            .iter()
+            .all(|point| point.x.is_finite() && point.y.is_finite())
 }
 
 fn normalized_observation_config(config: ObservationSmoothingConfig) -> ObservationSmoothingConfig {

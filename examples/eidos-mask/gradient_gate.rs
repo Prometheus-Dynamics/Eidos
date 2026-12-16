@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .apply(mask::GradientGateArgs {
         mask: &mut mask_frame,
-        gray,
+        gray: gray.into(),
     })?;
     let operation_ms = start.elapsed().as_secs_f64() * 1_000.0;
 

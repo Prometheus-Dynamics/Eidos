@@ -144,10 +144,10 @@ pub struct ColorMaskParams {
     #[param(default = 255)]
     pub max_b: u8,
     /// Smallest hue, in degrees.
-    #[param(default = 0.0, range(0.0, 360.0))]
+    #[param(default = 0.0, range(0.0, 360.0), unit = "deg")]
     pub min_h: f32,
     /// Largest hue, in degrees.
-    #[param(default = 360.0, range(0.0, 360.0))]
+    #[param(default = 360.0, range(0.0, 360.0), unit = "deg")]
     pub max_h: f32,
     #[param(default = 0.0, range(0.0, 1.0))]
     pub min_s: f32,
@@ -227,13 +227,13 @@ struct ToLumaOp {
 
 impl CatalogOp for ToLumaOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_frame(dst, FourCc::R8, width, height)?;
         stamp(dst, src);
         let packed = matches!(
-            eidos_frame::luma_source(src, eidos_frame::LumaPolicy::PreferNative)
+            eidos_frame::luma_source_ref(src, eidos_frame::LumaPolicy::PreferNative)
                 .map(|source| source.kind()),
             Ok(eidos_frame::LumaSourceKind::PackedColor(_))
         );
@@ -311,7 +311,7 @@ struct MaskApplyOp {
 
 impl CatalogOp for MaskApplyOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let mask = inputs.get::<MaskFrame>(1)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
@@ -341,7 +341,7 @@ impl CatalogOp for MergeOp {
         let dst = outputs.get::<MaskFrame>(0)?;
         let (width, height) = frame_size(first.as_frame());
         ensure_mask(dst, width, height)?;
-        stamp(dst.as_frame_mut(), first.as_frame());
+        stamp(dst.as_frame_mut(), first.as_frame().into());
         self.op.apply(MergeMasksArgs {
             masks: &masks[..count],
             dst,
@@ -356,7 +356,7 @@ struct HistogramOp {
 
 impl CatalogOp for HistogramOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let out = outputs.get::<ColorHistogramResult>(0)?;
         let view = self
             .op
@@ -374,7 +374,7 @@ struct JointHistogramOp {
 
 impl CatalogOp for JointHistogramOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let out = outputs.get::<JointHistogramResult>(0)?;
         let bins = self.bins_per_channel;
         out.bins.resize(bins * bins, 0);
@@ -395,7 +395,7 @@ struct StatsOp {
 
 impl CatalogOp for StatsOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let mask = inputs.optional::<MaskFrame>(1)?;
         let stats = match mask {
             Some(mask) => self
@@ -415,7 +415,7 @@ struct PercentilesOp {
 
 impl CatalogOp for PercentilesOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         *outputs.get::<ColorPercentiles>(0)? = self.op.calculate(ColorStatsArgs { src })?;
         Ok(())
     }
@@ -433,7 +433,10 @@ macro_rules! colorspace {
             paths: $op::supported_paths,
             instantiate: |_| {
                 frame_to_format($op::new(), None, |op, src, dst| {
-                    op.apply(ColorConvertArgs { src, dst })
+                    op.apply(ColorConvertArgs {
+                        src: src.into(),
+                        dst,
+                    })
                 })
             },
         }

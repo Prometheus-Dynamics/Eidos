@@ -5,7 +5,8 @@ use crate::{
     Matrix3, Matrix6, RotationMatrix3, Se3Transform, Vector3, Vector6, se3_adjoint, se3_compose,
     se3_exp, se3_inverse, se3_left_jacobian, se3_left_jacobian_inverse, se3_log,
     se3_right_jacobian, se3_right_jacobian_inverse, so3_exp, so3_left_jacobian,
-    so3_left_jacobian_inverse, so3_log, so3_right_jacobian, so3_right_jacobian_inverse,
+    so3_left_jacobian_inverse, so3_log, so3_orthonormalize, so3_right_jacobian,
+    so3_right_jacobian_inverse,
 };
 use core::f64::consts::PI;
 
@@ -261,5 +262,219 @@ fn se3_jacobians_and_adjoint_match_finite_differences() {
         let jr = mul6(&se3_right_jacobian(xi), &se3_right_jacobian_inverse(xi));
         assert!(max_abs6(&jl, &identity6()) < 1e-10, "{xi:?}");
         assert!(max_abs6(&jr, &identity6()) < 1e-10, "{xi:?}");
+    }
+}
+
+/// The largest entry of `R^T R - I`.
+fn orthonormality_error(r: RotationMatrix3) -> f64 {
+    max_abs3(
+        mul3(transpose(r).m, r.m),
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    )
+}
+
+#[test]
+fn constant_velocity_prediction_stays_a_rotation_when_projected() {
+    // A prediction `p1 * (inverse(p0) * p1)` with the inverse a transpose
+    // squares a scale error each step: from 1e-12 it leaves SO(3) within a
+    // few dozen steps unless each prediction is projected back.
+    let tilt = |r: RotationMatrix3| {
+        let mut m = r.m;
+        m[0][0] *= 1.0 + 1e-12;
+        RotationMatrix3 { m }
+    };
+    let step = so3_exp([0.01, -0.02, 0.005]);
+    let pose = |rotation| Se3Transform {
+        rotation,
+        translation: crate::Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+    };
+    for project in [false, true] {
+        let mut p0 = pose(tilt(so3_exp([0.2, 0.1, -0.3])));
+        let mut p1 = se3_compose(p0, pose(step));
+        let mut worst = 0.0f64;
+        for _ in 0..200 {
+            let mut next = se3_compose(p1, se3_compose(se3_inverse(p0), p1));
+            if project {
+                next.rotation = so3_orthonormalize(next.rotation);
+            }
+            worst = worst.max(orthonormality_error(next.rotation));
+            if !worst.is_finite() || worst > 1.0 {
+                break;
+            }
+            (p0, p1) = (p1, next);
+        }
+        if project {
+            assert!(worst < 1e-12, "projected: {worst}");
+        } else {
+            assert!(worst > 1e-6, "unprojected stayed on SO(3): {worst}");
+        }
+    }
+}
+
+#[test]
+fn so3_orthonormalize_returns_the_nearest_rotation() {
+    let r = so3_exp([0.4, -0.7, 1.1]);
+    let mut m = r.m;
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v *= 1.0 + 1e-3 * ((i * 3 + j) as f64 - 4.0) / 4.0;
+        }
+    }
+    let fixed = so3_orthonormalize(RotationMatrix3 { m });
+    assert!(orthonormality_error(fixed) < 1e-14);
+    assert!(angle_between(fixed, r) < 2e-3);
+}
+
+/// The `[w, v]` tangent of [`se3_adjoint_wv`] as the `[rho, phi]` one of
+/// [`se3_exp`]: the translation first.
+fn wv_to_rho_phi(xi: Vector6) -> Vector6 {
+    [xi[3], xi[4], xi[5], xi[0], xi[1], xi[2]]
+}
+
+fn sample_poses() -> Vec<Se3Transform> {
+    let mut out = Vec::new();
+    for (w, t) in [
+        ([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        ([0.3, -0.2, 0.1], [1.0, 2.0, -0.5]),
+        ([1.1, 0.4, -0.7], [16.0, 0.0, 0.0]),
+        ([-0.2, 2.0, 0.9], [-3.0, 0.5, 8.0]),
+    ] {
+        out.push(Se3Transform {
+            rotation: so3_exp(w),
+            translation: crate::Translation3 {
+                x: t[0],
+                y: t[1],
+                z: t[2],
+            },
+        });
+    }
+    out
+}
+
+#[test]
+fn wv_adjoint_is_the_rho_phi_adjoint_reordered() {
+    // The [w, v] adjoint (rotation first) is the [rho, phi] one with both
+    // tangent halves swapped, so it inherits the finite-difference check.
+    for t in sample_poses() {
+        let wv = crate::se3_adjoint_wv(t);
+        let rp = se3_adjoint(t);
+        for i in 0..6 {
+            for j in 0..6 {
+                assert!(
+                    (wv[i][j] - rp[(i + 3) % 6][(j + 3) % 6]).abs() < 1e-12,
+                    "{t:?} entry {i},{j}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn right_perturbation_moves_to_a_left_one_by_the_adjoint() {
+    // T exp(eta) = exp(Ad eta) T exactly, for a tangent of any size.
+    let etas: [Vector6; 3] = [
+        [0.02, -0.05, 0.01, 0.1, -0.2, 0.3],
+        [0.3, -0.2, 0.1, 1.0, 2.0, -0.5],
+        [-0.6, 0.4, 0.9, -2.0, 0.5, 3.0],
+    ];
+    for t in sample_poses() {
+        let t_inv = se3_inverse(t);
+        for eta in etas {
+            let ad = crate::se3_adjoint_wv(t);
+            let mut moved = [0.0; 6];
+            for i in 0..6 {
+                moved[i] = (0..6).map(|k| ad[i][k] * eta[k]).sum();
+            }
+            // T exp(eta) T^-1 against exp(Ad eta).
+            let conjugate = se3_compose(se3_compose(t, se3_exp(wv_to_rho_phi(eta))), t_inv);
+            let expected = se3_exp(wv_to_rho_phi(moved));
+            let residual = se3_log(se3_compose(se3_inverse(expected), conjugate));
+            let scale = 1.0 + eta.iter().map(|x| x.abs()).sum::<f64>();
+            assert!(
+                residual.iter().all(|x| x.abs() < 1e-9 * scale),
+                "{t:?} {eta:?}: {residual:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn placement_sigma_keeps_the_tag_centre_under_rotation_only_error() {
+    // A tag 16 m out, turned. The centre of the tag, reference point
+    // `t` (the tag's origin), moves by `w x t + v` under a left perturbation
+    // `[w, v]`; a rotation about the tag's own centre keeps it still, so its
+    // covariance is zero. The old reference-frame diagonal moved it by
+    // 16 m * sigma_rad (14 cm for 0.5 degrees).
+    let degrees = 0.5f64.to_radians();
+    for t in sample_poses() {
+        let centre = [t.translation.x, t.translation.y, t.translation.z];
+        // d = J xi with J = [-hat(t), I] (the centre's left perturbation).
+        let mut j = [[0.0; 6]; 3];
+        for i in 0..3 {
+            for k in 0..3 {
+                j[i][k] = -crate::so3_hat(centre)[i][k];
+            }
+            j[i][3 + i] = 1.0;
+        }
+        let rotation_only = crate::placement_sigma_covariance(t, 0.0, degrees);
+        let centre_cov = |c: &Matrix6| -> Matrix3 {
+            let mut out = [[0.0; 3]; 3];
+            for a in 0..3 {
+                for b in 0..3 {
+                    for k in 0..6 {
+                        for l in 0..6 {
+                            out[a][b] += j[a][k] * c[k][l] * j[b][l];
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let about_centre = centre_cov(&rotation_only);
+        assert!(
+            max_abs3(about_centre, [[0.0; 3]; 3]) < 1e-12,
+            "{t:?}: {about_centre:?}"
+        );
+        // Translation-only error of 5 cm on each tag axis: the centre moves
+        // by the same amount, rotated into the reference frame.
+        let translation = crate::placement_sigma_covariance(t, 0.05, 0.0);
+        let moved = centre_cov(&translation);
+        for a in 0..3 {
+            for b in 0..3 {
+                let identity = if a == b { 0.05 * 0.05 } else { 0.0 };
+                assert!((moved[a][b] - identity).abs() < 1e-12, "{t:?}: {moved:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn inverse_of_a_right_perturbation_is_a_left_one_of_the_negated_tangent() {
+    // The rig pose T with a right perturbation T exp(delta) (the RigPose
+    // convention) has inverse exp(-delta) T^-1: the same tangent up to
+    // sign, so its covariance is the same as a left perturbation of
+    // T^-1 in the map frame, with no adjoint.
+    let deltas: [Vector6; 3] = [
+        [0.02, -0.05, 0.01, 0.1, -0.2, 0.3],
+        [0.3, -0.2, 0.1, 1.0, 2.0, -0.5],
+        [-0.6, 0.4, 0.9, -2.0, 0.5, 3.0],
+    ];
+    for t in sample_poses() {
+        for delta in deltas {
+            let perturbed = se3_compose(t, se3_exp(wv_to_rho_phi(delta)));
+            let left = se3_compose(se3_inverse(perturbed), t);
+            let tangent = se3_log(left);
+            let expected = wv_to_rho_phi(delta).map(|x| -x);
+            for i in 0..6 {
+                assert!(
+                    (tangent[i] - expected[i]).abs() < 1e-9 * (1.0 + delta[i].abs()),
+                    "{t:?} {delta:?}: {tangent:?}"
+                );
+            }
+        }
     }
 }

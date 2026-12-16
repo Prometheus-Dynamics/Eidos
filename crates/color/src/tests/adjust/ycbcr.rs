@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(not(any(feature = "x86", feature = "neon")))]
-use eidos_core::{BufferPool, PlaneLayout};
+use eidos_core::{BufferSize, FrameEntry, FramePool, Layouts, PlaneLayout};
 #[cfg(not(any(feature = "x86", feature = "neon")))]
 use eidos_frame::FrameRoi;
 #[cfg(not(any(feature = "x86", feature = "neon")))]
@@ -36,7 +36,7 @@ fn rgb_to_ycbcr_converts_packed_frame_and_preserves_alpha() {
 
     RgbToYcbcrFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("rgb to ycbcr");
@@ -71,7 +71,7 @@ fn ycbcr_to_rgb_converts_packed_frame() {
 
     YcbcrToRgbFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("ycbcr to rgb");
@@ -148,13 +148,13 @@ fn ycbcr_round_trip_paths_match_full_frame_packed_oracles() {
 
         RgbToYcbcrFrame::new()
             .apply(ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut ycbcr,
             })
             .expect("rgb to ycbcr");
         YcbcrToRgbFrame::new()
             .apply(ColorConvertArgs {
-                src: &ycbcr,
+                src: (&ycbcr).into(),
                 dst: &mut round_trip,
             })
             .expect("ycbcr to rgb");
@@ -225,7 +225,7 @@ fn ycbcr_roi_conversions_match_oracles_without_touching_other_pixels() {
 
     RgbToYcbcrFrame::new()
         .apply_roi(ColorConvertRoiArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut roi_ycbcr,
             roi: eidos_frame::FrameRoi {
                 x: 1,
@@ -271,7 +271,7 @@ fn ycbcr_roi_conversions_match_oracles_without_touching_other_pixels() {
 
     YcbcrToRgbFrame::new()
         .apply_roi(ColorConvertRoiArgs {
-            src: &ycbcr_src,
+            src: (&ycbcr_src).into(),
             dst: &mut roi_rgb,
             roi: eidos_frame::FrameRoi {
                 x: 1,
@@ -349,7 +349,7 @@ fn feature_off_rgb_to_ycbcr_matches_all_layouts_alpha_padding_and_entry_points()
 
                 RgbToYcbcrFrame::new()
                     .apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut direct,
                     })
                     .expect("all-layout direct RGB-to-YCbCr");
@@ -357,7 +357,7 @@ fn feature_off_rgb_to_ycbcr_matches_all_layouts_alpha_padding_and_entry_points()
                     .apply_prepared(
                         plan,
                         ColorConvertArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut prepared,
                         },
                     )
@@ -392,7 +392,7 @@ fn feature_off_rgb_to_ycbcr_matches_all_layouts_alpha_padding_and_entry_points()
                 let roi_before = ycbcr_plane_bytes(&roi_dst);
                 RgbToYcbcrFrame::new()
                     .apply_roi(ColorConvertRoiArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut roi_dst,
                         roi,
                     })
@@ -458,7 +458,7 @@ fn feature_off_ycbcr_bpp4_routes_match_all_layouts_padding_and_entry_points() {
                     .expect("RGB-to-YCbCr plan");
                 RgbToYcbcrFrame::new()
                     .apply(ColorConvertArgs {
-                        src: &rgb_src,
+                        src: (&rgb_src).into(),
                         dst: &mut direct_ycbcr,
                     })
                     .expect("direct RGB-to-YCbCr");
@@ -466,7 +466,7 @@ fn feature_off_ycbcr_bpp4_routes_match_all_layouts_padding_and_entry_points() {
                     .apply_prepared(
                         plan,
                         ColorConvertArgs {
-                            src: &rgb_src,
+                            src: (&rgb_src).into(),
                             dst: &mut prepared_ycbcr,
                         },
                     )
@@ -505,7 +505,7 @@ fn feature_off_ycbcr_bpp4_routes_match_all_layouts_padding_and_entry_points() {
                 let roi_ycbcr_before = ycbcr_plane_bytes(&roi_ycbcr);
                 RgbToYcbcrFrame::new()
                     .apply_roi(ColorConvertRoiArgs {
-                        src: &rgb_src,
+                        src: (&rgb_src).into(),
                         dst: &mut roi_ycbcr,
                         roi,
                     })
@@ -538,7 +538,7 @@ fn feature_off_ycbcr_bpp4_routes_match_all_layouts_padding_and_entry_points() {
                     .expect("YCbCr-to-RGB plan");
                 YcbcrToRgbFrame::new()
                     .apply(ColorConvertArgs {
-                        src: &ycbcr_src,
+                        src: (&ycbcr_src).into(),
                         dst: &mut direct_rgb,
                     })
                     .expect("direct YCbCr-to-RGB");
@@ -546,7 +546,7 @@ fn feature_off_ycbcr_bpp4_routes_match_all_layouts_padding_and_entry_points() {
                     .apply_prepared(
                         plan,
                         ColorConvertArgs {
-                            src: &ycbcr_src,
+                            src: (&ycbcr_src).into(),
                             dst: &mut prepared_rgb,
                         },
                     )
@@ -568,7 +568,7 @@ fn feature_off_ycbcr_bpp4_routes_match_all_layouts_padding_and_entry_points() {
                 let roi_rgb_before = ycbcr_plane_bytes(&roi_rgb);
                 YcbcrToRgbFrame::new()
                     .apply_roi(ColorConvertRoiArgs {
-                        src: &ycbcr_src,
+                        src: (&ycbcr_src).into(),
                         dst: &mut roi_rgb,
                         roi,
                     })
@@ -638,7 +638,7 @@ fn feature_off_ycbcr_reverse_cross_layouts_handle_unaligned_tail_rows() {
 
             YcbcrToRgbFrame::new()
                 .apply(ColorConvertArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("unaligned YCbCr-to-RGB");
@@ -686,21 +686,18 @@ fn feature_off_unaligned_ycbcr_frame(
         .expect("unaligned frame template");
     let stride = width as usize * 4 + padding;
     let len = stride * height as usize;
-    let pool = BufferPool::with_limits(1, len + 1, 1);
-    let mut buffer = pool.lease();
-    buffer.resize(len + 1);
-    buffer.as_mut_slice().fill(0xa5);
-    FrameLease::multi_plane(
-        template.meta().clone(),
-        [buffer].into_iter().collect(),
-        [PlaneLayout {
-            offset: 1,
-            len,
-            stride,
-        }]
-        .into_iter()
-        .collect(),
-    )
+    let layouts = Layouts::new(&[PlaneLayout::new(1, stride, len)]).expect("layouts");
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(len + 1, 0)).expect("pool");
+    let mut lease = pool
+        .acquire(FrameEntry::new(
+            0,
+            template.timestamp_ns(),
+            *template.format(),
+            layouts,
+        ))
+        .expect("acquire");
+    lease.write().expect("write").bytes().fill(0xa5);
+    lease
 }
 
 #[cfg(not(any(feature = "x86", feature = "neon")))]
@@ -827,7 +824,7 @@ fn lab_to_rgb_roi_matches_encoded_oracle_without_touching_other_pixels() {
 
     LabToRgbFrame::new()
         .apply_roi(ColorConvertRoiArgs {
-            src: &lab_src,
+            src: (&lab_src).into(),
             dst: &mut roi,
             roi: eidos_frame::FrameRoi {
                 x: 1,

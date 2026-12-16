@@ -12,6 +12,9 @@
 
 use super::*;
 use crate::{YuvMatrix, YuvRange, YuvToRgbArgs, YuvToRgbConfig, YuvToRgbFrame};
+use eidos_core::FrameLeaseCompat as _;
+
+mod vector;
 
 const SHIFT: u32 = 20;
 const ROUND: i32 = 1 << (SHIFT - 1);
@@ -146,9 +149,9 @@ fn convert_yuv(args: YuvToRgbArgs<'_>) -> EidosResult<CvRun> {
     let layout = YuvLayout::of(input.fourcc).ok_or(EidosError::UnsupportedFormat {
         fourcc: input.fourcc,
     })?;
-    validate_same_dimensions(args.src, args.dst)?;
-    validate_host_readable_layout(args.src)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
+    validate_same_dimensions_ref(args.src, &*args.dst)?;
+    validate_host_readable_layout_ref(args.src)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
     let dst_channels = match validate_writable(args.dst)?.format_class() {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
@@ -164,6 +167,21 @@ fn convert_yuv(args: YuvToRgbArgs<'_>) -> EidosResult<CvRun> {
         YuvLayout::SemiPlanar { .. } => Some(args.src.visible_rows(1)?),
         YuvLayout::Packed { .. } => None,
     };
+    // The vector rows on backends that split channels natively (AVX2, NEON,
+    // RVV); SSE2 and the portable lanes keep the scalar rows.
+    let vector_lanes = crate::rows::packed_lanes(false);
+    let bpp = dst_channels.bytes_per_pixel();
+    // The vector rows' first pixels, noted on the backend that ran them.
+    let vector_start = |row: vector::YuvRow<'_>, dst: &mut [u8]| -> usize {
+        if !vector_lanes {
+            return 0;
+        }
+        let (done, backend) = vector::yuv_row(coefficients, dst_channels, width, row, dst);
+        if let Some(backend) = backend {
+            eidos_frame::backend_tally::note(backend, done);
+        }
+        done
+    };
     let (rows, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             eidos_frame::row_execution::for_each_visible_row_mut(args.dst, 0, |y, dst_row| {
@@ -171,32 +189,51 @@ fn convert_yuv(args: YuvToRgbArgs<'_>) -> EidosResult<CvRun> {
                     reason: "YUV conversion source row is outside frame data",
                 };
                 let src_row = first.row(y).ok_or_else(missing)?.data();
-                match (layout, chroma) {
+                match (layout, &chroma) {
                     (YuvLayout::SemiPlanar { u_first }, Some(chroma)) => {
                         let chroma_row = chroma.row(y / 2).ok_or_else(missing)?.data();
+                        let row = vector::YuvRow::SemiPlanar {
+                            luma: src_row,
+                            chroma: chroma_row,
+                            u_first,
+                        };
+                        let done = vector_start(row, dst_row);
                         semi_planar_row(
                             coefficients,
                             dst_channels,
-                            width,
-                            src_row,
-                            chroma_row,
+                            width - done,
+                            &src_row[done..],
+                            &chroma_row[done..],
                             u_first,
-                            dst_row,
+                            &mut dst_row[done * bpp..],
+                        );
+                        eidos_frame::backend_tally::note(
+                            CvBackendKind::ScalarSpecialized,
+                            width - done,
                         );
                     }
                     (YuvLayout::Packed { y0, u, y1, v }, _) => {
+                        let row = vector::YuvRow::Packed {
+                            src: src_row,
+                            luma_even: y0 % 2 == 0,
+                            u_first: u < v,
+                        };
+                        let done = vector_start(row, dst_row);
                         packed_row(
                             coefficients,
                             dst_channels,
-                            width,
-                            src_row,
+                            width - done,
+                            &src_row[done * 2..],
                             [y0, u, y1, v],
-                            dst_row,
+                            &mut dst_row[done * bpp..],
+                        );
+                        eidos_frame::backend_tally::note(
+                            CvBackendKind::ScalarSpecialized,
+                            width - done,
                         );
                     }
                     (YuvLayout::SemiPlanar { .. }, None) => return Err(missing()),
                 }
-                eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
                 Ok(())
             })
         });

@@ -21,6 +21,14 @@ impl ContourFinder {
             self.link_current_runs.clear();
             let mut x = 0usize;
             while x < width {
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, width) {
+                    x = next;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_zero(row, x, width) {
+                    x = next;
+                }
                 while x < width && row[x] == 0 {
                     x += 1;
                 }
@@ -29,6 +37,14 @@ impl ContourFinder {
                 }
 
                 let start_x = x;
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_nonzero(row, x, width) {
+                    x = next;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_nonzero(row, x, width) {
+                    x = next;
+                }
                 while x < width && row[x] != 0 {
                     x += 1;
                 }
@@ -153,6 +169,14 @@ impl ContourFinder {
             self.link_background_current_runs.clear();
             let mut x = 0usize;
             while x < width {
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_nonzero(row, x, width) {
+                    x = next;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_nonzero(row, x, width) {
+                    x = next;
+                }
                 while x < width && row[x] != 0 {
                     x += 1;
                 }
@@ -161,6 +185,14 @@ impl ContourFinder {
                 }
 
                 let start_x = x;
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, width) {
+                    x = next;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_zero(row, x, width) {
+                    x = next;
+                }
                 while x < width && row[x] == 0 {
                     x += 1;
                 }
@@ -430,7 +462,7 @@ fn push_link_run_span_points(
 }
 
 fn sort_dedup_contour_points(points: &mut Vec<PointI>) {
-    points.sort_unstable_by_key(|point| (point.y, point.x));
+    crate::analysis::sort_points_by_yx(points);
     points.dedup();
 }
 

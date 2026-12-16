@@ -1,7 +1,7 @@
 use super::{
     MYRA_OPERATION_VARIANTS, MyraMatrixCell, SupportBackendAxis, SupportExecutorAxis,
-    SupportRouteContractError, SupportRouteTelemetry, backend_kind_label, parallelism_kind_label,
-    path_kind_label, registered_support_route_contracts, route_fourcc_label,
+    SupportRouteContractError, SupportRouteTelemetry, parallelism_kind_label, path_kind_label,
+    registered_support_route_contracts, route_fourcc_label,
 };
 use eidos_core::{
     CvBackendKind, CvOperationId, CvOperationMetrics, CvParallelismKind, CvPathKind, FourCc,
@@ -77,6 +77,7 @@ pub struct CompiledRouteProfile {
     pub portable_simd: bool,
     pub x86: bool,
     pub neon: bool,
+    pub rvv: bool,
     pub rayon: bool,
 }
 
@@ -87,6 +88,7 @@ impl CompiledRouteProfile {
             portable_simd: cfg!(feature = "simd"),
             x86: cfg!(feature = "x86"),
             neon: cfg!(feature = "neon"),
+            rvv: cfg!(feature = "rvv"),
             rayon: cfg!(feature = "rayon"),
         }
     }
@@ -103,6 +105,7 @@ impl CompiledRouteProfile {
             portable_simd,
             x86,
             neon,
+            rvv: false,
             rayon,
         }
     }
@@ -119,6 +122,9 @@ impl CompiledRouteProfile {
         }
         if self.neon {
             features.push("neon");
+        }
+        if self.rvv {
+            features.push("rvv");
         }
         if self.rayon {
             features.push("rayon");
@@ -140,6 +146,8 @@ impl CompiledRouteProfile {
             backends.push("x86");
         } else if self.target_arch == "aarch64" && self.neon {
             backends.push("neon");
+        } else if self.target_arch == "arm" && self.neon {
+            backends.push("neon-armv7");
         }
         if self.portable_simd {
             backends.push("portable-simd");
@@ -154,6 +162,10 @@ impl CompiledRouteProfile {
             SupportBackendAxis::PortableSimd => self.portable_simd,
             SupportBackendAxis::X86 => self.x86 && matches!(self.target_arch, "x86" | "x86_64"),
             SupportBackendAxis::Neon => self.neon && matches!(self.target_arch, "aarch64"),
+            SupportBackendAxis::Rvv => self.rvv && matches!(self.target_arch, "riscv64"),
+            // `neon` is one feature for both ARM architectures; on 32-bit ARM
+            // it selects the armv7 kernels.
+            SupportBackendAxis::NeonArmv7 => self.neon && matches!(self.target_arch, "arm"),
         }
     }
 }
@@ -717,7 +729,7 @@ impl RouteSidecarCollector {
                     declaration.route_contract_variant.to_owned(),
                     (telemetry.operation_id as u16).to_string(),
                     path_kind_label(telemetry.selected_path).to_owned(),
-                    backend_kind_label(telemetry.selected_backend).to_owned(),
+                    telemetry.selected_backend.label().to_owned(),
                     backend_axis.label().to_owned(),
                     parallelism_kind_label(telemetry.selected_executor).to_owned(),
                     telemetry.worker_threads.to_string(),

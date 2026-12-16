@@ -1,5 +1,6 @@
 use crate::EidosResult;
-use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::FrameLeaseCompat as _;
+use eidos_core::{ColorRange, ColorSpace, EidosError, FourCc, MaskFrame, MediaFormat, Resolution};
 
 pub struct ByteMaskFrameEnsureArgs<'a> {
     pub frame: &'a mut Option<MaskFrame>,
@@ -109,9 +110,14 @@ pub fn byte_mask_frame(width: usize, height: usize) -> EidosResult<MaskFrame> {
         Resolution::new(width as u32, height as u32).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "invalid byte mask resolution",
         })?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     Ok(MaskFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
+        eidos_core::allocate_host_frame(format, 0, None, None)?,
     ))
 }
 

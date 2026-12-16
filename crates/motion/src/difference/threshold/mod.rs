@@ -93,12 +93,12 @@ impl ThresholdDifference {
                 reason: "threshold-difference low threshold exceeds high threshold",
             });
         }
-        validate_same_dimensions(args.prev, args.current)?;
-        validate_same_dimensions(args.prev, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.prev, args.current)?;
+        validate_same_dimensions_ref(args.prev, args.dst.as_frame())?;
         validate_motion_dst(args.dst)?;
         validate_writable(args.dst.as_frame_mut())?;
-        let prev = luma_source(args.prev, self.config.luma_policy)?;
-        let current = luma_source(args.current, self.config.luma_policy)?;
+        let prev = luma_source_ref(args.prev, self.config.luma_policy)?;
+        let current = luma_source_ref(args.current, self.config.luma_policy)?;
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
         let path = threshold_difference_kind(prev_rows.kind(), current_rows.kind());
@@ -114,8 +114,8 @@ impl ThresholdDifference {
         self.metrics.select_path(path);
         let (result, executor) = match threshold_hysteresis_rows_parallel(
             self.config,
-            prev_rows,
-            current_rows,
+            &prev_rows,
+            &current_rows,
             args.dst.as_frame_mut(),
             &self.state_pool,
         ) {
@@ -123,8 +123,8 @@ impl ThresholdDifference {
             Ok(None) => (
                 threshold_hysteresis_rows(
                     self.config,
-                    prev_rows,
-                    current_rows,
+                    &prev_rows,
+                    &current_rows,
                     args.dst.as_frame_mut(),
                     &mut self.state_ring,
                     &mut self.state_tags,

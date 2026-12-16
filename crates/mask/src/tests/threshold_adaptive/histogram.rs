@@ -45,7 +45,7 @@ fn otsu_thresholds_bimodal_luma() {
 
     let level = OtsuThreshold::new()
         .apply(OtsuThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("otsu");
@@ -267,7 +267,7 @@ fn otsu_matches_scalar_oracle_for_every_layout_tail_and_stride() {
         let mut otsu = OtsuThreshold::new();
         let level = otsu
             .apply(OtsuThresholdArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("Otsu");
@@ -299,7 +299,7 @@ fn triangle_matches_scalar_oracle_for_every_layout_tail_and_stride() {
         let mut triangle = TriangleThreshold::new();
         let level = triangle
             .apply(OtsuThresholdArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("Triangle");
@@ -345,7 +345,7 @@ fn otsu_histogram_covers_every_u8_bucket_across_lane_boundaries() {
         .expect("mask");
     let mut otsu = OtsuThreshold::new();
     otsu.apply(OtsuThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("Otsu");
@@ -390,13 +390,13 @@ fn histogram_thresholds_one_column_native_preserve_padding() {
         let level = match threshold {
             "otsu" => OtsuThreshold::new()
                 .apply(OtsuThresholdArgs {
-                    src: &frame,
+                    src: (&frame).into(),
                     dst: &mut mask,
                 })
                 .expect("otsu"),
             "triangle" => TriangleThreshold::new()
                 .apply(OtsuThresholdArgs {
-                    src: &frame,
+                    src: (&frame).into(),
                     dst: &mut mask,
                 })
                 .expect("triangle"),
@@ -443,7 +443,7 @@ fn triangle_threshold_handles_skewed_histogram() {
     let mut triangle = TriangleThreshold::new();
     let level = triangle
         .apply(OtsuThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("triangle");
@@ -486,13 +486,13 @@ fn histogram_thresholds_keep_fixed_scratch_capacity_across_frames() {
     let mut triangle = TriangleThreshold::new();
 
     otsu.apply(OtsuThresholdArgs {
-        src: &first,
+        src: (&first).into(),
         dst: &mut mask,
     })
     .expect("otsu first");
     assert_eq!(otsu.scratch_capacity_bytes(), fixed_capacity);
     otsu.apply(OtsuThresholdArgs {
-        src: &second,
+        src: (&second).into(),
         dst: &mut mask,
     })
     .expect("otsu second");
@@ -500,14 +500,14 @@ fn histogram_thresholds_keep_fixed_scratch_capacity_across_frames() {
 
     triangle
         .apply(OtsuThresholdArgs {
-            src: &first,
+            src: (&first).into(),
             dst: &mut mask,
         })
         .expect("triangle first");
     assert_eq!(triangle.scratch_capacity_bytes(), fixed_capacity);
     triangle
         .apply(OtsuThresholdArgs {
-            src: &second,
+            src: (&second).into(),
             dst: &mut mask,
         })
         .expect("triangle second");
@@ -550,14 +550,14 @@ fn adaptive_thresholds_retain_local_scratch_across_frame_sizes() {
         offset: 2,
     });
     mean.apply(ThresholdArgs {
-        src: &large,
+        src: (&large).into(),
         dst: &mut large_mask,
     })
     .expect("mean large");
     let mean_capacity = mean.scratch_diagnostics().capacity_bytes;
     assert!(mean_capacity > 0);
     mean.apply(ThresholdArgs {
-        src: &small,
+        src: (&small).into(),
         dst: &mut small_mask,
     })
     .expect("mean small");
@@ -569,7 +569,7 @@ fn adaptive_thresholds_retain_local_scratch_across_frame_sizes() {
     });
     gaussian
         .apply(ThresholdArgs {
-            src: &large,
+            src: (&large).into(),
             dst: &mut large_mask,
         })
         .expect("gaussian large");
@@ -577,7 +577,7 @@ fn adaptive_thresholds_retain_local_scratch_across_frame_sizes() {
     assert!(gaussian_capacity > 0);
     gaussian
         .apply(ThresholdArgs {
-            src: &small,
+            src: (&small).into(),
             dst: &mut small_mask,
         })
         .expect("gaussian small");

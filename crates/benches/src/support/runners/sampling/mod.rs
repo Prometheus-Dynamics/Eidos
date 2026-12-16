@@ -28,17 +28,20 @@ pub(crate) fn run_sampling_catalog_row(
             let mut samples = vec![0u8; points.len()];
             let mut op =
                 eidos_sampling::LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.sample_points_bilinear(
-                    eidos_sampling::BorderMode::Clamp,
-                    source,
-                    &points,
-                    &mut samples,
-                )?;
-                for sample in &samples {
-                    checksum = checksum.saturating_add(u64::from(*sample));
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.sample_points_bilinear(
+                        eidos_sampling::BorderMode::Clamp,
+                        source,
+                        &points,
+                        &mut samples,
+                    )?;
+                    for sample in &samples {
+                        checksum = checksum.saturating_add(u64::from(*sample));
+                    }
                 }
-            }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "sample_grid_direct" => {
@@ -52,16 +55,19 @@ pub(crate) fn run_sampling_catalog_row(
             let mut samples = vec![0u8; grid.cells_x * grid.cells_y];
             let mut op =
                 eidos_sampling::LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.sample_centers(
-                    eidos_sampling::BorderMode::Clamp,
-                    source,
-                    grid,
-                    eidos_sampling::InterpolationKernel::Bilinear,
-                    &mut samples,
-                )?;
-                checksum = checksum.saturating_add(samples[0] as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.sample_centers(
+                        eidos_sampling::BorderMode::Clamp,
+                        source,
+                        grid,
+                        eidos_sampling::InterpolationKernel::Bilinear,
+                        &mut samples,
+                    )?;
+                    checksum = checksum.saturating_add(samples[0] as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "sample_homography_grid_direct" => {
@@ -76,17 +82,20 @@ pub(crate) fn run_sampling_catalog_row(
             let mut samples = vec![0u8; grid.cells_x * grid.cells_y];
             let mut op =
                 eidos_sampling::LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.sample_homography_centers(
-                    eidos_sampling::BorderMode::Clamp,
-                    source,
-                    homography,
-                    grid,
-                    eidos_sampling::InterpolationKernel::Bilinear,
-                    &mut samples,
-                )?;
-                checksum = checksum.saturating_add(samples[0] as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.sample_homography_centers(
+                        eidos_sampling::BorderMode::Clamp,
+                        source,
+                        homography,
+                        grid,
+                        eidos_sampling::InterpolationKernel::Bilinear,
+                        &mut samples,
+                    )?;
+                    checksum = checksum.saturating_add(samples[0] as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "sample_cell_grid_direct" => {
@@ -104,17 +113,20 @@ pub(crate) fn run_sampling_catalog_row(
             let mut samples = vec![0u8; grid.cells_x * grid.cells_y];
             let mut op =
                 eidos_sampling::LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.sample_cells(
-                    eidos_sampling::CellSamplerMode::Mean,
-                    eidos_sampling::BorderMode::Clamp,
-                    source,
-                    grid,
-                    cell,
-                    &mut samples,
-                )?;
-                checksum = checksum.saturating_add(samples[0] as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.sample_cells(
+                        eidos_sampling::CellSamplerMode::Mean,
+                        eidos_sampling::BorderMode::Clamp,
+                        source,
+                        grid,
+                        cell,
+                        &mut samples,
+                    )?;
+                    checksum = checksum.saturating_add(samples[0] as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "extract_patch" => {
@@ -125,16 +137,19 @@ pub(crate) fn run_sampling_catalog_row(
             let mut dst = vec![0u8; patch.width * patch.height];
             let mut op = eidos_sampling::LumaPatchExtractor::new()
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.fill(
-                    eidos_sampling::BorderMode::Clamp,
-                    source,
-                    eidos_sampling::PatchOrigin { x: 0, y: 0 },
-                    patch,
-                    &mut dst,
-                )?;
-                checksum = checksum.saturating_add(dst[0] as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.fill(
+                        eidos_sampling::BorderMode::Clamp,
+                        source,
+                        eidos_sampling::PatchOrigin { x: 0, y: 0 },
+                        patch,
+                        &mut dst,
+                    )?;
+                    checksum = checksum.saturating_add(dst[0] as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "sample_remap" => {
@@ -151,10 +166,13 @@ pub(crate) fn run_sampling_catalog_row(
             let mut dst = vec![0u8; sample_size.width * sample_size.height];
             let mut op =
                 eidos_sampling::LumaRemapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.remap_nearest(eidos_sampling::BorderMode::Clamp, source, &map, &mut dst)?;
-                checksum = checksum.saturating_add(dst[0] as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.remap_nearest(eidos_sampling::BorderMode::Clamp, source, &map, &mut dst)?;
+                    checksum = checksum.saturating_add(dst[0] as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "sample_remap_linear" => {
@@ -171,10 +189,13 @@ pub(crate) fn run_sampling_catalog_row(
             let mut dst = vec![0u8; sample_size.width * sample_size.height];
             let mut op =
                 eidos_sampling::LumaRemapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.remap_bilinear(eidos_sampling::BorderMode::Clamp, source, &map, &mut dst)?;
-                checksum = checksum.saturating_add(dst[0] as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.remap_bilinear(eidos_sampling::BorderMode::Clamp, source, &map, &mut dst)?;
+                    checksum = checksum.saturating_add(dst[0] as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         _ => return missing_runner("sampling", row.operation),

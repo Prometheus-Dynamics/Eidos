@@ -154,6 +154,31 @@ fn sliced_compact_runs_match_the_whole_frame_for_every_slicing() {
     }
 }
 
+/// Radius-3 grey rows wide enough for the NEON row kernel that fuses the
+/// steady-state column update (64 pixels a step from `x = 3` while
+/// `x + 69 <= width`): one, two and many steps, each step count's last
+/// width, tails of every length up to a word, at the ArUco offset and the
+/// ends of the range the kernel takes.
+#[test]
+fn sliced_radius3_rows_match_the_whole_frame_across_fused_widths() {
+    let mut seed = 7000u32;
+    for width in [
+        80u32, 81, 95, 130, 131, 132, 144, 195, 196, 197, 259, 260, 323, 643, 1031,
+    ] {
+        for offset in [2i16, 7, 10, 11] {
+            for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                seed += 1;
+                assert_slices_match_whole(
+                    || textured_source(FixtureFormat::R8, width, 19, (seed % 3) as usize, seed),
+                    AdaptiveThresholdConfig { radius: 3, offset },
+                    polarity,
+                    &format!("{width}x19 o{offset} {polarity:?} seed {seed}"),
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn sliced_compact_runs_match_the_whole_frame_for_packed_colour() {
     let mut seed = 6000u32;

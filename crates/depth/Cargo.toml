@@ -4,23 +4,35 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Dense depth for Eidos: multi-view plane-sweep stereo, semi-global matching and rectified two-view stereo."
 
 [dependencies]
 eidos-calibration.workspace = true
 eidos-core.workspace = true
+eidos-frame.workspace = true
+rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 eidos-calibration = { workspace = true, features = ["std"] }
 
 [features]
 default = ["std"]
-std = ["eidos-calibration/std", "eidos-core/std"]
+std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame/std"]
+rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
+# Vector kernels on eidos-frame's vector layer (`simd`: portable `wide`; `x86`
+# and `neon`: the architecture backends). The default build stays scalar.
+simd = ["eidos-frame/simd"]
+x86 = ["eidos-frame/x86"]
+neon = ["eidos-frame/neon", "eidos-calibration/neon"]
+rvv = ["simd", "eidos-frame/rvv"]
 
 # The workspace lints, with `unsafe_code` at deny rather than forbid: the
 # steady-state allocation test installs a counting global allocator.
+backend-test-override = ["eidos-frame/backend-test-override"]
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

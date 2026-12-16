@@ -11,7 +11,8 @@
 //! whole source view. Every step follows OpenCV 4's `cvStereoRectify`; see
 //! `docs/stereo.md` for the conventions.
 
-use super::linalg::{IDENTITY, Mat3, cross, mat_vec, norm, scale, transpose};
+use super::linalg::{IDENTITY, cross, mat_vec, norm, scale};
+use crate::lie::{Matrix3, transpose3};
 use crate::types::mat3_mul;
 use crate::{
     CameraCalibration, CameraIntrinsics, PixelCoordinate, Point3, ProjectionMatrix3x4,
@@ -185,7 +186,7 @@ pub fn stereo_rectify(
     } else {
         IDENTITY
     };
-    let r1 = mat3_mul(w_r, transpose(r_r));
+    let r1 = mat3_mul(w_r, transpose3(r_r));
     let r2 = mat3_mul(w_r, r_r);
     let t_new = mat_vec(r2, big_t);
 
@@ -201,7 +202,7 @@ pub fn stereo_rectify(
 
     // Principal points: the undistorted image corners centred.
     let (nx, ny) = (f64::from(image_size.0), f64::from(image_size.1));
-    let centre = |camera: &CameraCalibration, r: &Mat3| -> Option<[f64; 2]> {
+    let centre = |camera: &CameraCalibration, r: &Matrix3| -> Option<[f64; 2]> {
         let k = CameraIntrinsics::new(fc_new, fc_new, 0.0, 0.0);
         let mut sum = [0.0; 2];
         for i in 0..4 {
@@ -368,7 +369,7 @@ pub fn rectify_points(
 
 fn rectified_pixel(
     camera: &CameraCalibration,
-    rotation: &Mat3,
+    rotation: &Matrix3,
     k: CameraIntrinsics,
     pixel: PixelCoordinate,
 ) -> Option<[f64; 2]> {
@@ -397,7 +398,7 @@ struct Rect {
 /// every edge keeps), `outer` is the bounding box of the whole grid.
 fn rectangles(
     camera: &CameraCalibration,
-    rotation: &Mat3,
+    rotation: &Matrix3,
     k: CameraIntrinsics,
     size: (u32, u32),
 ) -> Option<(Rect, Rect)> {

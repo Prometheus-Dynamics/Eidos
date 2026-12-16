@@ -10,7 +10,7 @@ use crate::lanes::{LaneStep, LumaRing, run_lanes};
 use eidos_frame::vector::{I16x, U8Kernel, U8x, dispatch};
 
 pub(crate) fn log_radius1_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut LogRadius1Scratch,
 ) -> EidosResult<()> {
@@ -71,7 +71,7 @@ pub(crate) fn log_radius1_clamp_rows(
 /// its one-row halo on entry, so the output is the serial route's. `None`
 /// for derived rows or work the scheduler keeps serial.
 pub(crate) fn log_radius1_clamp_rows_parallel(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pool: &eidos_frame::worker_scratch::WorkerScratchPool<LogBand>,
 ) -> EidosResult<Option<eidos_frame::row_execution::RowExecutionReport>> {
@@ -108,7 +108,7 @@ pub(crate) fn log_radius1_clamp_rows_parallel(
 /// Blurs source row `y` into its slot of the `blurred` ring, decoding
 /// derived luma into `luma` first.
 fn blur_ring_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     luma: Option<&mut LumaRing<3>>,
     blurred: &mut [u8],
     sums: &mut [i16],

@@ -15,6 +15,8 @@
 //! [`ConstantVelocityConfig`].
 
 use crate::association::{TrackBox, TrackPoint};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Why a Kalman update could not run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

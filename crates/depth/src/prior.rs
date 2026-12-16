@@ -413,7 +413,7 @@ fn point_on_ray(ray: [f64; 2], z: f64) -> Point3 {
 #[allow(clippy::too_many_arguments)]
 fn photo_consistent(
     calibration: &CameraCalibration,
-    image: &crate::GreyImage<'_>,
+    image: &eidos_frame::BorrowedLuma<'_>,
     x: usize,
     y: usize,
     point: Point3,

@@ -22,13 +22,14 @@
 //! scans them from the largest down). `min_disparity` must not be negative.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use eidos_core::EidosError;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+use crate::EidosResult;
 use crate::stereo::{DISP_SCALE, DISP_SHIFT, filter_speckles};
-use crate::{EidosResult, GreyImage};
 
 /// OpenCV's `StereoBM` pre-filters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -89,9 +90,8 @@ pub struct StereoBm {
     right: Vec<u8>,
     reversed: Vec<u8>,
     vsum: Vec<i32>,
-    columns: Vec<u32>,
+    columns: Vec<u16>,
     texture_columns: Vec<u32>,
-    sad: Vec<u32>,
     running: Vec<u32>,
     cost: Vec<u32>,
     disp2: Vec<i32>,
@@ -141,8 +141,8 @@ impl StereoBm {
     /// (tight, `width * height`, OpenCV's fixed point).
     pub fn compute(
         &mut self,
-        left: GreyImage<'_>,
-        right: GreyImage<'_>,
+        left: BorrowedLuma<'_>,
+        right: BorrowedLuma<'_>,
         out: &mut Vec<i16>,
     ) -> EidosResult<()> {
         let (width, height) = (left.width(), left.height());
@@ -190,7 +190,7 @@ impl StereoBm {
             .extend(r.chunks_exact(width).flat_map(|row| row.iter().rev()));
         let reversed = &self.reversed;
         let min_d = c.min_disparity as usize;
-        let add_row = |columns: &mut [u32], texture: &mut [u32], y: usize, sign: bool| {
+        let add_row = |columns: &mut [u16], texture: &mut [u32], y: usize, sign: bool| {
             let lrow = &l[y * width..(y + 1) * width];
             let rrow = &reversed[y * width..(y + 1) * width];
             for i in 0..cols {
@@ -203,14 +203,68 @@ impl StereoBm {
                 if sign {
                     texture[i] += t;
                     for (c, &rv) in column.iter_mut().zip(right) {
-                        *c += (lv - i32::from(rv)).unsigned_abs();
+                        *c = c.wrapping_add(u16::from(lrow[x].abs_diff(rv)));
                     }
                 } else {
                     texture[i] -= t;
                     for (c, &rv) in column.iter_mut().zip(right) {
-                        *c -= (lv - i32::from(rv)).unsigned_abs();
+                        *c = c.wrapping_sub(u16::from(lrow[x].abs_diff(rv)));
                     }
                 }
+            }
+        };
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        let add_row = |columns: &mut [u16], texture: &mut [u32], y: usize, sign: bool| {
+            let rows = (
+                &l[y * width..(y + 1) * width],
+                &reversed[y * width..(y + 1) * width],
+            );
+            if !super::rvv::column_row(
+                columns,
+                texture,
+                rows.0,
+                rows.1,
+                (x0, cols, ndisp),
+                (width, min_d, cap),
+                sign,
+            ) {
+                add_row(columns, texture, y, sign);
+            }
+        };
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let add_row = |columns: &mut [u16], texture: &mut [u32], y: usize, sign: bool| {
+            let rows = (
+                &l[y * width..(y + 1) * width],
+                &reversed[y * width..(y + 1) * width],
+            );
+            if !super::neon::column_row(
+                columns,
+                texture,
+                rows.0,
+                rows.1,
+                (x0, cols, ndisp),
+                (width, min_d, cap),
+                sign,
+            ) {
+                add_row(columns, texture, y, sign);
+            }
+        };
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        let add_row = |columns: &mut [u16], texture: &mut [u32], y: usize, sign: bool| {
+            let rows = (
+                &l[y * width..(y + 1) * width],
+                &reversed[y * width..(y + 1) * width],
+            );
+            if !super::x86::column_row(
+                columns,
+                texture,
+                rows.0,
+                rows.1,
+                (x0, cols, ndisp),
+                (width, min_d, cap),
+                sign,
+            ) {
+                add_row(columns, texture, y, sign);
             }
         };
         for y in y_min - half..=y_min + half {
@@ -218,8 +272,6 @@ impl StereoBm {
         }
         self.cost.clear();
         self.cost.resize(width * height, u32::MAX);
-        self.sad.clear();
-        self.sad.resize(ndisp + 2, 0);
         self.running.clear();
         self.running.resize(ndisp, 0);
         for y in y_min..y_max {
@@ -232,59 +284,106 @@ impl StereoBm {
                     false,
                 );
             }
-            // Internal index i = ndisp - 1 - k (largest disparity first), at
-            // sad[i + 1], with sad[0] and sad[ndisp + 1] the mirrors.
-            // The block sums slide along the row.
+            // The block sums slide along the row; ties resolve to the largest
+            // disparity `k` (OpenCV scans from largest down).
             let mut texture = 0u32;
             for x in x_min..x_max {
                 let start = x - half - x0;
+                #[allow(unused_mut)]
+                let mut fused_min: Option<(u32, usize)> = None;
                 if x == x_min {
                     texture = self.texture_columns[start..start + c.block_size]
                         .iter()
                         .sum();
-                    for k in 0..ndisp {
-                        self.running[k] = (start..start + c.block_size)
-                            .map(|i| self.columns[i * ndisp + k])
-                            .sum();
+                    self.running.fill(0);
+                    for i in start..start + c.block_size {
+                        let col = &self.columns[i * ndisp..(i + 1) * ndisp];
+                        for (r, &v) in self.running.iter_mut().zip(col) {
+                            *r += u32::from(v);
+                        }
                     }
                 } else {
                     let (add, sub) = (start + c.block_size - 1, start - 1);
                     texture = texture + self.texture_columns[add] - self.texture_columns[sub];
                     let add = &self.columns[add * ndisp..(add + 1) * ndisp];
                     let sub = &self.columns[sub * ndisp..(sub + 1) * ndisp];
-                    for ((r, &a), &b) in self.running.iter_mut().zip(add).zip(sub) {
-                        *r = *r + a - b;
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    let slid = if (texture as i32) >= c.texture_threshold {
+                        fused_min = Some(super::neon::running_slide_and_min(
+                            &mut self.running,
+                            add,
+                            sub,
+                        ));
+                        true
+                    } else {
+                        super::neon::running_slide(&mut self.running, add, sub)
+                    };
+                    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+                    let slid = super::x86::running_slide(&mut self.running, add, sub);
+                    #[cfg(not(any(
+                        all(feature = "x86", target_arch = "x86_64"),
+                        all(feature = "neon", target_arch = "aarch64")
+                    )))]
+                    let slid = false;
+                    if !slid {
+                        for ((r, &a), &b) in self.running.iter_mut().zip(add).zip(sub) {
+                            *r = *r + u32::from(a) - u32::from(b);
+                        }
                     }
                 }
-                for k in 0..ndisp {
-                    self.sad[ndisp - k] = self.running[k];
-                }
-                let sad = &mut self.sad;
-                let mut mind = 0usize;
-                let mut min_sad = u32::MAX;
-                for i in 0..ndisp {
-                    if sad[i + 1] < min_sad {
-                        min_sad = sad[i + 1];
-                        mind = i;
-                    }
-                }
-                let at = y * width + x;
                 if (texture as i32) < c.texture_threshold {
                     continue;
                 }
+                let running = &self.running;
+                let (min_sad, best_k) = if let Some(found) = fused_min {
+                    found
+                } else {
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    {
+                        super::neon::bm_argmin_u32(running)
+                    }
+                    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                    {
+                        let mut best_k = 0usize;
+                        let mut min_sad = u32::MAX;
+                        for (k, &v) in running.iter().enumerate() {
+                            if v <= min_sad {
+                                min_sad = v;
+                                best_k = k;
+                            }
+                        }
+                        (min_sad, best_k)
+                    }
+                };
                 if c.uniqueness_ratio > 0 {
                     let thresh = min_sad + (min_sad * c.uniqueness_ratio as u32 / 100);
-                    if (0..ndisp).any(|i| (i + 1 < mind || i > mind + 1) && sad[i + 1] <= thresh) {
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    let failed = super::neon::bm_uniqueness_fails_u32(running, best_k, thresh);
+                    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                    let failed = {
+                        let lo_end = best_k.saturating_sub(1);
+                        let hi_start = (best_k + 2).min(ndisp);
+                        running[..lo_end].iter().any(|&v| v <= thresh)
+                            || running[hi_start..].iter().any(|&v| v <= thresh)
+                    };
+                    if failed {
                         continue;
                     }
                 }
-                sad[0] = sad[2];
-                sad[ndisp + 1] = sad[ndisp - 1];
-                let p = sad[mind + 2] as i32;
-                let n = sad[mind] as i32;
-                let dd = p + n - 2 * sad[mind + 1] as i32 + (p - n).abs();
-                let v1 = ndisp as i32 - mind as i32 - 1 + c.min_disparity;
+                let p = if best_k > 0 {
+                    running[best_k - 1]
+                } else {
+                    running[1]
+                } as i32;
+                let n = if best_k + 1 < ndisp {
+                    running[best_k + 1]
+                } else {
+                    running[ndisp - 2]
+                } as i32;
+                let dd = p + n - 2 * min_sad as i32 + (p - n).abs();
+                let v1 = best_k as i32 + c.min_disparity;
                 let frac = if dd != 0 { (p - n) * 256 / dd } else { 0 };
+                let at = y * width + x;
                 out[at] = ((v1 * 256 + frac + 15) >> 4) as i16;
                 self.cost[at] = min_sad;
             }
@@ -366,20 +465,36 @@ fn clip(v: i32, cap: i32) -> u8 {
 /// OpenCV's `prefilterXSobel`: rows in pairs (the row above the first is
 /// row 1, the row below the last is the one above it), the first and last
 /// column `cap`, and the last row of an odd-height image `cap` throughout.
-fn prefilter_xsobel(image: GreyImage<'_>, cap: i32, out: &mut Vec<u8>) {
+fn prefilter_xsobel(image: BorrowedLuma<'_>, cap: i32, out: &mut Vec<u8>) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if super::rvv::prefilter_xsobel(image.as_borrowed(), cap, out) {
+        return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::neon::prefilter_xsobel(image.as_borrowed(), cap, out) {
+        return;
+    }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if super::x86::prefilter_xsobel(image.as_borrowed(), cap, out) {
+        return;
+    }
     let (width, height) = (image.width(), image.height());
     out.clear();
     out.resize(width * height, cap as u8);
     let mut y = 0;
     while y + 1 < height {
-        let r1 = image.row(y);
+        let r1 = image.line(y);
         let r0 = if y > 0 {
-            image.row(y - 1)
+            image.line(y - 1)
         } else {
-            image.row(1)
+            image.line(1)
         };
-        let r2 = image.row(y + 1);
-        let r3 = if y + 2 < height { image.row(y + 2) } else { r1 };
+        let r2 = image.line(y + 1);
+        let r3 = if y + 2 < height {
+            image.line(y + 2)
+        } else {
+            r1
+        };
         for x in 1..width - 1 {
             let g = |r: &[u8]| i32::from(r[x + 1]) - i32::from(r[x - 1]);
             let (d0, d1, d2, d3) = (g(r0), g(r1), g(r2), g(r3));
@@ -393,7 +508,7 @@ fn prefilter_xsobel(image: GreyImage<'_>, cap: i32, out: &mut Vec<u8>) {
 /// OpenCV's `prefilterNorm`: the centre (weight 4, plus its 4-neighbours)
 /// against the `size` box sum, in fixed point, clipped and shifted by `cap`.
 fn prefilter_norm(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     size: usize,
     cap: i32,
     vsum: &mut Vec<i32>,
@@ -410,22 +525,22 @@ fn prefilter_norm(
     let pad = half + 1;
     vsum.clear();
     vsum.resize(width + 2 * pad, 0);
-    let row0 = image.row(0);
+    let row0 = image.line(0);
     for x in 0..width {
         vsum[pad + x] = i32::from(row0[x]) * (half as i32 + 2);
     }
     for yy in 1..half {
-        let row = image.row(yy.min(height - 1));
+        let row = image.line(yy.min(height - 1));
         for x in 0..width {
             vsum[pad + x] += i32::from(row[x]);
         }
     }
     for y in 0..height {
-        let top = image.row(y.saturating_sub(half + 1));
-        let bottom = image.row((y + half).min(height - 1));
-        let prev = image.row(y.saturating_sub(1));
-        let curr = image.row(y);
-        let next = image.row((y + 1).min(height - 1));
+        let top = image.line(y.saturating_sub(half + 1));
+        let bottom = image.line((y + half).min(height - 1));
+        let prev = image.line(y.saturating_sub(1));
+        let curr = image.line(y);
+        let next = image.line((y + 1).min(height - 1));
         for x in 0..width {
             vsum[pad + x] = (vsum[pad + x] + i32::from(bottom[x]) - i32::from(top[x])) & 0xFFFF;
         }

@@ -6,23 +6,36 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 1092 | 312 | 0 | 544 |
-| x86 | 1384 | 304 | 0 | 260 |
-| neon | 1314 | 304 | 0 | 330 |
+| portable-simd | 1092 | 397 | 0 | 459 |
+| x86 | 1480 | 285 | 0 | 183 |
+| neon | 1410 | 357 | 0 | 181 |
 | rayon | 1692 | 25 | 0 | 231 |
 
 ## Operations not fully covered
 
 | Crate | Operation | portable-simd | x86 | neon | rayon |
 | --- | --- | --- | --- | --- | --- |
+| color | histogram_color | 0/6 | 0/6 | 0/6 | yes |
 | color | hls_to_rgb | 0/36 | 0/36 | 0/36 | yes |
+| color | joint_histogram | 0/6 | 0/6 | 0/6 | yes |
+| color | lab_to_rgb | n/a | yes | 0/36 | yes |
 | color | luv_to_rgb | 0/36 | 0/36 | 0/36 | yes |
+| color | measure_color_percentiles | 0/6 | 0/6 | 0/6 | yes |
 | color | rgb_to_hls | 0/36 | 0/36 | 0/36 | yes |
+| color | rgb_to_lab | n/a | yes | 0/36 | yes |
 | color | rgb_to_luv | 0/36 | 0/36 | 0/36 | yes |
-| color | rgb_to_xyz | 0/36 | 0/36 | 0/36 | yes |
-| color | xyz_to_rgb | 0/36 | 0/36 | 0/36 | yes |
-| color | yuv_to_rgb | 0/24 | 0/24 | 0/24 | yes |
+| color | rgb_to_xyz | 0/36 | yes | yes | yes |
+| color | xyz_to_rgb | 0/36 | yes | yes | yes |
+| color | yuv_to_rgb | 0/24 | yes | yes | yes |
+| contour | connected_component_boundaries | 0/2 | 0/2 | 0/2 | n/a |
+| contour | connected_component_external_boundaries | 0/2 | 0/2 | 0/2 | n/a |
+| contour | link_runs_ccomp_boundaries | 0/2 | 0/2 | 0/2 | n/a |
+| contour | link_runs_external_boundaries | 0/2 | 0/2 | 0/2 | n/a |
+| contour | suzuki_abe_ccomp_border_following | 0/2 | 0/2 | 0/2 | n/a |
+| contour | suzuki_abe_ccomp_border_following_release_scratch | 0/2 | 0/2 | 0/2 | n/a |
+| contour | suzuki_abe_external_border_following | 0/2 | 0/2 | 0/2 | n/a |
 | features | brief | yes | yes | yes | 0/3 |
+| features | corner_subpix | 0/2 | 0/2 | 0/2 | n/a |
 | features | fast | yes | yes | yes | 0/3 |
 | features | good_features | yes | yes | yes | 0/3 |
 | features | match | yes | yes | yes | 0/1 |
@@ -36,3 +49,20 @@ cell on one axis.
 | geometry | warp_perspective_cubic | 0/8 | 0/8 | 0/8 | yes |
 | geometry | warp_perspective_lanczos3 | 0/8 | 0/8 | 0/8 | yes |
 | geometry | warp_perspective_linear | 0/8 | yes | yes | yes |
+| mask | clear_border | 0/2 | 0/2 | 0/2 | n/a |
+| mask | component_stats_block2x2_run_length | 0/2 | 0/2 | 0/2 | n/a |
+| mask | component_stats_quad_like_candidates | 0/2 | yes | yes | n/a |
+| mask | component_stats_run_length | 0/2 | yes | yes | n/a |
+| mask | component_stats_run_length_release_workspace | 0/2 | yes | yes | n/a |
+| mask | connected_components | 0/2 | yes | yes | n/a |
+| mask | distance_transform | 0/2 | 0/2 | 0/2 | n/a |
+| mask | distance_transform_chessboard | 0/2 | 0/2 | 0/2 | n/a |
+| mask | distance_transform_cityblock | 0/2 | 0/2 | 0/2 | n/a |
+| mask | distance_transform_l2 | 0/2 | 0/2 | 0/2 | yes |
+| mask | distance_transform_signed_l2_bias128 | 0/2 | 0/2 | 0/2 | yes |
+| mask | flood_fill_luma_tolerance | 0/20 | 0/20 | 0/20 | n/a |
+| mask | flood_fill_seeded | 0/2 | 0/2 | 0/2 | n/a |
+| mask | prepare_watershed | 0/2 | 0/2 | 0/2 | yes |
+| mask | reconstruct_morphology | 0/2 | 0/2 | 0/2 | n/a |
+| motion | extract_regions | 0/2 | 0/2 | 0/2 | n/a |
+| sampling | extract_patch | 0/1 | 0/1 | 0/1 | n/a |

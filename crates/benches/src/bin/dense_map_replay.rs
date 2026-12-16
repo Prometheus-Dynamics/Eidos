@@ -22,9 +22,16 @@
 //! `--sweep-repeat N` runs each keyframe's sweep N times and reports the
 //! fastest (timing only; the depth is the same every run).
 //!
+//! With the `stage-metrics` feature, `--stage-metrics OUT.csv` writes the
+//! per-stage hardware counters, allocations and analytic bytes of the run
+//! (`docs/stage-metrics.md`): each keyframe (`dense.keyframe`) with its
+//! steps (`sweep`, `consistency`, `integrate`, ...) and the sweep's stages
+//! (`sweep.planes`, `sweep.aggregate`, ...) inside them, and the frames'
+//! halving (`read frame`); per-frame columns are per keyframe.
+//!
 //! `MAP_JSON` is the output of `live_map_replay` (its `live` poses) or of
 //! `tag_map_replay` (its `smoothed` poses), with the camera it calibrated.
-//! The frames are halved (`downsample_half`, `half_calibration`). Every
+//! The frames are halved (`downsample_halvings`, `CameraCalibration::halved`). Every
 //! `--key-every`-th posed frame is a keyframe; its depth comes from a plane
 //! sweep against up to four posed frames within `--window` frames of it,
 //! chosen 10 to 80 cm away (two before and two after it, or four before with
@@ -41,6 +48,7 @@
 //! binary PLY next to the JSON, which also holds a quarter-size inverse
 //! depth PNG per keyframe and the times of every step.
 
+use eidos_frame::BorrowedLuma;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -51,20 +59,28 @@ use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, RotationMatrix3,
     Se3Transform, Translation3,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap, FamilyCombine,
-    FillReport, GreyImage, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig, PlanePrior,
-    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SweepView,
-    downsample_half, fit_planes, half_calibration,
+    CensusCost, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap,
+    FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig, PlanePrior,
+    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths, SweepView,
+    downsample_halvings, fit_planes,
 };
 use eidos_reconstruction::{
-    CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
-    PointCloud, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume, extract_surface_points,
-    remove_small_components, write_mesh_ply,
+    CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlanarConfig,
+    PlyFormat, PointCloud, PostConfig, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume,
+    extract_surface_points, post_process, write_mesh_ply,
 };
 
 type BoxError = Box<dyn std::error::Error>;
+
+#[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+#[global_allocator]
+static ALLOC: eidos_benches::stage_metrics::CountingAlloc =
+    eidos_benches::stage_metrics::CountingAlloc;
 
 struct Args {
     map: String,
@@ -75,18 +91,33 @@ struct Args {
     key_every: usize,
     window: usize,
     voxel: f32,
+    /// `--truncation M`: the TSDF truncation band in metres (0: four voxels).
+    truncation: f32,
     min_depth: f64,
     max_depth: f64,
     planes: usize,
     causal: bool,
     snap_every: usize,
+    /// Memory probe: a line per this-many keyframes (0: off).
+    mem_every: usize,
     min_weight: f32,
     consistency: f64,
     confidence_weight: bool,
     census_radius: usize,
+    /// `--sgm-eight`: aggregate along the four axes and the diagonals (the
+    /// default aggregates along the four axes only).
+    sgm_eight: bool,
+    /// `--depth-weight M`: fusion weight `(M / depth)^2` (capped at 1), normalized
+    /// to a mean of 1 per keyframe (3 m by default; 0 for none).
+    depth_weight: f32,
+    /// `--grazing-weight`: fusion weight `|cos|` of the angle between the
+    /// surface normal (from the depth gradient) and the ray, normalized like
+    /// `--depth-weight`.
+    grazing_weight: bool,
     cost_radius: usize,
     p2: u16,
     min_margin: f32,
+    speckle_max_size: usize,
     silhouette_weight: f32,
     carving: bool,
     start: usize,
@@ -102,21 +133,31 @@ struct Args {
     /// the truncation band, never average into one surface.
     submap_keyframes: usize,
     sweep_dirs: Vec<[f64; 3]>,
+    /// Each sweep direction's opposite family too (`--opposite`).
+    opposite: bool,
     sweep_combine: FamilyCombine,
+    census_cost: CensusCost,
+    slanted_cost: Option<CensusCost>,
     fill_planes: bool,
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
     sweep_repeat: usize,
-    /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search; 4 by default).
+    /// Per-stage hardware metrics (`stage-metrics` feature).
+    stage_metrics: Option<String>,
+    /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search; 3 by default).
     coarse_band: usize,
-    /// Halvings of the coarse level (1: half the sweep size, 2: quarter).
+    /// Halvings of the coarse level (1: half the sweep size, 2: quarter, the default).
     coarse_halvings: usize,
-    /// Planes of the coarse sweep (0: half the sweep's; 12 by default).
+    /// Planes of the coarse sweep (0: half the sweep's; 24 by default).
     coarse_planes: usize,
     /// Neighbour views per keyframe (half before, half after; all before with `--causal`). Two by default.
     views: usize,
     /// `--min-component N`: connected mesh pieces of fewer triangles go (0: keep all; default 30).
     min_component: usize,
+    /// Mesh post-processing (`post_process`): see `--dup`, `--planar`, `--smooth`, `--fill`.
+    post: PostConfig,
+    /// `--raw-mesh PATH`: the mesh before cleanup, with normals and each vertex's submap, as JSON for mesh_post.
+    raw_mesh: String,
     /// `--plane-prior`: fills the depth still empty after the sweep and fill
     /// from planes fitted to the map's sparse points, where photo-consistent.
     plane_prior: bool,
@@ -129,6 +170,8 @@ struct Args {
     temporal_low: f32,
     /// `--temporal-fixed`: seeds use the fixed relative noise, not the plane spacing.
     temporal_fixed: bool,
+    grid_step: usize,
+    plane_step: usize,
 }
 
 /// A scene direction of the map frame by its name.
@@ -162,18 +205,24 @@ fn parse_args() -> Result<Args, BoxError> {
         key_every: 6,
         window: 45,
         voxel: 0.04,
+        truncation: 0.0,
         min_depth: 0.3,
         max_depth: 12.0,
-        planes: 48,
+        planes: 96,
         causal: false,
         snap_every: 5,
+        mem_every: 0,
         min_weight: 2.0,
         consistency: 0.0,
         confidence_weight: false,
-        census_radius: 2,
+        census_radius: 3,
+        sgm_eight: false,
+        depth_weight: 3.0,
+        grazing_weight: false,
         cost_radius: 2,
         p2: 240,
         min_margin: 0.25,
+        speckle_max_size: 0,
         silhouette_weight: 1.0,
         // Off by default: in submaps of 20 keyframes the weight cap revises
         // as much as carving does (31.7k surface voxels either way on the
@@ -190,20 +239,28 @@ fn parse_args() -> Result<Args, BoxError> {
         // voxels (37.6k triangles); submaps of 20 keyframes keep 86k (154k).
         submap_keyframes: 20,
         sweep_dirs: Vec::new(),
+        opposite: false,
         sweep_combine: FamilyCombine::Cost,
+        census_cost: CensusCost::Warp,
+        slanted_cost: None,
         fill_planes: false,
         depth_dir: String::new(),
         sweep_repeat: 1,
+        stage_metrics: None,
         views: 2,
-        coarse_band: 4,
-        coarse_halvings: 1,
-        coarse_planes: 12,
+        coarse_band: 3,
+        coarse_halvings: 2,
+        coarse_planes: 24,
         temporal: None,
         temporal_low: 0.25,
         temporal_fixed: false,
         min_component: 30,
+        post: PostConfig::default(),
+        raw_mesh: String::new(),
         plane_prior: false,
         plane_tol: 12.0,
+        grid_step: 4,
+        plane_step: 4,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -220,6 +277,14 @@ fn parse_args() -> Result<Args, BoxError> {
         }
         if flag == "--confidence-weight" {
             args.confidence_weight = true;
+            continue;
+        }
+        if flag == "--grazing-weight" {
+            args.grazing_weight = true;
+            continue;
+        }
+        if flag == "--sgm-eight" {
+            args.sgm_eight = true;
             continue;
         }
         if flag == "--fill-planes" {
@@ -242,6 +307,7 @@ fn parse_args() -> Result<Args, BoxError> {
         match flag.as_str() {
             "--halvings" => args.halvings = value.parse()?,
             "--submap-keyframes" => args.submap_keyframes = value.parse()?,
+            "--opposite" => args.opposite = value.parse()?,
             "--sweep-dirs" => {
                 args.sweep_dirs = value
                     .split(',')
@@ -260,7 +326,31 @@ fn parse_args() -> Result<Args, BoxError> {
                 }
             }
             "--depth-dir" => args.depth_dir = value,
+            "--census-cost" => {
+                args.census_cost = match value.as_str() {
+                    "warp" => CensusCost::Warp,
+                    "nearest" => CensusCost::Nearest,
+                    "blend" => CensusCost::Blend,
+                    "up2" => CensusCost::Upsampled,
+                    _ => return Err("--census-cost is warp, nearest, blend or up2".into()),
+                };
+            }
+            "--slanted-cost" => {
+                args.slanted_cost = Some(match value.as_str() {
+                    "warp" => CensusCost::Warp,
+                    "nearest" => CensusCost::Nearest,
+                    "blend" => CensusCost::Blend,
+                    "up2" => CensusCost::Upsampled,
+                    _ => return Err("--slanted-cost is warp, nearest, blend or up2".into()),
+                });
+            }
             "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
+            "--stage-metrics" => {
+                if !cfg!(all(feature = "stage-metrics", target_os = "linux")) {
+                    return Err("--stage-metrics needs the stage-metrics feature (Linux)".into());
+                }
+                args.stage_metrics = Some(value);
+            }
             "--coarse-band" => args.coarse_band = value.parse()?,
             "--coarse-halvings" => args.coarse_halvings = value.parse()?,
             "--coarse-planes" => args.coarse_planes = value.parse()?,
@@ -269,22 +359,56 @@ fn parse_args() -> Result<Args, BoxError> {
             "--key-every" => args.key_every = value.parse()?,
             "--window" => args.window = value.parse()?,
             "--voxel" => args.voxel = value.parse()?,
+            "--truncation" => args.truncation = value.parse()?,
             "--min-depth" => args.min_depth = value.parse()?,
             "--max-depth" => args.max_depth = value.parse()?,
             "--planes" => args.planes = value.parse()?,
+            "--grid-step" => args.grid_step = value.parse()?,
+            "--plane-step" => args.plane_step = value.parse()?,
             "--snap-every" => args.snap_every = value.parse()?,
+            "--mem-report" => args.mem_every = value.parse()?,
             "--min-weight" => args.min_weight = value.parse()?,
             "--consistency" => args.consistency = value.parse()?,
             "--census-radius" => args.census_radius = value.parse()?,
+            "--depth-weight" => args.depth_weight = value.parse()?,
             "--cost-radius" => args.cost_radius = value.parse()?,
             "--p2" => args.p2 = value.parse()?,
             "--min-margin" => args.min_margin = value.parse()?,
+            "--speckle-max-size" => args.speckle_max_size = value.parse()?,
             "--silhouette-weight" => args.silhouette_weight = value.parse()?,
             "--start" => args.start = value.parse()?,
             "--max-weight" => args.max_weight = value.parse()?,
             "--carve-every" => args.carve_every = value.parse()?,
             "--end" => args.end = value.parse()?,
             "--min-component" => args.min_component = value.parse()?,
+            "--raw-mesh" => args.raw_mesh = value.clone(),
+            "--dup" => args.post.duplicate_voxels = value.parse()?,
+            "--dup-cos" => args.post.duplicate_cos = value.parse()?,
+            "--planar" => {
+                let tolerance: f32 = value.parse()?;
+                args.post.planar = (tolerance > 0.0).then(|| PlanarConfig {
+                    tolerance,
+                    ..args.post.planar.unwrap_or_default()
+                });
+            }
+            "--planar-cos" => {
+                let min_cos: f32 = value.parse()?;
+                args.post.planar = Some(PlanarConfig {
+                    min_cos,
+                    ..args.post.planar.unwrap_or_default()
+                });
+            }
+            "--planar-min" => {
+                let min_triangles: usize = value.parse()?;
+                args.post.planar = Some(PlanarConfig {
+                    min_triangles,
+                    ..args.post.planar.unwrap_or_default()
+                });
+            }
+            "--smooth" => args.post.smooth.iterations = value.parse()?,
+            "--smooth-lambda" => args.post.smooth.lambda = value.parse()?,
+            "--smooth-mu" => args.post.smooth.mu = value.parse()?,
+            "--fill" => args.post.fill_edges = value.parse()?,
             "--temporal-low" => args.temporal_low = value.parse()?,
             "--plane-tol" => args.plane_tol = value.parse()?,
             "--temporal-rel" => {
@@ -408,27 +532,91 @@ fn grey_lease(
     pixels: &[u8],
     width: usize,
     height: usize,
-    pool: &BufferPool,
+    pool: &FramePool,
 ) -> Result<FrameLease, BoxError> {
     let size = width * height;
-    let mut buffer = pool.lease();
-    buffer.resize(size);
-    buffer.as_mut_slice().copy_from_slice(&pixels[..size]);
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, 0),
-        buffer,
-        size,
-        width,
-    ))
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)?;
+    let mut frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..size].copy_from_slice(&pixels[..size]);
+    }
+    Ok(frame)
 }
 
 /// A depth map at half size again, as inverse depth in 8 bits (near is
 /// bright, no depth is black), for a viewer.
+/// The per-pixel fusion weights of a keyframe's depth (see `--depth-weight`,
+/// `--grazing-weight`, and `--confidence-weight` for the confidence factor),
+/// zero where there is no depth.
+fn fusion_weights(
+    map: &DepthMap,
+    calibration: &CameraCalibration,
+    width: usize,
+    height: usize,
+    args: &Args,
+) -> Vec<f32> {
+    let f = calibration.intrinsics.fx as f32;
+    let mut out = vec![0.0f32; width * height];
+    let depth = |x: usize, y: usize| map.depth[y * width + x];
+    for y in 0..height {
+        for x in 0..width {
+            let z = depth(x, y);
+            if z.is_nan() || z <= 0.0 {
+                continue;
+            }
+            let mut w = if args.confidence_weight {
+                map.confidence[y * width + x]
+            } else {
+                1.0
+            };
+            if args.depth_weight > 0.0 {
+                w *= ((args.depth_weight / z).powi(2)).min(1.0);
+            }
+            if args.grazing_weight {
+                // Depth slopes in metres per metre, with X = z u / f: dz/dX = dz/du f / z.
+                let slope = |a: f32, b: f32| {
+                    if a > 0.0 && b > 0.0 {
+                        (b - a) / 2.0
+                    } else {
+                        0.0
+                    }
+                };
+                let (zl, zr) = (
+                    if x > 0 { depth(x - 1, y) } else { 0.0 },
+                    if x + 1 < width { depth(x + 1, y) } else { 0.0 },
+                );
+                let (zu, zd) = (
+                    if y > 0 { depth(x, y - 1) } else { 0.0 },
+                    if y + 1 < height { depth(x, y + 1) } else { 0.0 },
+                );
+                let sx = slope(zl, zr) * f / z;
+                let sy = slope(zu, zd) * f / z;
+                w *= 1.0 / (1.0 + sx * sx + sy * sy).sqrt();
+            }
+            out[y * width + x] = w;
+        }
+    }
+    // Normalize to a mean of 1 over the valid pixels, so the TSDF's weight
+    // thresholds keep their meaning.
+    let (sum, count) = out
+        .iter()
+        .filter(|w| **w > 0.0)
+        .fold((0.0f64, 0usize), |(s, n), &w| (s + f64::from(w), n + 1));
+    if count > 0 && sum > 0.0 {
+        let scale = (count as f64 / sum) as f32;
+        out.iter_mut().for_each(|w| *w *= scale);
+    }
+    out
+}
+
 fn depth_preview(map: &DepthMap, max_depth: f64) -> (Vec<u8>, usize, usize) {
     let (w, h) = (map.width() / 2, map.height() / 2);
     let mut out = vec![0u8; w * h];
@@ -483,19 +671,15 @@ fn halve_into(
     out: &mut Vec<u8>,
     scratch: &mut Vec<u8>,
 ) -> Result<(), BoxError> {
-    if halvings == 0 {
-        out.clear();
-        out.extend_from_slice(&pixels[..width * height]);
-        return Ok(());
-    }
-    let (mut w, mut h) = (width, height);
-    for step in 0..halvings {
-        let src: &[u8] = if step == 0 { pixels } else { scratch };
-        (w, h) = downsample_half(GreyImage::tight(src, w, h)?, out)?;
-        if step + 1 < halvings {
-            core::mem::swap(scratch, out);
-        }
-    }
+    downsample_halvings(
+        BorrowedLuma::tight_grey(pixels, width, height)?,
+        halvings,
+        scratch,
+        out,
+    )?;
+    // `out` may hold a larger step's capacity (three halvings or more): kept
+    // frames would hold it for their whole window.
+    out.shrink_to_fit();
     Ok(())
 }
 
@@ -558,6 +742,22 @@ fn rss_checkpoint(stage: &str, keyframes: usize) {
     );
 }
 
+/// Resident and peak memory in MB now, from `/proc/self/status`.
+fn rss_now() -> (f64, f64) {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return (0.0, 0.0);
+    };
+    let field = |name: &str| {
+        status
+            .lines()
+            .find(|l| l.starts_with(name))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|kb| kb.parse::<f64>().ok())
+            .map_or(0.0, |kb| kb / 1024.0)
+    };
+    (field("VmRSS:"), field("VmHWM:"))
+}
+
 /// Runs `call`; when the heap shim is preloaded and `warm`, tallies its heap
 /// activity under `name`.
 fn measured<R>(
@@ -567,6 +767,7 @@ fn measured<R>(
     warm: bool,
     call: impl FnOnce() -> R,
 ) -> R {
+    let _stage = eidos_core::stage_probe::StageScope::enter(name);
     match heap {
         Some(counter) => {
             let (result, stats) = counter.measure_call(call);
@@ -597,10 +798,7 @@ fn write_depth_pgm(path: &str, map: &DepthMap) -> Result<(), BoxError> {
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
     let (calibration, poses) = load_map(&args.map)?;
-    let mut half = calibration;
-    for _ in 0..args.halvings {
-        half = half_calibration(&half);
-    }
+    let half = calibration.halved(args.halvings as u32);
     let (hw, hh) = (args.width >> args.halvings, args.height >> args.halvings);
     if !args.depth_dir.is_empty() {
         std::fs::create_dir_all(&args.depth_dir)?;
@@ -618,8 +816,19 @@ fn main() -> Result<(), BoxError> {
         cost_radius: args.cost_radius,
         p2: args.p2,
         min_margin: args.min_margin,
+        speckle_max_size: args.speckle_max_size,
         directions,
+        opposite: args.opposite,
         combine: args.sweep_combine,
+        census_cost: args.census_cost,
+        slanted_cost: args.slanted_cost,
+        paths: Some(if args.sgm_eight {
+            SgmPaths::Eight
+        } else {
+            SgmPaths::Four
+        }),
+        grid_step: args.grid_step,
+        plane_step: args.plane_step,
         ..PlaneSweepConfig::default()
     });
     let mut filler = PlaneFill::new(PlaneFillConfig::default());
@@ -663,6 +872,11 @@ fn main() -> Result<(), BoxError> {
     // overturn what earlier ones put there.
     let mut volume = TsdfVolume::new(TsdfConfig {
         max_weight: args.max_weight,
+        truncation: if args.truncation > 0.0 {
+            args.truncation
+        } else {
+            4.0 * args.voxel
+        },
         ..TsdfConfig::with_voxel_size(args.voxel)
     })
     .map_err(|e| format!("{e:?}"))?;
@@ -683,7 +897,7 @@ fn main() -> Result<(), BoxError> {
         ..integration
     })
     .map_err(|e| format!("{e:?}"))?;
-    let pool = BufferPool::with_limits(4, hw * hh / 4 + 64, 4);
+    let pool: FramePool<()> = FramePool::host(4, BufferSize::new((hw * hh / 4 + 64).max(1), 0))?;
 
     let mut readers: Vec<BufReader<File>> = args
         .raws
@@ -699,6 +913,7 @@ fn main() -> Result<(), BoxError> {
         max_reprojection_px: 3.0,
         max_relative_depth: args.consistency,
         min_views: 1,
+        ..ConsistencyConfig::default()
     });
     let mut agreeing = Vec::new();
     // The two previous keyframes' depth maps (before filtering) and poses.
@@ -706,6 +921,8 @@ fn main() -> Result<(), BoxError> {
     let mut cloud = PointCloud::default();
     let mut extractor = MeshExtractor::new();
     let (mut frozen, mut piece) = (TriangleMesh::default(), TriangleMesh::default());
+    // Each frozen vertex's submap.
+    let mut frozen_submap: Vec<u32> = Vec::new();
     let mut submaps = 0usize;
     let mut surface: Vec<[f64; 6]> = Vec::new();
     let mut seen: HashMap<[i32; 3], usize> = HashMap::new();
@@ -719,11 +936,18 @@ fn main() -> Result<(), BoxError> {
     let heap = heap_counter();
     let mut tally = HeapTally::default();
     let (mut sweep_ms, mut integrate_ms, mut snap_ms) = (Vec::new(), Vec::new(), 0.0);
+    // The CPU sweep's time per stage, per keyframe (the CPU backend).
+    let mut cpu_stages: Vec<[(&'static str, f64); 10]> = Vec::new();
     // Cost evaluations (pixel-plane pairs over the families) and pixels, summed over the keyframes.
     let (mut plane_pairs, mut swept_pixels) = (0usize, 0usize);
     let mut posed_count = 0usize;
     let mut frame = 0usize;
     let started = Instant::now();
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if args.stage_metrics.is_some() {
+        let counted = eidos_benches::stage_metrics::start()?;
+        eprintln!("stage metrics: counting {counted:?}");
+    }
     loop {
         let more = loop {
             if reader >= readers.len() || frame >= args.end {
@@ -792,9 +1016,19 @@ fn main() -> Result<(), BoxError> {
             if chosen.is_empty() {
                 continue;
             }
-            let image = |f: usize| -> Result<GreyImage<'_>, BoxError> {
+            eidos_core::stage_probe::enter("dense.keyframe");
+            #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+            {
+                // The sweep reads the key and its neighbours once at sweep
+                // size and writes the depth map (depth and confidence f32,
+                // views u8) once.
+                let pixels = (hw * hh) as u64;
+                let read = pixels * (1 + chosen.len() as u64) * args.sweep_repeat as u64;
+                eidos_benches::stage_metrics::needed("sweep", read, pixels * 9);
+            }
+            let image = |f: usize| -> Result<BorrowedLuma<'_>, BoxError> {
                 let k = kept.iter().find(|k| k.frame == f).ok_or("frame not kept")?;
-                Ok(GreyImage::tight(&k.grey, hw, hh)?)
+                Ok(BorrowedLuma::tight_grey(&k.grey, hw, hh)?)
             };
             let neighbours = chosen
                 .iter()
@@ -802,12 +1036,15 @@ fn main() -> Result<(), BoxError> {
                     Ok(SweepView {
                         image: image(f)?,
                         reference_from_camera: poses[&f],
+                        calibration: None,
                     })
                 })
                 .collect::<Result<Vec<_>, BoxError>>()?;
-            let key_view = SweepView {
-                image: image(key)?,
+            let key_luma = image(key)?;
+            let make_key_view = || SweepView {
+                image: key_luma.as_borrowed(),
                 reference_from_camera: key_pose,
+                calibration: None,
             };
             let warm = keyframe_count >= 10;
             // The fastest of `--sweep-repeat` runs (the same inputs each time).
@@ -819,7 +1056,7 @@ fn main() -> Result<(), BoxError> {
                     if args.coarse_band > 0 {
                         sweep.compute_coarse_to_fine(
                             &half,
-                            key_view,
+                            make_key_view(),
                             &neighbours,
                             &mut map,
                             args.coarse_band,
@@ -827,14 +1064,14 @@ fn main() -> Result<(), BoxError> {
                             args.coarse_planes,
                         )
                     } else {
-                        sweep.compute(&half, key_view, &neighbours, &mut map)
+                        sweep.compute(&half, make_key_view(), &neighbours, &mut map)
                     }
                 })?;
                 let filled = if args.fill_planes {
                     measured(heap, &mut tally, "fill planes", warm, || {
                         filler.fill(
                             &half,
-                            key_view,
+                            make_key_view(),
                             &neighbours,
                             (args.min_depth, args.max_depth),
                             &mut map,
@@ -857,7 +1094,7 @@ fn main() -> Result<(), BoxError> {
                 core::mem::swap(&mut map, &mut converged);
             }
             let prior_filled = if args.plane_prior && !planes.is_empty() {
-                prior.fill(&half, key_view, &neighbours, &planes, &mut map)?
+                prior.fill(&half, make_key_view(), &neighbours, &planes, &mut map)?
             } else {
                 0
             };
@@ -868,6 +1105,7 @@ fn main() -> Result<(), BoxError> {
                     .map(|(m, p)| PosedDepth {
                         map: m,
                         reference_from_camera: *p,
+                        calibration: None,
                     })
                     .collect();
                 measured(heap, &mut tally, "consistency", warm, || {
@@ -882,11 +1120,16 @@ fn main() -> Result<(), BoxError> {
                 write_depth_pgm(&format!("{}/depth_{key:05}.pgm", args.depth_dir), &map)?;
             }
             sweep_ms.push(best_ms);
+            cpu_stages.push(sweep.stage_ms());
             let key_grey = &kept.iter().find(|k| k.frame == key).ok_or("key")?.grey;
             let tick = Instant::now();
+            let fused = (args.depth_weight > 0.0 || args.grazing_weight)
+                .then(|| fusion_weights(&map, &half, hw, hh, &args));
             let depth = DepthImage::tight(&map.depth, hw, hh)
                 .and_then(|d| {
-                    if args.confidence_weight || args.temporal.is_some() {
+                    if let Some(w) = &fused {
+                        d.with_weight(w)
+                    } else if args.confidence_weight || args.temporal.is_some() {
                         d.with_weight(&map.confidence)
                     } else {
                         Ok(d)
@@ -915,6 +1158,7 @@ fn main() -> Result<(), BoxError> {
                 "fill_planes": filled.planes,
                 "textureless": filled.textureless as f64 / report.pixels.max(1) as f64,
                 "sweep_ms": sweep_ms.last(),
+                "cpu_stages_ms": sweep.stage_ms().iter().map(|(n, ms)| ((*n).to_string(), *ms)).collect::<std::collections::BTreeMap<_, _>>(),
                 "integrate_ms": integrate_ms.last(),
                 "depth_png": base64(&png),
             });
@@ -923,8 +1167,58 @@ fn main() -> Result<(), BoxError> {
             }
             serde_json::to_writer(&mut keyframe_out, &record)?;
             keyframe_count += 1;
+            eidos_core::stage_probe::leave("dense.keyframe");
+            #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+            eidos_benches::stage_metrics::frame_done();
             if keyframe_count == 1 || keyframe_count == 50 || keyframe_count == 200 {
                 rss_checkpoint("keyframe", keyframe_count);
+            }
+            if args.mem_every > 0
+                && (keyframe_count == 1 || keyframe_count.is_multiple_of(args.mem_every))
+            {
+                let mb = |b: usize| b as f64 / 1048576.0;
+                let live = heap.map_or(0, |h| h.snapshot().live_bytes as usize);
+                let kept_bytes: usize = kept.iter().map(|k| k.grey.capacity()).sum::<usize>()
+                    + spare.iter().map(|v| v.capacity()).sum::<usize>();
+                let prev_bytes: usize = previous
+                    .iter()
+                    .map(|(m, _)| {
+                        m.depth.capacity() * 4 + m.confidence.capacity() * 4 + m.views.capacity()
+                    })
+                    .sum();
+                let mesh_bytes = |m: &TriangleMesh| {
+                    m.positions.capacity() * 12
+                        + m.normals.capacity() * 12
+                        + m.grey.capacity()
+                        + m.triangles.capacity() * 12
+                };
+                let known = volume.memory_bytes()
+                    + extractor.memory_bytes()
+                    + mesh_bytes(&frozen)
+                    + mesh_bytes(&piece)
+                    + kept_bytes
+                    + prev_bytes
+                    + surface.capacity() * 48
+                    + cloud.positions.capacity() * 24
+                    + seen.capacity() * 40;
+                let (rss, hwm) = rss_now();
+                eprintln!(
+                    "mem kf {keyframe_count}: live {:.1} rss {:.1} hwm {:.1} | known {:.1}: volume {:.1} extractor {:.1} frozen {:.1} piece {:.1} kept {:.1} prev {:.1} surface {:.1} cloud {:.1} seen {:.1} | other {:.1} | submaps {submaps}",
+                    mb(live),
+                    rss,
+                    hwm,
+                    mb(known),
+                    mb(volume.memory_bytes()),
+                    mb(extractor.memory_bytes()),
+                    mb(mesh_bytes(&frozen)),
+                    mb(mesh_bytes(&piece)),
+                    mb(kept_bytes),
+                    mb(prev_bytes),
+                    mb(surface.capacity() * 48),
+                    mb(cloud.positions.capacity() * 24),
+                    mb(seen.capacity() * 40),
+                    mb(live.saturating_sub(known)),
+                );
             }
             if keyframe_count.is_multiple_of(args.snap_every) {
                 let tick = Instant::now();
@@ -959,8 +1253,12 @@ fn main() -> Result<(), BoxError> {
                     &mut piece,
                 );
                 append_mesh(&mut frozen, &piece);
-                // The submap's volume is done: give its memory back.
+                frozen_submap.resize(frozen.positions.len(), submaps as u32);
+                // The submap's volume is done: give its memory back, and the
+                // extractor's cached meshes of it (the next volume rebuilds
+                // its own, as `DenseMapper` does).
                 volume.release();
+                extractor = MeshExtractor::new();
                 seen.clear();
                 submaps += 1;
             }
@@ -980,6 +1278,12 @@ fn main() -> Result<(), BoxError> {
         args.min_weight,
     );
     rss_checkpoint("end of frames", keyframe_count);
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if let Some(path) = &args.stage_metrics {
+        let label = format!("dense_map_replay {}x{}", args.width, args.height);
+        eidos_benches::stage_metrics::write_csv(path, &label)?;
+        eprintln!("wrote {path}");
+    }
     let mut mesh = TriangleMesh::default();
     let tick = Instant::now();
     extractor.extract(
@@ -989,14 +1293,27 @@ fn main() -> Result<(), BoxError> {
         },
         &mut mesh,
     );
+    let final_vertices = mesh.positions.len();
     append_mesh(&mut mesh, &frozen);
-    if args.min_component > 0 {
-        let removed = remove_small_components(&mut mesh, args.min_component);
-        eprintln!(
-            "removed {removed} triangles in components under {} triangles",
-            args.min_component
-        );
+    // Each vertex's submap, for the duplicate-surface steps and the raw dump.
+    let mut submap = vec![submaps as u32; final_vertices];
+    submap.extend_from_slice(&frozen_submap);
+    if !args.raw_mesh.is_empty() {
+        write_raw_mesh(&args.raw_mesh, &mesh, &submap)?;
     }
+    let post = PostConfig {
+        min_component: args.min_component,
+        ..args.post
+    };
+    let report = post_process(&mut mesh, &mut submap, args.voxel, &post);
+    eprintln!(
+        "post-process: {} duplicate, {} small-piece triangles removed; planar {} regions ({} vertices); {} holes filled",
+        report.duplicate_triangles,
+        report.component_triangles,
+        report.planar.regions,
+        report.planar.snapped,
+        report.fill.filled,
+    );
     if submaps > 0 {
         eprintln!(
             "{} submaps of {} keyframes",
@@ -1016,12 +1333,24 @@ fn main() -> Result<(), BoxError> {
         s.sort_by(f64::total_cmp);
         s.get(s.len() / 2).copied().unwrap_or(0.0)
     };
-    let families = 1 + 2 * args.sweep_dirs.len();
+    let families = 1 + args.sweep_dirs.len() * if args.opposite { 2 } else { 1 };
     eprintln!(
         "planes per pixel per family {:.2} (of {})",
         plane_pairs as f64 / (swept_pixels.max(1) * families) as f64,
         args.planes
     );
+    if !cpu_stages.is_empty() {
+        let line: Vec<String> = (0..cpu_stages[0].len())
+            .map(|i| {
+                let v: Vec<f64> = cpu_stages.iter().map(|s| s[i].1).collect();
+                format!("{} {:.2}", cpu_stages[0][i].0, median(&v))
+            })
+            .collect();
+        eprintln!(
+            "CPU sweep stages, ms per keyframe (median): {}",
+            line.join(", ")
+        );
+    }
     eprintln!(
         "{frame} frames, {} keyframes in {:.1} s; sweep median {:.0} ms, integrate median {:.0} ms ({})",
         keyframe_count,
@@ -1078,6 +1407,13 @@ fn main() -> Result<(), BoxError> {
         }
         serde_json::to_writer(&mut out, &[r3(p[0]), r3(p[1]), r3(p[2])])?;
     }
+    out.write_all(b"],\"normals\":[")?;
+    for (n, v) in mesh.normals.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(&mut out, &[r3(v[0]), r3(v[1]), r3(v[2])])?;
+    }
     out.write_all(b"],\"triangles\":")?;
     serde_json::to_writer(&mut out, &mesh.triangles)?;
     out.write_all(b"}")?;
@@ -1118,6 +1454,24 @@ fn main() -> Result<(), BoxError> {
     out.flush()?;
     rss_checkpoint("after JSON", keyframe_count);
     eprintln!("wrote {}", args.out);
+    Ok(())
+}
+
+/// Writes the mesh as JSON (positions, normals, grey, triangles and each
+/// vertex's submap), for `mesh_post`.
+fn write_raw_mesh(path: &str, mesh: &TriangleMesh, submap: &[u32]) -> Result<(), BoxError> {
+    let mut out = std::io::BufWriter::new(File::create(path)?);
+    out.write_all(b"{\"positions\":")?;
+    serde_json::to_writer(&mut out, &mesh.positions)?;
+    out.write_all(b",\"normals\":")?;
+    serde_json::to_writer(&mut out, &mesh.normals)?;
+    out.write_all(b",\"grey\":")?;
+    serde_json::to_writer(&mut out, &mesh.grey)?;
+    out.write_all(b",\"triangles\":")?;
+    serde_json::to_writer(&mut out, &mesh.triangles)?;
+    out.write_all(b",\"submap\":")?;
+    serde_json::to_writer(&mut out, submap)?;
+    out.write_all(b"}")?;
     Ok(())
 }
 

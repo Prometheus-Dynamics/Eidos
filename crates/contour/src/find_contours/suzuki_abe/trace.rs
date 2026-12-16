@@ -65,6 +65,10 @@ fn translate_contour_points(points: &mut [PointI], roi_offset: PointI) {
     }
 }
 
+/// A border pixel is marked as having background on its right only when the
+/// neighbour search examined that zero pixel (Suzuki-Abe): external-only
+/// calls need it too, or a hole whose left pixel lies on a traced border is
+/// never started as a hole and its far side starts an outer trace.
 pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
     labels: &mut [u8],
     point_buffers: &mut Vec<Vec<PointI>>,
@@ -78,8 +82,8 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
 ) -> Contour {
     let mut points = point_buffers.pop().unwrap_or_default();
     points.clear();
-    let point_offset_x = roi_offset.x.saturating_sub(1);
-    let point_offset_y = roi_offset.y.saturating_sub(1);
+    // Padded coordinates: one less is the mask's, then the offset saturates
+    // as on the 16- and 32-bit routes.
 
     let start_index = start_y * padded_width + start_x;
     let direction_offsets = suzuki_u8_direction_offsets(padded_width);
@@ -99,8 +103,8 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
         push_contour_point::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (start_x as i32).saturating_add(point_offset_x),
-                y: (start_y as i32).saturating_add(point_offset_y),
+                x: (start_x as i32 - 1).saturating_add(roi_offset.x),
+                y: (start_y as i32 - 1).saturating_add(roi_offset.y),
             },
         );
         return Contour { points };
@@ -126,14 +130,15 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
         push_contour_point_with_known_direction::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (current_x as i32).saturating_add(point_offset_x),
-                y: (current_y as i32).saturating_add(point_offset_y),
+                x: (current_x as i32 - 1).saturating_add(roi_offset.x),
+                y: (current_y as i32 - 1).saturating_add(roi_offset.y),
             },
             incoming_direction,
             &mut emitted_direction,
         );
 
-        if suzuki_low_u8(labels[current_index + 1]) == 0 {
+        let right_seen = suzuki_right_zero_examined(previous_direction, next_direction);
+        if right_seen {
             labels[current_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
         } else if labels[current_index] == 1 {
             labels[current_index] = nbd;
@@ -204,7 +209,7 @@ pub(crate) fn trace_suzuki_abe_border_u8_mark_only(
     ) {
         point_count += 1;
 
-        if suzuki_low_u8(labels[current_index + 1]) == 0 {
+        if suzuki_right_zero_examined(previous_direction, next_direction) {
             labels[current_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
         } else if labels[current_index] == 1 {
             labels[current_index] = nbd;
@@ -228,6 +233,10 @@ pub(crate) fn trace_suzuki_abe_border_u8_mark_only(
     point_count
 }
 
+/// A border pixel is marked as having background on its right only when the
+/// neighbour search examined that zero pixel (Suzuki-Abe): external-only
+/// calls need it too, or a hole whose left pixel lies on a traced border is
+/// never started as a hole and its far side starts an outer trace.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
     labels: &mut [i32],
@@ -283,7 +292,11 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
         );
 
         if let Some(index) = suzuki_index(width, height, current.x, current.y) {
-            if suzuki_label(labels, width, height, current.x + 1, current.y) == 0 {
+            let right_seen = suzuki_right_zero_examined(
+                suzuki_direction_index_unchecked(current.x, current.y, previous.x, previous.y),
+                suzuki_direction_index_unchecked(current.x, current.y, next.x, next.y),
+            );
+            if right_seen {
                 labels[index] = -nbd;
             } else if labels[index] == 1 {
                 labels[index] = nbd;
@@ -349,7 +362,10 @@ pub(crate) fn trace_suzuki_abe_border_discard(
         measurement.push(current.x as i32, current.y as i32);
 
         if let Some(index) = suzuki_index(width, height, current.x, current.y) {
-            if suzuki_label(labels, width, height, current.x + 1, current.y) == 0 {
+            if suzuki_right_zero_examined(
+                suzuki_direction_index_unchecked(current.x, current.y, previous.x, previous.y),
+                suzuki_direction_index_unchecked(current.x, current.y, next.x, next.y),
+            ) {
                 labels[index] = -nbd;
             } else if labels[index] == 1 {
                 labels[index] = nbd;
@@ -374,6 +390,10 @@ pub(crate) fn trace_suzuki_abe_border_discard(
     measurement.finish()
 }
 
+/// A border pixel is marked as having background on its right only when the
+/// neighbour search examined that zero pixel (Suzuki-Abe): external-only
+/// calls need it too, or a hole whose left pixel lies on a traced border is
+/// never started as a hole and its far side starts an outer trace.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
     labels: &mut [i16],
@@ -445,7 +465,11 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
             },
         );
 
-        if current.x as usize + 1 >= width || labels[current_index + 1] == 0 {
+        let right_seen = suzuki_right_zero_examined(
+            suzuki_direction_index_unchecked(current.x, current.y, previous.x, previous.y),
+            suzuki_direction_index_unchecked(current.x, current.y, next.x, next.y),
+        );
+        if right_seen {
             labels[current_index] = -nbd;
         } else if labels[current_index] == 1 {
             labels[current_index] = nbd;
@@ -525,7 +549,10 @@ pub(crate) fn trace_suzuki_abe_border_i16_mark_only(
     ) {
         point_count += 1;
 
-        if current.x as usize + 1 >= width || labels[current_index + 1] == 0 {
+        if suzuki_right_zero_examined(
+            suzuki_direction_index_unchecked(current.x, current.y, previous.x, previous.y),
+            suzuki_direction_index_unchecked(current.x, current.y, next.x, next.y),
+        ) {
             labels[current_index] = -nbd;
         } else if labels[current_index] == 1 {
             labels[current_index] = nbd;

@@ -2,9 +2,14 @@ pub(crate) use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 mod binomial;
+mod exact;
 #[cfg(feature = "rayon")]
 use eidos_core::sync::{AtomicU64, Ordering};
 use eidos_core::time::Instant;
+pub(crate) use exact::{
+    GAUSSIAN_MAX_RADIUS, GAUSSIAN_U32_MAX_RADIUS, GaussianExactScratch, gaussian_blur_exact_into,
+    gaussian_blur_rows_exact,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GaussianStageTimings {
@@ -52,7 +57,7 @@ pub(crate) fn validate_positive_sigma(value: f32, name: &'static str) -> EidosRe
 
 pub(crate) fn gaussian_blur_rows(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst_frame: &mut eidos_core::FrameLease,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
@@ -62,8 +67,15 @@ pub(crate) fn gaussian_blur_rows(
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
     kernel: &mut Vec<u32>,
+    exact: &mut GaussianExactScratch,
     timings: &mut GaussianStageTimings,
 ) -> EidosResult<()> {
+    if config.radius > GAUSSIAN_MAX_RADIUS {
+        return Err(EidosError::OperationFailed {
+            context: "eidos-filter::gaussian_blur".to_owned(),
+            reason: "radius is above 63".to_owned(),
+        });
+    }
     if config.radius == 1 && config.border == BorderMode::Clamp {
         let scalar_blocks = cfg!(not(any(
             feature = "simd",
@@ -71,7 +83,13 @@ pub(crate) fn gaussian_blur_rows(
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ),
-            all(feature = "neon", target_arch = "aarch64")
+            all(
+                feature = "neon",
+                any(
+                    target_arch = "aarch64",
+                    all(target_arch = "arm", target_os = "linux")
+                )
+            )
         )));
         horizontal_tags.clear();
         horizontal_tags.resize(3, usize::MAX);
@@ -91,9 +109,13 @@ pub(crate) fn gaussian_blur_rows(
         } else {
             luma_ring.clear();
         }
-        if scalar_blocks && let Some(dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
+        if scalar_blocks && let Some(mut dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
             return gaussian_blur_rows_3x3_clamp_scalar_contiguous(
-                src, dst, luma_ring, luma_tags, timings,
+                src,
+                dst.data(),
+                luma_ring,
+                luma_tags,
+                timings,
             );
         }
         if scalar_blocks && !luma_tags.is_empty() {
@@ -181,6 +203,16 @@ pub(crate) fn gaussian_blur_rows(
                 gaussian_7tap_vertical_row,
             ),
         );
+    }
+    // Past radius 6 a window sum (at most `255 * 16^r`) outgrows `u32`; those
+    // radii sum in `u64` or 320 bits. Up to 6 the `u32` rows below are exact:
+    // the weights total `4^r <= 2^12` and the sum plus its rounding half is
+    // at most `255 * 2^24 + 2^23`.
+    if config.radius > GAUSSIAN_U32_MAX_RADIUS {
+        kernel.clear();
+        vertical_sums.clear();
+        horizontal_sums.clear();
+        return gaussian_blur_rows_exact(config, src, dst_frame, exact, timings);
     }
     let radius = config.radius as i32;
     let width = src.width();
@@ -335,7 +367,7 @@ fn gaussian_5tap_vertical_row(rows: [&[u16]; 5], dst: &mut [u8]) {
 /// `u16` rows or the vector `i16` rows of [`binomial`].
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn separable_clamp_ring_rows<T: Copy + Default, const N: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut Vec<T>,
     horizontal_tags: &mut Vec<usize>,
@@ -408,7 +440,7 @@ pub(crate) fn separable_clamp_ring_rows<T: Copy + Default, const N: usize>(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_ring_horizontal_row<T, const N: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     horizontal_sums: &mut [T],
@@ -449,7 +481,7 @@ fn ensure_ring_horizontal_row<T, const N: usize>(
 /// rows are derived or the scheduler would stay serial.
 #[allow(clippy::type_complexity)]
 pub(crate) fn separable_clamp_ring_rows_parallel<T: Copy + Default + Send, const N: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pool: &eidos_frame::worker_scratch::WorkerScratchPool<RingBand<T>>,
     rows: (
@@ -570,7 +602,7 @@ impl RingPools {
 /// rows, or work the scheduler keeps serial.
 pub(crate) fn try_gaussian_ring_parallel(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pools: &RingPools,
 ) -> EidosResult<Option<ParallelBlurExecution>> {
@@ -695,7 +727,7 @@ fn gaussian_7tap_vertical_row(rows: [&[u16]; 7], dst: &mut [u8]) {
 }
 
 pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut [u16],
     horizontal_tags: &mut [usize],
@@ -711,7 +743,13 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ),
-        all(feature = "neon", target_arch = "aarch64")
+        all(
+            feature = "neon",
+            any(
+                target_arch = "aarch64",
+                all(target_arch = "arm", target_os = "linux")
+            )
+        )
     ))) {
         let _ = (horizontal_sums.len(), horizontal_tags.len());
         return gaussian_blur_rows_3x3_clamp_scalar_blocks(
@@ -754,7 +792,7 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     luma_ring: &mut [u8],
     luma_tags: &mut [usize],
@@ -785,7 +823,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_contiguous(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_native_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     width: usize,
     height: usize,
@@ -842,7 +880,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_native_contiguous(
 
 #[allow(clippy::too_many_arguments)]
 fn gaussian_blur_rows_3x3_clamp_scalar_derived_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     width: usize,
     height: usize,
@@ -896,7 +934,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_derived_contiguous(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_blocks(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -917,7 +955,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_blocks(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -956,7 +994,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_native(
 
 #[allow(clippy::too_many_arguments)]
 fn gaussian_blur_rows_3x3_clamp_scalar_derived(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -1130,7 +1168,7 @@ fn gaussian_3x3_clamp_scalar_pixel(
 /// transient storage O(width * workers) while retaining the native and
 /// portable SIMD row kernels.
 pub(crate) fn try_gaussian_blur_rows_3x3_parallel(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     horizontal_sums: &mut Vec<u16>,
     timings: &mut GaussianStageTimings,
@@ -1214,7 +1252,7 @@ impl Gaussian3x3BandState {
     #[allow(clippy::too_many_arguments)]
     fn write_output_row(
         &mut self,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         width: usize,
         height: usize,
         y: usize,
@@ -1241,7 +1279,7 @@ impl Gaussian3x3BandState {
 
     fn ensure_horizontal_row(
         &mut self,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         width: usize,
         source_y: usize,
     ) -> EidosResult<()> {
@@ -1274,12 +1312,18 @@ fn add_atomic_elapsed(total: &AtomicU64, started: Option<Instant>) {
 }
 
 fn gaussian_3tap_horizontal_native_row(data: &[u8], width: usize, out: &mut [u16]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::horizontal_3tap_native_row(data, width, out) {
         return;
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -1297,12 +1341,18 @@ fn gaussian_3tap_vertical_row(
     width: usize,
 ) {
     let note = |backend| eidos_frame::backend_tally::note(backend, width);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::gaussian_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
-        return note(CvBackendKind::Neon);
+        return note(eidos_frame::NEON_BACKEND);
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -1331,7 +1381,7 @@ fn gaussian_3tap_vertical_row(
 }
 
 pub(crate) fn ensure_gaussian_3tap_row_u16(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     horizontal_sums: &mut [u16],
@@ -1350,13 +1400,19 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
             gaussian_3tap_horizontal_native_row(row.data(), width, out);
         }
         LumaSourceKind::Yuyv => {
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            #[cfg(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))]
             if super::neon::horizontal_3tap_yuyv_row(row.data(), width, out) {
                 horizontal_tags[slot] = y;
                 return Ok(());
             }
             #[cfg(all(
-                not(all(feature = "neon", target_arch = "aarch64")),
+                not(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                )),
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ))]
@@ -1536,7 +1592,7 @@ pub(crate) fn packed_luma_at<const R: usize, const G: usize, const B: usize, con
 
 pub(crate) fn gaussian_horizontal_sum_row(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     y: i32,

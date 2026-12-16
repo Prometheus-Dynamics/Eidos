@@ -15,7 +15,8 @@ use eidos_aruco::{
     QuadDetectionDecoder, RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections,
     dictionary, rescale_quads_subpixel,
 };
-use eidos_core::{FrameLease, MaskFrame};
+use eidos_core::prelude::*;
+use eidos_core::{FrameLease, MaskFrame, allocate_host_frame};
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
     CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig, CompactRunImage,
@@ -131,10 +132,11 @@ fn marker_scene(width: u32, height: u32) -> FrameLease {
 fn mask_frame_for(frame: &FrameLease) -> MaskFrame {
     let format = eidos_core::MediaFormat::new(
         eidos_core::FourCc::R8,
-        frame.meta().format.resolution,
+        frame.format().resolution,
         eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
     );
-    MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
+    MaskFrame::from_frame_unchecked(allocate_host_frame(format, 0, None, None).expect("mask"))
 }
 
 #[test]
@@ -168,7 +170,7 @@ fn aruco_stages_make_no_steady_state_allocations() {
             counts[0] = allocations_during(|| {
                 mask_prep
                     .apply(ArucoMaskPrepArgs {
-                        src: &frame,
+                        src: (&frame).into(),
                         dst: &mut mask,
                     })
                     .expect("mask prep");
@@ -180,7 +182,7 @@ fn aruco_stages_make_no_steady_state_allocations() {
             });
             counts[2] = allocations_during(|| {
                 mask_prep
-                    .apply_runs_into(&frame, &mut runs)
+                    .apply_runs_into((&frame).into(), &mut runs)
                     .expect("runs prep");
             });
             counts[3] = allocations_during(|| {
@@ -206,7 +208,7 @@ fn aruco_stages_make_no_steady_state_allocations() {
                 decoder
                     .apply_subpixel_into(
                         DecodeSubpixelQuadsArgs {
-                            frame: &frame,
+                            frame: (&frame).into(),
                             quads: &subpixel,
                         },
                         &mut decoded,
@@ -218,7 +220,7 @@ fn aruco_stages_make_no_steady_state_allocations() {
                 validator
                     .apply_subpixel_into(
                         MarkerValidateSubpixelArgs {
-                            frame: &frame,
+                            frame: (&frame).into(),
                             detections: &decoded,
                             corners: &decoded_corners,
                         },
@@ -231,7 +233,7 @@ fn aruco_stages_make_no_steady_state_allocations() {
                 refiner
                     .apply_corners_into(
                         CornerRefineCornersArgs {
-                            frame: &frame,
+                            frame: (&frame).into(),
                             corners: &kept_corners,
                         },
                         &mut refined,
@@ -287,7 +289,9 @@ fn stage_timers_split_every_stage() {
     let mut decoded = eidos_aruco::ArucoDetections::default();
     for _ in 0..2 {
         let t0 = Instant::now();
-        mask_prep.apply_runs_into(&frame, &mut runs).expect("runs");
+        mask_prep
+            .apply_runs_into((&frame).into(), &mut runs)
+            .expect("runs");
         let t1 = Instant::now();
         let report = quad_finder
             .apply_runs_into(&runs, &mut quads)
@@ -304,7 +308,7 @@ fn stage_timers_split_every_stage() {
         decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &subpixel,
                 },
                 &mut decoded,
@@ -315,7 +319,7 @@ fn stage_timers_split_every_stage() {
         refiner
             .apply_corners_into(
                 CornerRefineCornersArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     corners: &decoded_corners,
                 },
                 &mut refined,

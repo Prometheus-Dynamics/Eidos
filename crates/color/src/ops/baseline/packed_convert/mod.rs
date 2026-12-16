@@ -1,4 +1,6 @@
 pub(crate) use super::*;
+use eidos_core::FrameLeaseCompat as _;
+use eidos_core::FrameRef;
 
 pub(crate) struct PackedColorRowExecution {
     pub(crate) rows: eidos_frame::row_execution::ExecutionSummary,
@@ -9,10 +11,10 @@ pub(crate) struct PackedColorRowExecution {
 pub(crate) fn channel_swap_frame(
     args: ColorConvertArgs<'_>,
 ) -> EidosResult<PackedColorRowExecution> {
-    validate_same_dimensions(args.src, args.dst)?;
-    let src = validate_readable(args.src)?;
+    validate_same_dimensions_ref(args.src, &*args.dst)?;
+    let src_class = validate_readable_ref(args.src)?;
     let dst = validate_writable(args.dst)?;
-    let src_channels = match src.format_class() {
+    let src_channels = match src_class {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
@@ -32,7 +34,7 @@ pub(crate) fn channel_swap_frame(
     let plan = crate::rows::PackedChannelOrderPlan::new(src_channels, dst_channels);
     let dst_frame = dst.frame();
     let rows = if plan.is_copy() {
-        let rows = eidos_frame::row_execution::copy_visible_plane(src.frame(), dst_frame, 0)?;
+        let rows = eidos_frame::row_execution::copy_visible_plane(args.src, dst_frame, 0)?;
         let height = args.src.plane_shape(0)?.height;
         eidos_frame::backend_tally::note(
             eidos_core::CvBackendKind::ScalarSpecialized,
@@ -40,21 +42,22 @@ pub(crate) fn channel_swap_frame(
         );
         rows.into()
     } else {
-        validate_no_alias_if_required(src.frame(), dst_frame)?;
+        validate_no_alias_if_required_ref(args.src, dst_frame)?;
         let height = args.src.plane_shape(0)?.height;
         // Tight frames convert as whole-row bands, sparing the per-row setup.
-        if let Some(src_plane) = src.frame().try_as_contiguous_visible_plane(0)?
-            && let Some(dst_plane) = dst_frame.try_as_contiguous_visible_plane_mut(0)?
+        if let Some(src_plane) = args.src.try_as_contiguous_visible_plane(0)?
+            && let Some(mut dst_plane) = dst_frame.try_as_contiguous_visible_plane_mut(0)?
         {
+            let dst_slice = dst_plane.data();
             let src_row_bytes = width * src_channels.bytes_per_pixel();
             // Byte shuffles are light rows: Rayon's per-call cost ties with
             // them at 640x480 and wins 1.5x from 720p.
             let policy = eidos_frame::row_execution::auto_policy_with_min_bytes(
-                dst_plane.len(),
-                1920 * 1024,
+                dst_slice.len(),
+                crate::ops::ROW_PARALLEL_MIN_BYTES,
             );
             let rows = eidos_frame::row_execution::for_each_tight_band_mut(
-                dst_plane,
+                dst_slice,
                 height,
                 width * dst_channels.bytes_per_pixel(),
                 policy,
@@ -73,7 +76,7 @@ pub(crate) fn channel_swap_frame(
                 dst_channels,
             });
         }
-        let src_rows = src.frame().visible_rows(0)?;
+        let src_rows = args.src.visible_rows(0)?;
         eidos_frame::row_execution::for_each_visible_row_mut(dst_frame, 0, |y, dst_row| {
             let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "packed color conversion source row is outside frame data",
@@ -97,7 +100,7 @@ pub(crate) type PackedColorRows = fn(
     eidos_frame::PackedChannels,
     eidos_frame::PackedChannels,
     usize,
-    eidos_core::VisibleRows<'_>,
+    &eidos_core::VisibleRows<'_>,
     &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind>;
 
@@ -141,10 +144,10 @@ fn packed_color_run(
 
 /// The packed layouts of a conversion's source and destination.
 fn packed_channels(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<(PackedChannels, PackedChannels)> {
-    let src_class = validate_readable(src)?.format_class();
+    let src_class = validate_readable_ref(src)?;
     let dst_class = validate_writable(dst)?.format_class();
     let src_channels = match src_class {
         FrameFormatClass::PackedColor(channels) => channels,
@@ -203,7 +206,7 @@ fn run_packed_transform(
             if !eidos_frame::row_execution::auto_prefers_rayon_with_hint(rows, dst_bytes, hint) =>
         {
             let mut dst_rows = args.dst.visible_rows_mut(0)?;
-            let backend = convert(src_channels, dst_channels, width, src_rows, &mut dst_rows)?;
+            let backend = convert(src_channels, dst_channels, width, &src_rows, &mut dst_rows)?;
             eidos_frame::backend_tally::note(backend, width.saturating_mul(rows));
             return Ok(run(backend));
         }
@@ -211,13 +214,13 @@ fn run_packed_transform(
     };
     // Tight frames convert as whole-row bands, sparing the per-row setup.
     if let Some(src_plane) = args.src.try_as_contiguous_visible_plane(0)?
-        && let Some(dst_plane) = args.dst.try_as_contiguous_visible_plane_mut(0)?
+        && let Some(mut dst_plane) = args.dst.try_as_contiguous_visible_plane_mut(0)?
     {
         let src_row_bytes = width * src_channels.bytes_per_pixel();
         let (execution, backend) =
             eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
                 eidos_frame::row_execution::for_each_tight_band_mut(
-                    dst_plane,
+                    dst_plane.data(),
                     rows,
                     width * dst_channels.bytes_per_pixel(),
                     eidos_frame::row_execution::RowExecutionPolicy::Auto,
@@ -257,8 +260,8 @@ pub(crate) fn convert_packed_color(
     args: ColorConvertArgs<'_>,
     transform: PackedColorTransform,
 ) -> EidosResult<CvRun> {
-    validate_same_dimensions(args.src, args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
+    validate_same_dimensions_ref(args.src, &*args.dst)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
     let (src_channels, dst_channels) = packed_channels(args.src, args.dst)?;
     let width = args.src.plane_shape(0)?.width;
     run_packed_transform(transform, args, src_channels, dst_channels, width)
@@ -269,7 +272,7 @@ pub(crate) fn convert_packed_color_prepared(
     args: ColorConvertArgs<'_>,
 ) -> EidosResult<CvRun> {
     plan.validate_frames(args.src, args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
     let (src_channels, dst_channels) = packed_channels(args.src, args.dst)?;
     if src_channels != plan.src_channels || dst_channels != plan.dst_channels {
         return Err(EidosError::IncompatibleFrames {
@@ -322,12 +325,12 @@ where
 {
     let input_format = args.src.descriptor().fourcc;
     let output_format = args.dst.descriptor().fourcc;
-    validate_same_dimensions(args.src, args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
+    validate_same_dimensions_ref(args.src, &*args.dst)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
     validate_roi(args.src, args.roi)?;
-    let src = validate_readable(args.src)?;
+    let src_class = validate_readable_ref(args.src)?;
     let dst = validate_writable(args.dst)?;
-    let src_channels = match src.format_class() {
+    let src_channels = match src_class {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {

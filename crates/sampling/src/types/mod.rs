@@ -141,7 +141,9 @@ pub struct GridSampler {
     pub cells_y: usize,
 }
 
+/// `repr(C)`: `x` then `y`, so vector rows load points as interleaved pairs.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct RemapPoint {
     pub x: f32,
     pub y: f32,

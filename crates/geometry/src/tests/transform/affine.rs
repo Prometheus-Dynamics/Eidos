@@ -20,7 +20,7 @@ fn warp_affine_translates_destination_to_source_coordinates() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::translation(1.0, 0.0),
             interpolation: Interpolation::Nearest,
@@ -34,39 +34,41 @@ fn warp_affine_translates_destination_to_source_coordinates() {
 
 #[test]
 fn warp_affine_integer_translation_clamps_with_direct_row_copy() {
-    let mut src = FrameFixture::new(FixtureSize {
-        width: 3,
-        height: 2,
-    })
-    .build()
-    .expect("src");
-    src.visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            let values = if y == 0 { [1, 2, 3] } else { [4, 5, 6] };
-            row.data()[0..3].copy_from_slice(&values);
-        });
-    let mut dst = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .build()
-    .expect("dst");
-
-    FrameWarper::new()
-        .warp_affine(WarpAffineArgs {
-            src: &src,
-            dst: &mut dst,
-            dst_to_src: AffineTransform::translation(1.0, -1.0),
-            interpolation: Interpolation::Nearest,
-            border: BorderMode::Clamp,
+    crate::accel::conform_scalar(&["eidos.geometry.warp_affine_translation_nearest"], || {
+        let mut src = FrameFixture::new(FixtureSize {
+            width: 3,
+            height: 2,
         })
-        .expect("warp");
+        .build()
+        .expect("src");
+        src.visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                let values = if y == 0 { [1, 2, 3] } else { [4, 5, 6] };
+                row.data()[0..3].copy_from_slice(&values);
+            });
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
+        })
+        .build()
+        .expect("dst");
 
-    let plane = dst.planes().pop().expect("plane");
-    assert_eq!(&plane.data()[0..5], &[2, 3, 3, 3, 3]);
-    assert_eq!(&plane.data()[5..10], &[2, 3, 3, 3, 3]);
-    assert_eq!(&plane.data()[10..15], &[5, 6, 6, 6, 6]);
+        FrameWarper::new()
+            .warp_affine(WarpAffineArgs {
+                src: (&src).into(),
+                dst: &mut dst,
+                dst_to_src: AffineTransform::translation(1.0, -1.0),
+                interpolation: Interpolation::Nearest,
+                border: BorderMode::Clamp,
+            })
+            .expect("warp");
+
+        let plane = dst.planes().pop().expect("plane");
+        assert_eq!(&plane.data()[0..5], &[2, 3, 3, 3, 3]);
+        assert_eq!(&plane.data()[5..10], &[2, 3, 3, 3, 3]);
+        assert_eq!(&plane.data()[10..15], &[5, 6, 6, 6, 6]);
+    });
 }
 
 #[test]
@@ -96,7 +98,7 @@ fn warp_affine_nearest_axis_aligned_scale_clamps_with_direct_row_path() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::new([[1.5, 0.0, -0.4], [0.0, 0.75, 0.6]]),
             interpolation: Interpolation::Nearest,
@@ -134,7 +136,7 @@ fn warp_affine_nearest_axis_aligned_scale_preserves_packed_pixels() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::new([[0.75, 0.0, 0.0], [0.0, 1.0, 0.0]]),
             interpolation: Interpolation::Nearest,
@@ -157,7 +159,7 @@ fn warp_affine_nearest_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Nearest,
@@ -190,7 +192,7 @@ fn warp_affine_window_updates_only_requested_destination_region() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -219,7 +221,7 @@ fn warp_affine_window_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -262,7 +264,7 @@ fn warp_affine_linear_luma_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -296,7 +298,7 @@ fn warp_affine_window_linear_luma_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -361,7 +363,7 @@ fn warp_affine_linear_packed4_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -417,7 +419,7 @@ fn warp_affine_window_linear_packed4_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -460,7 +462,7 @@ fn warp_affine_window_rejects_out_of_bounds_destination_region() {
 
     let err = FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -478,4 +480,57 @@ fn warp_affine_window_rejects_out_of_bounds_destination_region() {
         err,
         eidos_core::EidosError::InvalidFrameDescriptor { .. }
     ));
+}
+
+#[test]
+fn warp_affine_identity_nearest_clamp_copies_every_layout_and_keeps_padding() {
+    crate::accel::conform_scalar(&["eidos.geometry.warp_affine_identity_copy"], || {
+        for (format, bpp) in [
+            (FixtureFormat::Grey, 1),
+            (FixtureFormat::Bgr3, 3),
+            (FixtureFormat::Rgba, 4),
+        ] {
+            let (width, height) = (37usize, 5usize);
+            let size = FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            };
+            let row_bytes = width * bpp;
+            let source = (0..row_bytes * height)
+                .map(|i| (i * 37 + i / 7) as u8)
+                .collect::<Vec<_>>();
+            let mut src = FrameFixture::new(size)
+                .format(format)
+                .stride_padding(3)
+                .build()
+                .expect("src");
+            src.visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    row.data()[..row_bytes].copy_from_slice(&source[y * row_bytes..][..row_bytes]);
+                });
+            let mut dst = FrameFixture::new(size)
+                .format(format)
+                .stride_padding(2)
+                .build()
+                .expect("dst");
+
+            FrameWarper::new()
+                .warp_affine(WarpAffineArgs {
+                    src: (&src).into(),
+                    dst: &mut dst,
+                    dst_to_src: AffineTransform::IDENTITY,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })
+                .expect("identity warp");
+
+            assert_eq!(
+                visible_plane_bytes(&dst, row_bytes, height),
+                source,
+                "{format:?}"
+            );
+            assert_padding_bytes(&dst, row_bytes, height, 2);
+        }
+    });
 }

@@ -1,6 +1,8 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
-use crate::{FourCc, FrameLease, FrameMutability, FrameResidency, FrameValidationError};
+use crate::{
+    AcquireError, FourCc, FrameLease, FrameMutability, FrameResidency, LayoutError, PoolError,
+};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -130,7 +132,7 @@ macro_rules! raster_wrapper {
             }
 
             pub fn try_from_frame(frame: FrameLease) -> Result<Self, EidosError> {
-                let fourcc = frame.meta().format.code;
+                let fourcc = frame.format().code;
                 if matches!(fourcc, $($format)|+) {
                     Ok(Self { frame })
                 } else {
@@ -298,7 +300,7 @@ pub enum EidosError {
     InvalidId,
     #[error("unsupported frame format: {fourcc}")]
     UnsupportedFormat { fourcc: FourCc },
-    #[error("frame is not host-readable: residency is {residency}")]
+    #[error("frame is not host-readable: residency is {residency:?}")]
     FrameNotReadable { residency: FrameResidency },
     #[error("frame is not writable: mutability is {mutability:?}")]
     FrameNotWritable { mutability: FrameMutability },
@@ -342,8 +344,24 @@ impl From<AllocationRequest> for EidosError {
     }
 }
 
-impl From<FrameValidationError> for EidosError {
-    fn from(value: FrameValidationError) -> Self {
+impl From<LayoutError> for EidosError {
+    fn from(value: LayoutError) -> Self {
+        Self::InvalidFrameLayout {
+            reason: value.to_string(),
+        }
+    }
+}
+
+impl From<PoolError> for EidosError {
+    fn from(value: PoolError) -> Self {
+        Self::InvalidFrameLayout {
+            reason: value.to_string(),
+        }
+    }
+}
+
+impl From<AcquireError> for EidosError {
+    fn from(value: AcquireError) -> Self {
         Self::InvalidFrameLayout {
             reason: value.to_string(),
         }

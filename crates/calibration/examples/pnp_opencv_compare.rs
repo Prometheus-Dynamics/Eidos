@@ -596,6 +596,7 @@ fn timing() {
                         z: 3.0 * angle.cos(),
                     },
                 },
+                placement: None,
             });
         }
         let known_tags = KnownTagPoses::new(tags);

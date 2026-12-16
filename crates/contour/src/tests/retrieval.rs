@@ -1,6 +1,6 @@
 use super::opencv_reference::{ELLIPSE_CASES, FIND_CASES, LINE_CASES, POLYGON, POLYGON_TESTS};
 use super::*;
-use eidos_core::MaskFrame;
+use eidos_core::{FrameLeaseCompat as _, MaskFrame};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 fn mask_from_rows(rows: &[&str]) -> MaskFrame {

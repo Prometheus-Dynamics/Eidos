@@ -1,5 +1,4 @@
 use crate::bitmask_runs::LabeledRunSpanEntry;
-use crate::fast_cell_grid::BinaryRunEntry;
 use crate::run_interval_merge::{MergeableLabeledRunSpan, RunInterval};
 use crate::run_label::{
     ComponentRowRunEntry, ComponentRunSpanEntry, ComponentRunSpanFromEntry,
@@ -7,7 +6,6 @@ use crate::run_label::{
 };
 
 use super::components::ComponentRunSpan;
-use super::runs::BinaryRun;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ComponentRowRunRecord {
@@ -142,23 +140,6 @@ impl ComponentRunSpanEntry for PackedComponentRun {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BinaryTraceRun {
-    pub y: u32,
-    pub x0: u32,
-    pub x1: u32,
-}
-
-impl BinaryRunEntry for BinaryTraceRun {
-    fn from_binary_run(run: BinaryRun) -> Self {
-        Self {
-            y: run.y,
-            x0: run.start_x,
-            x1: run.end_x,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,15 +172,8 @@ mod tests {
     }
 
     #[test]
-    fn row_and_binary_records_keep_source_coordinates() {
+    fn row_records_keep_source_coordinates() {
         let row = ComponentRowRunRecord::new_component_row_run(4, 12, 5);
         assert_eq!((row.row_x0(), row.row_x1(), row.row_label()), (4, 12, 5));
-
-        let binary = BinaryTraceRun::from_binary_run(BinaryRun {
-            y: 6,
-            start_x: 8,
-            end_x: 17,
-        });
-        assert_eq!((binary.y, binary.x0, binary.x1), (6, 8, 17));
     }
 }

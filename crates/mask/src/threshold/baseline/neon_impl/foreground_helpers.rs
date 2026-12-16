@@ -81,29 +81,6 @@ fn append_scalar_foreground_compact_run(
     }
 }
 
-#[inline(always)]
-fn append_scalar_foreground_compact_run_gap1(
-    foreground: bool,
-    x: usize,
-    run_start: &mut usize,
-    runs: &mut CompactRunImage,
-) {
-    const NO_RUN: usize = usize::MAX;
-    if foreground {
-        if *run_start == NO_RUN {
-            *run_start = x;
-        }
-    } else if *run_start != NO_RUN {
-        push_compact_run_reserved_gap1(
-            runs,
-            RowRun {
-                start_x: *run_start as u16,
-                end_x: x as u16,
-            },
-        );
-        *run_start = NO_RUN;
-    }
-}
 
 #[inline(always)]
 unsafe fn sum_u16_window_u32(ptr: *const u16, len: usize) -> u32 {
@@ -157,10 +134,8 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_core<
             offset_term,
         );
         vst1q_u8(mask_row.as_mut_ptr().add(x), mask);
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
 
         let next_x = x + LANES;
@@ -175,10 +150,8 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_core<
             offset_term,
         );
         vst1q_u8(mask_row.as_mut_ptr().add(next_x), mask);
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
         x += LANES * 2;
@@ -200,10 +173,8 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_core<
             offset_term,
         );
         vst1q_u8(mask_row.as_mut_ptr().add(x), mask);
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
         x += LANES;
     }

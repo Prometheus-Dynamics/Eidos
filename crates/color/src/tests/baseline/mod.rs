@@ -2,71 +2,74 @@ use super::helpers::fill_pixels;
 use super::*;
 use eidos_core::{
     CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, LumaFrame, cv_path_declaration,
+    EidosError, FourCc, FrameLeaseCompat as _, LumaFrame, cv_path_declaration,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod conversions;
 
 #[test]
 fn bayer_to_luma_and_demosaic_are_owned_by_color() {
-    let mut bayer = FrameFixture::new(FixtureSize {
-        width: 2,
-        height: 2,
-    })
-    .format(FixtureFormat::BayerRggb)
-    .pattern(FixturePattern::Zero)
-    .build()
-    .expect("bayer");
-    bayer
-        .planes_mut()
-        .pop()
-        .expect("plane")
-        .data()
-        .copy_from_slice(&[200, 80, 90, 30]);
-    let mut luma = LumaFrame::try_from_frame(
-        FrameFixture::new(FixtureSize {
+    crate::accel::conform_scalar(&["eidos.color.bayer_to_luma"], || {
+        let mut bayer = FrameFixture::new(FixtureSize {
             width: 2,
             height: 2,
         })
+        .format(FixtureFormat::BayerRggb)
+        .pattern(FixturePattern::Zero)
         .build()
-        .expect("luma"),
-    )
-    .expect("luma wrapper");
-    let mut rgb = FrameFixture::new(FixtureSize {
-        width: 2,
-        height: 2,
-    })
-    .format(FixtureFormat::Rgb3)
-    .build()
-    .expect("rgb");
-
-    BayerToLuma::new()
-        .apply(ColorToLumaArgs {
-            src: &bayer,
-            dst: &mut luma,
+        .expect("bayer");
+        bayer
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .copy_from_slice(&[200, 80, 90, 30]);
+        let mut luma = LumaFrame::try_from_frame(
+            FrameFixture::new(FixtureSize {
+                width: 2,
+                height: 2,
+            })
+            .build()
+            .expect("luma"),
+        )
+        .expect("luma wrapper");
+        let mut rgb = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 2,
         })
-        .expect("bayer luma");
-    let mut demosaic = BayerDemosaicToRgb::new();
-    assert_eq!(
-        demosaic.algorithm(),
-        BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3
-    );
-    demosaic
-        .apply(ColorConvertArgs {
-            src: &bayer,
-            dst: &mut rgb,
-        })
-        .expect("demosaic");
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("rgb");
 
-    assert_eq!(BayerColorPolicy::current().len(), 2);
-    assert_eq!(
-        luma.as_frame().planes().pop().expect("luma").data(),
-        &[200, 80, 90, 30]
-    );
-    assert_eq!(
-        &rgb.planes().pop().expect("rgb").data()[0..3],
-        &[200, 85, 30]
-    );
+        BayerToLuma::new()
+            .apply(ColorToLumaArgs {
+                src: (&bayer).into(),
+                dst: &mut luma,
+            })
+            .expect("bayer luma");
+        let mut demosaic = BayerDemosaicToRgb::new();
+        assert_eq!(
+            demosaic.algorithm(),
+            BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3
+        );
+        demosaic
+            .apply(ColorConvertArgs {
+                src: (&bayer).into(),
+                dst: &mut rgb,
+            })
+            .expect("demosaic");
+
+        assert_eq!(BayerColorPolicy::current().len(), 2);
+        assert_eq!(
+            luma.as_frame().planes().pop().expect("luma").data(),
+            &[200, 80, 90, 30]
+        );
+        assert_eq!(
+            &rgb.planes().pop().expect("rgb").data()[0..3],
+            &[200, 85, 30]
+        );
+    });
 }
 
 #[test]
@@ -80,10 +83,11 @@ fn bayer_demosaic_uses_bilinear_neighbors_for_interior_pixels() {
     .build()
     .expect("bayer");
     bayer
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&[
             3, 11, 29, 47, 53, 71, 89, 107, 131, 149, 167, 191, 199, 211, 223, 239,
         ]);
@@ -97,12 +101,13 @@ fn bayer_demosaic_uses_bilinear_neighbors_for_interior_pixels() {
 
     BayerDemosaicToRgb::new()
         .apply(ColorConvertArgs {
-            src: &bayer,
+            src: (&bayer).into(),
             dst: &mut rgb,
         })
         .expect("demosaic");
 
-    let data = rgb.planes().pop().expect("rgb").data();
+    let rgb_plane = rgb.planes().pop().expect("rgb");
+    let data = rgb_plane.data();
     assert_eq!(&data[(4 + 1) * 3..(4 + 2) * 3], &[83, 76, 71]);
     assert_eq!(&data[(4 + 2) * 3..(4 + 3) * 3], &[98, 97, 89]);
 }
@@ -118,10 +123,11 @@ fn bayer_demosaic_standard_bilinear_keeps_measured_green_sites() {
     .build()
     .expect("bayer");
     bayer
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&[
             3, 11, 29, 47, 53, 71, 89, 107, 131, 149, 167, 191, 199, 211, 223, 239,
         ]);
@@ -135,12 +141,13 @@ fn bayer_demosaic_standard_bilinear_keeps_measured_green_sites() {
 
     BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
         .apply(ColorConvertArgs {
-            src: &bayer,
+            src: (&bayer).into(),
             dst: &mut rgb,
         })
         .expect("demosaic");
 
-    let data = rgb.planes().pop().expect("rgb").data();
+    let rgb_plane = rgb.planes().pop().expect("rgb");
+    let data = rgb_plane.data();
     assert_eq!(&data[(4 + 1) * 3..(4 + 2) * 3], &[83, 76, 71]);
     assert_eq!(&data[(4 + 2) * 3..(4 + 3) * 3], &[98, 89, 89]);
 }
@@ -156,10 +163,11 @@ fn bayer_demosaic_handles_repeated_rows_at_edges() {
     .build()
     .expect("bayer");
     bayer
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&[
             10, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30, 40,
         ]);
@@ -173,12 +181,13 @@ fn bayer_demosaic_handles_repeated_rows_at_edges() {
 
     BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
         .apply(ColorConvertArgs {
-            src: &bayer,
+            src: (&bayer).into(),
             dst: &mut rgb,
         })
         .expect("demosaic");
 
-    let data = rgb.planes().pop().expect("rgb").data();
+    let rgb_plane = rgb.planes().pop().expect("rgb");
+    let data = rgb_plane.data();
     assert_eq!(&data[4 * 3..(4 + 1) * 3], &[10, 10, 20]);
     assert_eq!(&data[(4 + 3) * 3..(4 + 4) * 3], &[30, 37, 40]);
 }
@@ -213,10 +222,11 @@ fn bayer_bilinear_matches_full_frame_oracle_for_patterns_and_layouts() {
             .build()
             .expect("bayer");
             bayer
-                .planes_mut()
-                .pop()
+                .write()
+                .expect("write")
+                .plane(0)
                 .expect("plane")
-                .data()
+                .data
                 .copy_from_slice(&source);
             let mut rgb = FrameFixture::new(FixtureSize {
                 width: 5,
@@ -228,7 +238,7 @@ fn bayer_bilinear_matches_full_frame_oracle_for_patterns_and_layouts() {
 
             BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                 .apply(ColorConvertArgs {
-                    src: &bayer,
+                    src: (&bayer).into(),
                     dst: &mut rgb,
                 })
                 .expect("demosaic");
@@ -274,10 +284,11 @@ fn bayer_bilinear_equal_rows_match_oracle_for_patterns_and_layouts() {
             .build()
             .expect("bayer");
             bayer
-                .planes_mut()
-                .pop()
+                .write()
+                .expect("write")
+                .plane(0)
                 .expect("plane")
-                .data()
+                .data
                 .copy_from_slice(&source);
             let mut rgb = FrameFixture::new(FixtureSize {
                 width: 6,
@@ -289,7 +300,7 @@ fn bayer_bilinear_equal_rows_match_oracle_for_patterns_and_layouts() {
 
             BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                 .apply(ColorConvertArgs {
-                    src: &bayer,
+                    src: (&bayer).into(),
                     dst: &mut rgb,
                 })
                 .expect("demosaic");
@@ -335,10 +346,11 @@ fn bayer_bilinear_wide_rows_match_oracle_for_x86_chunked_paths() {
             .build()
             .expect("bayer");
             bayer
-                .planes_mut()
-                .pop()
+                .write()
+                .expect("write")
+                .plane(0)
                 .expect("plane")
-                .data()
+                .data
                 .copy_from_slice(&source);
             let mut rgb = FrameFixture::new(FixtureSize {
                 width: width as u32,
@@ -350,7 +362,7 @@ fn bayer_bilinear_wide_rows_match_oracle_for_x86_chunked_paths() {
 
             BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                 .apply(ColorConvertArgs {
-                    src: &bayer,
+                    src: (&bayer).into(),
                     dst: &mut rgb,
                 })
                 .expect("demosaic");
@@ -449,7 +461,7 @@ fn bayer_bilinear_matches_oracle_across_bench_fixture_patterns() {
 
                 BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                     .apply(ColorConvertArgs {
-                        src: &bayer,
+                        src: (&bayer).into(),
                         dst: &mut rgb,
                     })
                     .expect("demosaic");
@@ -494,7 +506,7 @@ fn color_to_luma_supports_coefficients_and_roi() {
     ColorToLuma::new()
         .apply_roi_with_coefficients(
             ColorToLumaRoiArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 roi: eidos_frame::FrameRoi {
                     x: 1,
@@ -721,7 +733,7 @@ fn bayer_demosaic_matches_oracle_at_every_width_for_both_algorithms() {
                     .expect("rgb");
                     BayerDemosaicToRgb::new_with_algorithm(algorithm)
                         .apply(ColorConvertArgs {
-                            src: &bayer,
+                            src: (&bayer).into(),
                             dst: &mut rgb,
                         })
                         .expect("demosaic");
@@ -756,4 +768,158 @@ fn bayer_demosaic_matches_oracle_at_every_width_for_both_algorithms() {
             }
         }
     }
+}
+
+/// The Bayer oracle of `algorithm`: plain bilinear, or with the interior
+/// green sites smoothed over their four diagonals (`(sum + 2) / 5`).
+fn bayer_oracle_for(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    pattern: FixtureFormat,
+    layout: FixtureFormat,
+    algorithm: BayerDemosaicAlgorithm,
+) -> Vec<u8> {
+    let mut out = bayer_bilinear_oracle(src, width, height, pattern, layout);
+    if algorithm != BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 {
+        return out;
+    }
+    let bpp = if matches!(layout, FixtureFormat::Rgb3 | FixtureFormat::Bgr3) {
+        3
+    } else {
+        4
+    };
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            if !matches!(bayer_oracle_color(pattern, x, y), BayerOracleColor::Green) {
+                continue;
+            }
+            let at = |xx: usize, yy: usize| u32::from(src[yy * width + xx]);
+            let sum = at(x, y)
+                + at(x - 1, y - 1)
+                + at(x + 1, y - 1)
+                + at(x - 1, y + 1)
+                + at(x + 1, y + 1);
+            out[(y * width + x) * bpp + 1] = ((sum + 2) / 5) as u8;
+        }
+    }
+    out
+}
+
+/// Both demosaic algorithms against the oracle over row widths of every
+/// lane tail (the interior vector rows run from column 1), odd and even
+/// heights, every pattern and output layout.
+#[test]
+fn bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail() {
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            let patterns = [
+                FixtureFormat::BayerRggb,
+                FixtureFormat::BayerBggr,
+                FixtureFormat::BayerGbrg,
+                FixtureFormat::BayerGrbg,
+            ];
+            let layouts = [
+                FixtureFormat::Rgb3,
+                FixtureFormat::Bgr3,
+                FixtureFormat::Rgba,
+                FixtureFormat::Bgra,
+            ];
+            let algorithms = [
+                BayerDemosaicAlgorithm::Bilinear3x3,
+                BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
+            ];
+            for width in (2usize..=70).chain([127, 128, 129, 130, 257]) {
+                for height in [2usize, 3, 5] {
+                    let source: Vec<u8> = (0..width * height)
+                        .map(|i| ((i * 37 + i / 3 * 11 + width * 7 + 17) & 0xff) as u8)
+                        .collect();
+                    for pattern in patterns {
+                        let mut bayer = FrameFixture::new(FixtureSize {
+                            width: width as u32,
+                            height: height as u32,
+                        })
+                        .format(pattern)
+                        .pattern(FixturePattern::Zero)
+                        .build()
+                        .expect("bayer");
+                        bayer
+                            .write()
+                            .expect("write")
+                            .plane(0)
+                            .expect("plane")
+                            .data
+                            .copy_from_slice(&source);
+                        for layout in layouts {
+                            for algorithm in algorithms {
+                                let mut rgb = FrameFixture::new(FixtureSize {
+                                    width: width as u32,
+                                    height: height as u32,
+                                })
+                                .format(layout)
+                                .build()
+                                .expect("rgb");
+                                BayerDemosaicToRgb::new_with_algorithm(algorithm)
+                                    .apply(ColorConvertArgs {
+                                        src: (&bayer).into(),
+                                        dst: &mut rgb,
+                                    })
+                                    .expect("demosaic");
+                                let expected = bayer_oracle_for(
+                                    &source, width, height, pattern, layout, algorithm,
+                                );
+                                assert_eq!(
+                                    rgb.planes().pop().expect("rgb").data(),
+                                    expected.as_slice(),
+                                    "{width}x{height} {pattern:?} {layout:?} {algorithm:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    );
 }

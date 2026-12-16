@@ -1,0 +1,17 @@
+diff --git a/crates/mapping/src/mapper.rs b/crates/mapping/src/mapper.rs
+index 0507a08c..7cb06838 100644
+--- a/crates/mapping/src/mapper.rs
++++ b/crates/mapping/src/mapper.rs
+@@ -237,6 +237,12 @@ fn sightings_into(out: &TrackedTagOutput, sightings: &mut Vec<Sighting>) {
+                 }),
+             }),
+     );
++    // Positive control C1 (must FAIL the mapper gate): every other tag sighting dropped.
++    let mut keep = false;
++    sightings.retain(|_| {
++        keep = !keep;
++        keep
++    });
+ }
+ 
+ /// Coarser levels the caller provided for a frame (see

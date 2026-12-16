@@ -3,6 +3,7 @@ use crate::{
     CandidateQuadFinderArgs, CandidateQuadFinderConfig, CandidateQuadFinderRoiArgs, PointI,
 };
 use eidos_contour::ContourTraceAlgorithm;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::FrameRoi;
 use eidos_mask::AdaptiveThresholdConfig;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
@@ -36,7 +37,7 @@ fn mask_prep_writes_to_caller_provided_mask() {
         invert: false,
     })
     .apply(ArucoMaskPrepArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("prep");

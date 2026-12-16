@@ -2,28 +2,23 @@ use super::*;
 
 fn test_frame(fourcc: FourCc) -> FrameLease {
     let resolution = Resolution::new(2, 1).expect("resolution");
-    let format = MediaFormat::new(
-        fourcc,
-        resolution,
-        fourcc
-            .info()
-            .default_color_space
-            .unwrap_or(ColorSpace::Unknown),
-    );
-    let layout = plane_layout_with_stride(resolution.width, resolution.height, 2);
-    let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
-    FrameLease::single_plane(FrameMeta::new(format, 0), pool.lease(), layout.len, 2)
+    let format = MediaFormat::with_defaults(fourcc, resolution);
+    let layouts = packed_layouts(fourcc, 2, 1, None, None).expect("layouts");
+    let size = BufferSize::new(layouts.span().expect("span").max(1), 0);
+    let pool: FramePool<()> = FramePool::host(1, size).expect("pool");
+    pool.acquire(FrameEntry::new(0, 0, format, layouts))
+        .expect("acquire")
 }
 
 #[test]
 fn wrapper_conversion_moves_frame_without_copying_storage() {
     let frame = test_frame(FourCc::R8);
-    let ptr = frame.planes().pop().expect("plane").data().as_ptr();
+    let ptr = frame.read().expect("read").bytes().as_ptr();
 
     let mask = MaskFrame::try_from_frame(frame).expect("mask");
     let frame = mask.into_frame();
 
-    assert_eq!(frame.planes().pop().expect("plane").data().as_ptr(), ptr);
+    assert_eq!(frame.read().expect("read").bytes().as_ptr(), ptr);
 }
 
 #[test]

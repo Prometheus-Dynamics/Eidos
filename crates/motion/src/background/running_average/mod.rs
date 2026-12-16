@@ -73,12 +73,12 @@ impl RunningAverageBackground {
             self.config.alpha,
             "running-average background alpha must be finite and in [0, 1]",
         )?;
-        validate_same_dimensions(args.frame, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.frame, args.dst.as_frame())?;
         validate_motion_dst(args.dst)?;
-        validate_no_alias_if_required(args.frame, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.frame, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let source = luma_source(args.frame, self.config.luma_policy)?;
+        let source = luma_source_ref(args.frame, self.config.luma_policy)?;
         let path = background_luma_path(source.kind());
         if self.path_policy() == CvPathPolicy::RequireNative && !path.is_native() {
             self.metrics
@@ -98,15 +98,15 @@ impl RunningAverageBackground {
                 reason: "running-average background source luma and destination mask shapes differ",
             });
         }
-        let (execution, noted) = backend_tally::tally_summary(
-            CvBackendKind::ScalarSpecialized,
-            || {
-                if !self.is_initialized() {
+        let (execution, noted) =
+            backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+                // A frame of another size starts the model over from it
+                // (a stream that changes resolution keeps its model op).
+                if !self.is_initialized()
+                    || self.width != source_rows.width()
+                    || self.height != source_rows.len()
+                {
                     self.initialize(source_rows, args.dst.as_frame_mut())
-                } else if self.width != source_rows.width() || self.height != source_rows.len() {
-                    Err(EidosError::IncompatibleFrames {
-                        reason: "running-average background model dimensions differ from source frame",
-                    })
                 } else {
                     let result = update_model_rows(
                         self.config,
@@ -119,8 +119,7 @@ impl RunningAverageBackground {
                     }
                     result
                 }
-            },
-        );
+            });
         if let Ok(report) = &execution {
             let backend = noted.backend;
             if noted.pixels == 0 {

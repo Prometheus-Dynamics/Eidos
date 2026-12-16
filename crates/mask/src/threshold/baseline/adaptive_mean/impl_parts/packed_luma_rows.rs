@@ -28,7 +28,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         summed_y_max = RADIUS.min(height.saturating_sub(1));
         for yy in summed_y_min..=summed_y_max {
             let src_row = ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 yy,
                 bpp,
@@ -48,7 +48,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
         while summed_y_min < y_min {
             let src_row = match ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 summed_y_min,
                 bpp,
@@ -68,7 +68,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         while summed_y_max < y_max {
             summed_y_max += 1;
             let src_row = match ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 summed_y_max,
                 bpp,
@@ -86,7 +86,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         }
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         let src_data = match ensure_adaptive_mean_packed_luma_row(
-            src,
+            &src,
             width,
             y,
             bpp,
@@ -116,7 +116,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
 }
 
 pub(crate) fn ensure_adaptive_mean_packed_luma_row<'a>(
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
     width: usize,
     y: usize,
     _bpp: usize,
@@ -147,16 +147,16 @@ pub(crate) fn subtract_luma_row(data: &[u8], column_sums: &mut [u32]) {
 }
 
 pub(crate) fn add_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = super::neon::add_u8_to_u16_row(data, 1, column_sums);
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
     let start = super::x86::add_u8_to_u16_row(data, 1, column_sums);
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let start = 0;
@@ -169,16 +169,16 @@ pub(crate) fn add_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
 }
 
 pub(crate) fn subtract_luma_row_u16(data: &[u8], column_sums: &mut [u16]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = super::neon::subtract_u8_from_u16_row(data, 1, column_sums);
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
     let start = super::x86::subtract_u8_from_u16_row(data, 1, column_sums);
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let start = 0;
@@ -486,23 +486,23 @@ pub(crate) fn add_strided_row_u16<const STRIDE: usize>(
     column_sums: &mut [u16],
 ) {
     let len = width.min(column_sums.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = super::neon::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
     let start = super::x86::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let start = super::rvv::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "rvv", target_arch = "riscv64")
     )))]
     let start = 0;
-    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
-        let x = start + x;
-        *sum += u16::from(data[x * STRIDE]);
-    }
+    column_tail_u16::<STRIDE, true, false>(&mut column_sums[..len], start, data, &[]);
 }
 
 #[inline]
@@ -513,7 +513,7 @@ pub(crate) fn add_sub_strided_rows_u16<const STRIDE: usize>(
     column_sums: &mut [u16],
 ) {
     let len = width.min(column_sums.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = super::neon::add_sub_u8_rows_to_u16_row(
         add_data,
         sub_data,
@@ -521,22 +521,221 @@ pub(crate) fn add_sub_strided_rows_u16<const STRIDE: usize>(
         &mut column_sums[..len],
     );
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
     let start =
         super::x86::add_sub_u8_rows_to_u16_row(add_data, sub_data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let start =
+        super::rvv::add_sub_u8_rows_to_u16_row(add_data, sub_data, STRIDE, &mut column_sums[..len]);
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "rvv", target_arch = "riscv64")
     )))]
     let start = 0;
-    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
-        let x = start + x;
-        *sum += u16::from(add_data[x * STRIDE]);
-        *sum -= u16::from(sub_data[x * STRIDE]);
+    column_tail_u16::<STRIDE, true, true>(&mut column_sums[..len], start, add_data, sub_data);
+}
+
+/// The column-sum update of `sums[start..]` that a backend kernel left (all
+/// of it without one): `sums[x] += add[x * STRIDE]` with `ADD`,
+/// `sums[x] -= sub[x * STRIDE]` with `SUB`.
+///
+/// With a backend kernel the rest is under 16 sums and keeps the plain
+/// indexed loop. Without one it is the whole row and takes
+/// [`column_rows_u16`], whose fixed blocks vectorise in every build: the
+/// indexed loop over a whole row vectorised in a plain release build but
+/// stayed scalar in a profile-guided one (`-Cprofile-use`), where it then
+/// retired more instructions than all the other stages together
+/// (docs/pgo.md).
+#[inline(always)]
+fn column_tail_u16<const STRIDE: usize, const ADD: bool, const SUB: bool>(
+    sums: &mut [u16],
+    start: usize,
+    add: &[u8],
+    sub: &[u8],
+) {
+    const BACKEND: bool = cfg!(any(
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "rvv", target_arch = "riscv64")
+    ));
+    if BACKEND {
+        for (x, sum) in sums[start..].iter_mut().enumerate() {
+            let x = start + x;
+            if ADD {
+                *sum += u16::from(add[x * STRIDE]);
+            }
+            if SUB {
+                *sum -= u16::from(sub[x * STRIDE]);
+            }
+        }
+    } else if start < sums.len() {
+        let add = if ADD { &add[start * STRIDE..] } else { &[][..] };
+        let sub = if SUB { &sub[start * STRIDE..] } else { &[][..] };
+        column_rows_u16::<STRIDE, ADD, SUB>(&mut sums[start..], add, sub);
     }
+}
+
+/// `sums[x] += add[x * STRIDE]` (with `ADD`) and `sums[x] -= sub[x * STRIDE]`
+/// (with `SUB`) for every `x` of `sums`, in fixed blocks of 32 sums, then 8,
+/// then single sums, with one bounds check per block. That shape vectorises
+/// (SLP) however the build is optimised. A row too short for `sums` panics,
+/// as indexing it did.
+#[inline(always)]
+fn column_rows_u16<const STRIDE: usize, const ADD: bool, const SUB: bool>(
+    sums: &mut [u16],
+    add: &[u8],
+    sub: &[u8],
+) {
+    #[cfg(target_pointer_width = "32")]
+    if STRIDE == 1 {
+        column_rows_u16_swar32::<ADD, SUB>(sums, add, sub);
+        return;
+    }
+    let wide = column_blocks_u16::<STRIDE, ADD, SUB, 32>(sums, add, sub);
+    let at = wide + column_blocks_u16::<STRIDE, ADD, SUB, 8>(
+        &mut sums[wide..],
+        add.get(wide * STRIDE..).unwrap_or(&[]),
+        sub.get(wide * STRIDE..).unwrap_or(&[]),
+    );
+    for (i, sum) in sums[at..].iter_mut().enumerate() {
+        if ADD {
+            *sum += u16::from(add[(at + i) * STRIDE]);
+        }
+        if SUB {
+            *sum -= u16::from(sub[(at + i) * STRIDE]);
+        }
+    }
+}
+
+/// 32-bit SWAR column-sum update for stride-1 luma rows: loads 4 bytes per
+/// `u32` and updates two `u16` column sums in parallel per `u32` op.
+///
+/// Performing `SUB` before `ADD` guarantees zero cross-lane borrow (every
+/// subtracted row is already in `sums`) and zero cross-lane carry (valid `u16`
+/// column sums never exceed `u16::MAX`).
+#[cfg(any(target_pointer_width = "32", test))]
+#[inline(always)]
+pub(crate) fn column_rows_u16_swar32<const ADD: bool, const SUB: bool>(
+    sums: &mut [u16],
+    add: &[u8],
+    sub: &[u8],
+) {
+    let words = sums.len() / 4;
+    let body = words * 4;
+    let add_aligned = !ADD || (add.as_ptr() as usize) & 3 == 0;
+    let sub_aligned = !SUB || (sub.as_ptr() as usize) & 3 == 0;
+    if words > 0 && add_aligned && sub_aligned {
+        #[allow(unsafe_code)]
+        {
+            // SAFETY: When `ADD`/`SUB` is true, pointers are verified 4-byte aligned
+            // and `body <= sums.len() <= add.len()/sub.len()` is a multiple of 4.
+            let add_w: &[u32] = if ADD {
+                let (pre, mid, _) = unsafe { add[..body].align_to::<u32>() };
+                debug_assert!(pre.is_empty());
+                mid
+            } else {
+                &[]
+            };
+            let sub_w: &[u32] = if SUB {
+                let (pre, mid, _) = unsafe { sub[..body].align_to::<u32>() };
+                debug_assert!(pre.is_empty());
+                mid
+            } else {
+                &[]
+            };
+            for (k, block) in sums[..body].chunks_exact_mut(4).enumerate() {
+                let a = if ADD { u32::from_le(add_w[k]) } else { 0 };
+                let b = if SUB { u32::from_le(sub_w[k]) } else { 0 };
+                let mut s01 = u32::from(block[0]) | (u32::from(block[1]) << 16);
+                let mut s23 = u32::from(block[2]) | (u32::from(block[3]) << 16);
+                if SUB {
+                    let b01 = (b & 0x00ff) | ((b & 0xff00) << 8);
+                    let b23 = ((b >> 16) & 0x00ff) | ((b >> 8) & 0x00ff_0000);
+                    s01 = s01.wrapping_sub(b01);
+                    s23 = s23.wrapping_sub(b23);
+                }
+                if ADD {
+                    let a01 = (a & 0x00ff) | ((a & 0xff00) << 8);
+                    let a23 = ((a >> 16) & 0x00ff) | ((a >> 8) & 0x00ff_0000);
+                    s01 = s01.wrapping_add(a01);
+                    s23 = s23.wrapping_add(a23);
+                }
+                block[0] = s01 as u16;
+                block[1] = (s01 >> 16) as u16;
+                block[2] = s23 as u16;
+                block[3] = (s23 >> 16) as u16;
+            }
+        }
+    } else {
+        for (k, block) in sums[..body].chunks_exact_mut(4).enumerate() {
+            let base = k * 4;
+            let a = if ADD {
+                u32::from_le_bytes([add[base], add[base + 1], add[base + 2], add[base + 3]])
+            } else {
+                0
+            };
+            let b = if SUB {
+                u32::from_le_bytes([sub[base], sub[base + 1], sub[base + 2], sub[base + 3]])
+            } else {
+                0
+            };
+            let mut s01 = u32::from(block[0]) | (u32::from(block[1]) << 16);
+            let mut s23 = u32::from(block[2]) | (u32::from(block[3]) << 16);
+            if SUB {
+                let b01 = (b & 0x00ff) | ((b & 0xff00) << 8);
+                let b23 = ((b >> 16) & 0x00ff) | ((b >> 8) & 0x00ff_0000);
+                s01 = s01.wrapping_sub(b01);
+                s23 = s23.wrapping_sub(b23);
+            }
+            if ADD {
+                let a01 = (a & 0x00ff) | ((a & 0xff00) << 8);
+                let a23 = ((a >> 16) & 0x00ff) | ((a >> 8) & 0x00ff_0000);
+                s01 = s01.wrapping_add(a01);
+                s23 = s23.wrapping_add(a23);
+            }
+            block[0] = s01 as u16;
+            block[1] = (s01 >> 16) as u16;
+            block[2] = s23 as u16;
+            block[3] = (s23 >> 16) as u16;
+        }
+    }
+    for i in body..sums.len() {
+        if SUB {
+            sums[i] -= u16::from(sub[i]);
+        }
+        if ADD {
+            sums[i] += u16::from(add[i]);
+        }
+    }
+}
+
+/// The whole `LANES`-wide blocks of [`column_rows_u16`]; returns the sums done.
+#[inline(always)]
+fn column_blocks_u16<const STRIDE: usize, const ADD: bool, const SUB: bool, const LANES: usize>(
+    sums: &mut [u16],
+    add: &[u8],
+    sub: &[u8],
+) -> usize {
+    let span = (LANES - 1) * STRIDE + 1;
+    let blocks = sums.len() / LANES;
+    for (k, block) in sums[..blocks * LANES].chunks_exact_mut(LANES).enumerate() {
+        let at = k * LANES * STRIDE;
+        let a = if ADD { &add[at..at + span] } else { &[][..] };
+        let b = if SUB { &sub[at..at + span] } else { &[][..] };
+        for (i, sum) in block.iter_mut().enumerate() {
+            if ADD {
+                *sum += u16::from(a[i * STRIDE]);
+            }
+            if SUB {
+                *sum -= u16::from(b[i * STRIDE]);
+            }
+        }
+    }
+    blocks * LANES
 }
 
 #[inline]
@@ -546,23 +745,23 @@ pub(crate) fn subtract_strided_row_u16<const STRIDE: usize>(
     column_sums: &mut [u16],
 ) {
     let len = width.min(column_sums.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = super::neon::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
     let start = super::x86::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let start = super::rvv::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "rvv", target_arch = "riscv64")
     )))]
     let start = 0;
-    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
-        let x = start + x;
-        *sum -= u16::from(data[x * STRIDE]);
-    }
+    column_tail_u16::<STRIDE, false, true>(&mut column_sums[..len], start, &[], data);
 }
 
 pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
@@ -608,7 +807,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         };
         let half_count = count / 2;
         let interior_end = width - RADIUS;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x = if (src_stride == 1 || src_stride == 2)
             && vertical_count == 7
             && matches!(offset, 2..=10)
@@ -626,7 +825,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
             RADIUS
         };
         #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
+            not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
@@ -647,7 +846,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
             RADIUS
         };
         #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )))]
         let mut x = RADIUS;
@@ -692,4 +891,3 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
         );
     }
 }
-

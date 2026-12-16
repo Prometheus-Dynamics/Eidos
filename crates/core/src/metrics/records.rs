@@ -29,6 +29,24 @@ impl From<&crate::FrameLeaseDescriptor> for CvDimensions {
     }
 }
 
+impl From<&crate::FrameEntry> for CvDimensions {
+    fn from(entry: &crate::FrameEntry) -> Self {
+        Self {
+            width: entry.format.resolution.width.get(),
+            height: entry.format.resolution.height.get(),
+        }
+    }
+}
+
+impl From<&crate::MediaFormat> for CvDimensions {
+    fn from(format: &crate::MediaFormat) -> Self {
+        Self {
+            width: format.resolution.width.get(),
+            height: format.resolution.height.get(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CvOutputStorage {

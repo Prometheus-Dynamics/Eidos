@@ -340,21 +340,28 @@ fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> E
         .as_ref()
         .map(|mask| {
             let descriptor = mask.as_frame().descriptor();
-            descriptor.width == src_descriptor.width
-                && descriptor.height == src_descriptor.height
-                && descriptor.fourcc == src_descriptor.fourcc
+            // The slot is always the R8 mask `allocate_mask_like` makes, so
+            // only the size can differ; comparing the fourcc too
+            // reallocated it on every call for any other mask format.
+            descriptor.width == src_descriptor.width && descriptor.height == src_descriptor.height
         })
         .unwrap_or(false);
     if !reuse {
         *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: src.as_frame(),
-            timestamp: src.as_frame().meta().timestamp,
+            src: src.as_frame().into(),
+            timestamp: src.as_frame().timestamp_ns(),
             stride_alignment: None,
             plane_alignment: None,
         })?);
     }
     if let Some(mask) = slot.as_mut() {
-        mask.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
+        let mut entry = *mask.as_frame().entry();
+        entry.timestamp_ns = src.as_frame().timestamp_ns();
+        mask.as_frame_mut()
+            .set_entry(entry)
+            .map_err(|_| EidosError::FrameNotWritable {
+                mutability: eidos_core::FrameMutability::ReadOnly,
+            })?;
     }
     Ok(())
 }

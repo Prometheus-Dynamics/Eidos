@@ -4,7 +4,7 @@
 //! rows to workers without exposing row padding. Callers keep algorithm policy
 //! in a small row closure and may immutably capture source rows.
 
-use crate::{EidosError, EidosResult, FrameFormatClass, FrameLease};
+use crate::{EidosError, EidosResult, FrameFormatClass, FrameLease, FrameRef};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -384,8 +384,8 @@ fn copy_in_chunks(dst: &mut [u8], src: &[u8]) {
 /// Tight serial planes use one contiguous copy. Strided planes and calls for
 /// which the automatic scheduler selects Rayon use the shared row executor,
 /// so callers get the same scheduling report as other row-streaming kernels.
-pub fn copy_visible_plane(
-    src: &FrameLease,
+pub fn copy_visible_plane<'a>(
+    src: impl Into<FrameRef<'a>>,
     dst: &mut FrameLease,
     plane_index: usize,
 ) -> EidosResult<RowExecutionReport> {
@@ -393,37 +393,39 @@ pub fn copy_visible_plane(
 }
 
 /// Policy-selectable variant of [`copy_visible_plane`].
-pub fn copy_visible_plane_with_policy(
-    src: &FrameLease,
+pub fn copy_visible_plane_with_policy<'a>(
+    src: impl Into<FrameRef<'a>>,
     dst: &mut FrameLease,
     plane_index: usize,
     policy: RowExecutionPolicy,
 ) -> EidosResult<RowExecutionReport> {
-    crate::validate_no_alias_if_required(src, dst)?;
+    let src = src.into();
+    crate::validate_no_alias_if_required_ref(src, dst)?;
     let src_shape = src.plane_shape(plane_index)?;
     let dst_shape = dst.plane_shape(plane_index)?;
+    let height = src_shape.height;
     if src_shape.row_bytes != dst_shape.row_bytes || src_shape.height != dst_shape.height {
         return Err(EidosError::IncompatibleFrames {
             reason: "visible plane dimensions differ",
         });
     }
 
-    let visible_bytes = src_shape.row_bytes.saturating_mul(src_shape.height);
+    let visible_bytes = src_shape.row_bytes.saturating_mul(height);
     let (mode, worker_threads) = selected_mode_with_hint(
         policy,
-        src_shape.height,
+        height,
         visible_bytes,
         RowExecutionWorkHint::BandwidthBound,
     )?;
     if mode == RowExecutionMode::Serial
         && let Some(src_data) = src.try_as_contiguous_visible_plane(plane_index)?
-        && let Some(dst_data) = dst.try_as_contiguous_visible_plane_mut(plane_index)?
+        && let Some(mut dst_data) = dst.try_as_contiguous_visible_plane_mut(plane_index)?
     {
-        copy_in_chunks(dst_data, src_data);
+        copy_in_chunks(dst_data.data(), src_data.data());
         return Ok(RowExecutionReport {
             mode,
             worker_threads,
-            rows: src_shape.height,
+            rows: height,
             visible_bytes,
         });
     }
@@ -441,12 +443,15 @@ pub fn copy_visible_plane_with_policy(
             let (count, stride) = (band.len(), band.stride());
             let data = band.data_mut();
             if stride == row_bytes
-                && let Some(src) = src_tight
+                && let Some(ref src) = src_tight
             {
                 let span = start * row_bytes..(start + count) * row_bytes;
-                let src = src.get(span).ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "visible plane copy source is shorter than its visible span",
-                })?;
+                let src = src
+                    .data()
+                    .get(span)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "visible plane copy source is shorter than its visible span",
+                    })?;
                 copy_in_chunks(&mut data[..count * row_bytes], src);
                 return Ok(());
             }
@@ -511,7 +516,7 @@ pub fn copy_visible_plane_window_with_policy(
 /// [`validate_visible_plane_copy_pair`]. Holding both borrows keeps the
 /// non-alias proof valid while raw plane spans are borrowed for copying.
 pub struct ValidatedVisiblePlaneCopy<'src, 'dst> {
-    src: &'src FrameLease,
+    src: FrameRef<'src>,
     dst: &'dst mut FrameLease,
     source_format_class: FrameFormatClass,
 }
@@ -560,11 +565,12 @@ impl ValidatedVisiblePlaneCopy<'_, '_> {
 /// in their public contract, inspect the validated source format, and perform
 /// a window copy without repeating whole-frame validation.
 pub fn validate_visible_plane_copy_pair<'src, 'dst>(
-    src: &'src FrameLease,
+    src: impl Into<FrameRef<'src>>,
     dst: &'dst mut FrameLease,
 ) -> EidosResult<ValidatedVisiblePlaneCopy<'src, 'dst>> {
-    crate::validate_no_alias_if_required(src, dst)?;
-    let source_format_class = crate::validate_readable(src)?.format_class();
+    let src = src.into();
+    crate::validate_no_alias_if_required_ref(src, dst)?;
+    let source_format_class = crate::validate_readable_ref(src)?;
     crate::validate_writable(dst)?;
     Ok(ValidatedVisiblePlaneCopy {
         src,
@@ -574,7 +580,7 @@ pub fn validate_visible_plane_copy_pair<'src, 'dst>(
 }
 
 fn copy_visible_plane_window_validated_with_policy(
-    src: &FrameLease,
+    src: FrameRef<'_>,
     dst: &mut FrameLease,
     plane_index: usize,
     source_x_bytes: usize,
@@ -663,14 +669,16 @@ fn copy_visible_plane_window_validated_with_policy(
         );
     }
 
-    let mut destination_planes = dst.planes_mut();
+    let mut destination_planes = dst.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let destination_plane =
         destination_planes
-            .get_mut(plane_index)
+            .plane(plane_index)
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "visible plane window destination plane is missing",
             })?;
-    let destination_data = destination_plane.data();
+    let destination_data = destination_plane.data;
     let destination_span = destination_data
         .get_mut(..destination_span_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
@@ -707,29 +715,31 @@ where
     F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         // This performs Styx's writability and complete layout validation and
         // grows owned storage when a valid lease has not materialized it yet.
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) =
-        selected_mode_with_hint(policy, shape.height, visible_bytes, hint)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode_with_hint(policy, height, visible_bytes, hint)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
 
-    let mut planes = frame.planes_mut();
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -739,13 +749,13 @@ where
 
     match mode {
         RowExecutionMode::Serial => {
-            run_serial_rows(data, shape.height, shape.row_bytes, shape.stride, &row_fn)?;
+            run_serial_rows(data, height, shape.row_bytes, shape.stride, &row_fn)?;
         }
         RowExecutionMode::Rayon => {
             #[cfg(feature = "rayon")]
             run_rayon_rows(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 worker_threads,
@@ -759,7 +769,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -806,32 +816,35 @@ where
     F: Fn(usize, &mut [u8], &mut [T]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
     validate_auxiliary_layout(
         auxiliary.len(),
         auxiliary_row_elements,
-        shape.height,
+        height,
         "first auxiliary row width must be non-zero",
         "first auxiliary storage length does not match its row layout",
     )?;
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "auxiliary mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -842,7 +855,7 @@ where
     match mode {
         RowExecutionMode::Serial => run_serial_rows_with_aux(
             data,
-            shape.height,
+            height,
             shape.row_bytes,
             shape.stride,
             auxiliary,
@@ -853,7 +866,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_rows_with_aux(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 auxiliary,
@@ -869,7 +882,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -920,39 +933,42 @@ where
     F: Fn(usize, &mut [u8], &mut [A], &mut [B]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
     validate_auxiliary_layout(
         first_auxiliary.len(),
         first_row_elements,
-        shape.height,
+        height,
         "first auxiliary row width must be non-zero",
         "first auxiliary storage length does not match its row layout",
     )?;
     validate_auxiliary_layout(
         second_auxiliary.len(),
         second_row_elements,
-        shape.height,
+        height,
         "second auxiliary row width must be non-zero",
         "second auxiliary storage length does not match its row layout",
     )?;
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "two-auxiliary mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -963,7 +979,7 @@ where
     match mode {
         RowExecutionMode::Serial => run_serial_rows_with_two_aux(
             data,
-            shape.height,
+            height,
             shape.row_bytes,
             shape.stride,
             first_auxiliary,
@@ -976,7 +992,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_rows_with_two_aux(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 first_auxiliary,
@@ -994,7 +1010,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1039,25 +1055,28 @@ where
     F: Fn(&mut State, usize, &mut [u8]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "stateful mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -1070,7 +1089,7 @@ where
             let mut state = init();
             run_serial_rows_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 &mut state,
@@ -1081,7 +1100,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_rows_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 worker_threads,
@@ -1096,7 +1115,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1119,26 +1138,28 @@ where
     F: Fn(&mut State, usize, &mut [u8], Option<&mut [u8]>) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) =
-        selected_mode(RowExecutionPolicy::Auto, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(RowExecutionPolicy::Auto, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "paired mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -1151,7 +1172,7 @@ where
             let mut state = init();
             run_serial_row_pairs_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 &mut state,
@@ -1162,7 +1183,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_row_pairs_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 worker_threads,
@@ -1177,7 +1198,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1281,28 +1302,30 @@ where
     F: Fn(&mut State, usize, BandRowsMut<'_>) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
     }
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) =
-        selected_mode_with_hint(policy, shape.height, visible_bytes, hint)?;
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode_with_hint(policy, height, visible_bytes, hint)?;
     let band_rows = match mode {
-        RowExecutionMode::Rayon => band_rows(shape.height, visible_bytes, Some(worker_threads)),
-        RowExecutionMode::Serial => band_rows(shape.height, visible_bytes, None),
+        RowExecutionMode::Rayon => band_rows(height, visible_bytes, Some(worker_threads)),
+        RowExecutionMode::Serial => band_rows(height, visible_bytes, None),
     }
     .max(1);
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "band row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -1312,11 +1335,11 @@ where
     let band_span = band_rows.saturating_mul(shape.stride);
     let band = |start: usize, data| BandRowsMut {
         data,
-        rows: band_rows.min(shape.height - start),
+        rows: band_rows.min(height - start),
         row_bytes: shape.row_bytes,
         stride: shape.stride,
     };
-    if shape.height > 0 && shape.row_bytes > 0 {
+    if height > 0 && shape.row_bytes > 0 {
         match mode {
             RowExecutionMode::Serial => {
                 let mut state = init();
@@ -1350,7 +1373,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1391,8 +1414,8 @@ impl BandRowsMut<'_> {
 /// Under Rayon, `init` creates task-local accumulators and `reduce` merges
 /// them. The reducer should be associative; callers requiring a fixed
 /// floating-point reduction order should request [`RowExecutionPolicy::Serial`].
-pub fn fold_visible_rows<State, Init, Fold, Reduce>(
-    frame: &FrameLease,
+pub fn fold_visible_rows<'a, State, Init, Fold, Reduce>(
+    frame: impl Into<FrameRef<'a>>,
     plane_index: usize,
     init: Init,
     fold: Fold,
@@ -1415,8 +1438,8 @@ where
 }
 
 /// Policy-selectable variant of [`fold_visible_rows`].
-pub fn fold_visible_rows_with_policy<State, Init, Fold, Reduce>(
-    frame: &FrameLease,
+pub fn fold_visible_rows_with_policy<'a, State, Init, Fold, Reduce>(
+    frame: impl Into<FrameRef<'a>>,
     plane_index: usize,
     policy: RowExecutionPolicy,
     init: Init,
@@ -1431,16 +1454,18 @@ where
 {
     #[cfg(not(feature = "rayon"))]
     let _ = &reduce;
+    let frame = frame.into();
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
     let planes = frame.planes();
     let plane = planes
         .get(plane_index)
@@ -1462,7 +1487,7 @@ where
             let mut state = init();
             run_serial_fold(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 &mut state,
@@ -1475,7 +1500,7 @@ where
             {
                 run_rayon_fold(
                     data,
-                    shape.height,
+                    height,
                     shape.row_bytes,
                     shape.stride,
                     &init,
@@ -1492,7 +1517,7 @@ where
         RowExecutionReport {
             mode,
             worker_threads,
-            rows: shape.height,
+            rows: height,
             visible_bytes,
         },
     ))
@@ -1620,6 +1645,9 @@ fn auto_min_visible_bytes_per_worker(hint: RowExecutionWorkHint) -> usize {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every row drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_rows<F>(
     data: &mut [u8],
     rows: usize,
@@ -1637,7 +1665,7 @@ where
         let visible =
             storage_row
                 .get_mut(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "mutable row execution encountered a short row",
                 })?;
         row_fn(y, visible)?;
@@ -1662,6 +1690,16 @@ fn copy_window_rows_serial(
     {
         return;
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::row_kernels::rvv::copy_window_rows(
+        source,
+        destination,
+        row_bytes,
+        source_stride,
+        destination_stride,
+    ) {
+        return;
+    }
     if source_stride == row_bytes && destination_stride == row_bytes {
         destination.copy_from_slice(source);
         return;
@@ -1680,6 +1718,9 @@ fn copy_window_rows_serial(
     destination_last.copy_from_slice(source_last);
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every row drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_rows_with_state<State, F>(
     data: &mut [u8],
     rows: usize,
@@ -1698,7 +1739,7 @@ where
         let visible =
             storage_row
                 .get_mut(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "stateful mutable row execution encountered a short row",
                 })?;
         row_fn(state, y, visible)?;
@@ -1706,6 +1747,9 @@ where
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_row_pairs_with_state<State, F>(
     data: &mut [u8],
     rows: usize,
@@ -1733,18 +1777,16 @@ where
         let y = pair_index.saturating_mul(2);
         if y + 1 < rows {
             let (first_storage, second_storage) = storage_pair.split_at_mut(stride);
-            let first =
-                first_storage
-                    .get_mut(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "paired mutable row execution encountered a short first row",
-                    })?;
-            let second =
-                second_storage
-                    .get_mut(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "paired mutable row execution encountered a short second row",
-                    })?;
+            let first = first_storage.get_mut(..row_bytes).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "paired mutable row execution encountered a short first row",
+                }
+            })?;
+            let second = second_storage.get_mut(..row_bytes).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "paired mutable row execution encountered a short second row",
+                }
+            })?;
             row_pair_fn(state, y, first, Some(second))?;
         } else {
             let first =
@@ -1760,6 +1802,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_rows_with_aux<T, F>(
     data: &mut [u8],
     rows: usize,
@@ -1784,7 +1829,7 @@ where
         let visible =
             storage_row
                 .get_mut(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "auxiliary mutable row execution encountered a short frame row",
                 })?;
         row_fn(y, visible, auxiliary_row)?;
@@ -1793,6 +1838,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_rows_with_two_aux<A, B, F>(
     data: &mut [u8],
     rows: usize,
@@ -1820,7 +1868,7 @@ where
         let visible =
             storage_row
                 .get_mut(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "two-auxiliary mutable row execution encountered a short frame row",
                 })?;
         row_fn(y, visible, first_row, second_row)?;
@@ -1828,6 +1876,9 @@ where
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_fold<State, Fold>(
     data: &[u8],
     rows: usize,
@@ -1843,11 +1894,12 @@ where
         return Ok(());
     }
     for (y, storage_row) in data.chunks(stride).take(rows).enumerate() {
-        let visible = storage_row
-            .get(..row_bytes)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "immutable row fold encountered a short row",
-            })?;
+        let visible =
+            storage_row
+                .get(..row_bytes)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "immutable row fold encountered a short row",
+                })?;
         fold(state, y, visible)?;
     }
     Ok(())
@@ -2170,12 +2222,9 @@ where
     F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     if policy == RowExecutionPolicy::Auto
-        && auto_prefers_rayon_with_hint(
-            shape.height,
-            shape.row_bytes.saturating_mul(shape.height),
-            hint,
-        )
+        && auto_prefers_rayon_with_hint(height, shape.row_bytes.saturating_mul(height), hint)
     {
         return for_each_visible_row_mut_with_policy_and_hint(
             frame,

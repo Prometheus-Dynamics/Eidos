@@ -31,13 +31,12 @@
 //!
 //! ## Features and `no_std`
 //!
-//! The default features keep every namespace. Without `std` the facade is
-//! `no_std` + `alloc` and re-exports only the crates that build without std:
-//! `core`, `frame`, `sampling`, `filter`, `color`, `geometry`, `mask`,
-//! `contour`, `draw`, `features`, `motion`, `calibration`, `estimation`,
-//! `depth` and `reconstruction`.
-//! `aruco`, `detectors`, `temporal`, `io` and `daedalus` are features of their own
-//! (all but `daedalus` in `default`), and each implies `std`.
+//! Without `std` the facade is `no_std` + `alloc` and re-exports the crates
+//! that build without std: `core`, `frame`, `sampling`, `filter`, `color`,
+//! `geometry`, `mask`, `contour`, `draw`, `features`, `motion`, `calibration`,
+//! `estimation`, `depth` and `reconstruction`, plus optional `aruco`,
+//! `detectors` and `temporal` (all enabled in `default` alongside `std`).
+//! `io` and `daedalus` imply `std`.
 //!
 //! The facade does not implement CV kernels or detector orchestration. It keeps
 //! stable APIs grouped by owning crate so callers can see where each method lives.
@@ -49,7 +48,7 @@
 //! allocate, so a reused operation keeps its scratch memory between frames.
 //!
 //! ```
-//! use eidos::{FourCc, LumaFrame, filter, frame, geometry, mask};
+//! use eidos::{FourCc, LumaFrame, core::FrameLeaseCompat as _, filter, frame, geometry, mask};
 //!
 //! # fn main() -> eidos::core::EidosResult<()> {
 //! let (width, height) = (64, 48);
@@ -60,7 +59,7 @@
 //! let rotation = geometry::Rotation::Rotate90;
 //! let mut rotated = geometry::FrameRotator::allocate_output(&src, rotation)?;
 //! geometry::FrameRotator::new().apply(geometry::RotateArgs {
-//!     src: &src,
+//!     src: (&src).into(),
 //!     dst: &mut rotated,
 //!     rotation,
 //! })?;
@@ -72,12 +71,12 @@
 //!     border: filter::BorderMode::Clamp,
 //! })
 //! .apply(filter::FrameToFrameArgs {
-//!     src: &rotated,
+//!     src: (&rotated).into(),
 //!     dst: &mut blurred,
 //! })?;
 //! let mut binary = frame::allocate_mask(height, width)?;
 //! mask::ThresholdLuma::new(mask::ThresholdConfig { level: 120 }).apply(mask::ThresholdArgs {
-//!     src: blurred.as_frame(),
+//!     src: blurred.as_frame().into(),
 //!     dst: &mut binary,
 //! })?;
 //!
@@ -95,7 +94,7 @@
 //!     let _description = frame::describe(frame);
 //!     let mut op = mask::ThresholdLuma::new(mask::ThresholdConfig { level: 120 });
 //!     op.apply(mask::ThresholdArgs {
-//!         src: frame,
+//!         src: frame.into(),
 //!         dst: mask_frame,
 //!     })
 //! }
@@ -134,7 +133,10 @@
 //!     frame: &FrameLease,
 //!     dst: &mut MaskFrame,
 //! ) -> eidos::core::EidosResult<()> {
-//!     op.apply(mask::ThresholdArgs { src: frame, dst })
+//!     op.apply(mask::ThresholdArgs {
+//!         src: frame.into(),
+//!         dst,
+//!     })
 //! }
 //! ```
 // Unit tests link std (the harness) while the code under test takes the

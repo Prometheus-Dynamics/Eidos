@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+pub(crate) mod neon;
 use crate::ops::baseline::{histogram_roi, validate_roi};
 use crate::types::{ColorHistogramView, JointHistogramView};
 #[allow(unused_imports)]
@@ -112,8 +114,8 @@ impl ColorHistogram {
             Some(roi_dimensions),
         );
         let result = (|| {
-            let src = validate_readable(args.src)?;
-            let channels = match src.format_class() {
+            let src_class = validate_readable_ref(args.src)?;
+            let channels = match src_class {
                 FrameFormatClass::PackedColor(channels) => channels,
                 _ => {
                     return Err(EidosError::UnsupportedFormat {
@@ -157,8 +159,8 @@ fn calculate_color_histogram(
     args: ColorHistogramArgs<'_>,
     channels_out: &mut ColorHistogramBins,
 ) -> EidosResult<(usize, RowExecutionReport)> {
-    let src = validate_readable(args.src)?;
-    let channels = match src.format_class() {
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = match src_class {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
@@ -170,10 +172,26 @@ fn calculate_color_histogram(
     let bytes_per_pixel = channels.bytes_per_pixel();
     let offsets = packed_channel_offsets(channels);
     let (histogram, execution) = eidos_frame::row_execution::fold_visible_rows(
-        src.frame(),
+        args.src,
         0,
         || [[0u32; 256]; 4],
         |histogram, _, row| {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::ops::rvv_counts::count_channels(
+                row,
+                bytes_per_pixel,
+                width,
+                &[offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)][..offsets.channel_count],
+                histogram,
+            ) {
+                return Ok(());
+            }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            {
+                let order = [offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)];
+                neon::count_packed_row(histogram, row, width, order, bytes_per_pixel);
+            }
+            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             if let Some(alpha) = offsets.a {
                 for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
                     increment_histogram_bin(&mut histogram[0], pixel[offsets.r]);
@@ -203,6 +221,7 @@ fn calculate_color_histogram(
     Ok((offsets.channel_count, execution))
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 #[inline(always)]
 fn increment_histogram_bin(histogram: &mut [u32; 256], value: u8) {
     histogram[value as usize] = histogram[value as usize].saturating_add(1);
@@ -448,8 +467,8 @@ fn calculate_joint_histogram(
     bins_out: &mut [u32],
     partials: &mut Vec<u32>,
 ) -> EidosResult<(ExecutionSummary, usize)> {
-    let src = validate_readable(args.src)?;
-    let channels = match src.format_class() {
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = match src_class {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
@@ -463,6 +482,31 @@ fn calculate_joint_histogram(
     let bin_count = bins_per_channel.saturating_mul(bins_per_channel);
     let pixels = shape.width.saturating_mul(shape.height);
     let accumulate = |histogram: &mut [u32], _: usize, row: &[u8]| {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if crate::ops::rvv_counts::count_joint(
+            row,
+            bytes_per_pixel,
+            shape.width,
+            offsets.r,
+            offsets.g,
+            bins_per_channel,
+            histogram,
+        ) {
+            return Ok(());
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            let order = [offsets.r, offsets.g];
+            neon::count_joint_row(
+                histogram,
+                row,
+                shape.width,
+                order,
+                bytes_per_pixel,
+                bins_per_channel,
+            );
+        }
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
         if bins_per_channel == 256 {
             for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
                 let index = usize::from(pixel[offsets.r]) * 256 + usize::from(pixel[offsets.g]);
@@ -485,7 +529,7 @@ fn calculate_joint_histogram(
         bins_out.fill(0);
         let bins = eidos_core::sync::Mutex::new(Some(bins_out));
         let (_, execution) = eidos_frame::row_execution::fold_visible_rows_with_policy(
-            src.frame(),
+            args.src,
             0,
             RowExecutionPolicy::Serial,
             || {

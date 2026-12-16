@@ -271,25 +271,51 @@ mod tests {
 
     #[test]
     fn bilinear_rows_match_the_scalar_row_at_every_tail() {
-        for width in (1..70).chain([127, 128, 129, 255, 257, 1001]) {
-            for seed in 0..4 {
-                let (row0, row1) = (row(width, seed), row(width, seed + 5));
-                let map = points(width, seed);
-                let mut expected = vec![0u8; width];
-                fill_luma_remap_bilinear_clamp_scalar_row(
-                    &row0,
-                    &row1,
-                    width,
-                    &map,
-                    &mut expected,
-                    4.0,
-                )
-                .expect("scalar row");
-                let mut actual = vec![0xa5; width];
-                fill_linear_clamp_row([&row0, &row1], width, &map, 4.0, &mut actual);
-                assert_eq!(actual, expected, "width {width} seed {seed}");
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.sampling.sample_remap_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.sampling.sample_remap_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.sampling.sample_remap_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.sampling.sample_remap_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.sampling.sample_remap_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in (1..70).chain([127, 128, 129, 255, 257, 1001]) {
+                    for seed in 0..4 {
+                        let (row0, row1) = (row(width, seed), row(width, seed + 5));
+                        let map = points(width, seed);
+                        let mut expected = vec![0u8; width];
+                        fill_luma_remap_bilinear_clamp_scalar_row(
+                            &row0,
+                            &row1,
+                            width,
+                            &map,
+                            &mut expected,
+                            4.0,
+                        )
+                        .expect("scalar row");
+                        let mut actual = vec![0xa5; width];
+                        fill_linear_clamp_row([&row0, &row1], width, &map, 4.0, &mut actual);
+                        assert_eq!(actual, expected, "width {width} seed {seed}");
+                    }
+                }
+            },
+        );
     }
 
     /// Lanes against the scalar row on a 1080p row of a shear; the minimum

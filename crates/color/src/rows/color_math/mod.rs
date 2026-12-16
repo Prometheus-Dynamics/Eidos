@@ -5,9 +5,13 @@ use eidos_core::sync::OnceLock;
 #[cfg(test)]
 mod lab_lane_tests;
 mod opencv_spaces;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+pub(crate) use opencv_spaces::luv_rvv_parts;
 pub(crate) use opencv_spaces::{
-    encoded_hls_to_rgb, encoded_luv_to_rgb, rgb_to_encoded_hls, rgb_to_encoded_luv, rgb_to_xyz8,
-    xyz8_to_rgb,
+    LUV_RGB_TO_XYZ, LUV_XYZ_TO_RGB, LuvLaneTables, RGB_TO_XYZ_FIXED, SRGB_ENCODE_BUCKETS,
+    SRGB_ENCODE_FIRST_BUCKET, SRGB_ENCODE_LINEAR_LIMIT, SrgbEncodeBytes, XYZ_TO_RGB_FIXED,
+    encoded_hls_to_rgb, encoded_luv_to_rgb, luv_lane_tables, rgb_to_encoded_hls,
+    rgb_to_encoded_luv, rgb_to_xyz8, srgb_encode_bytes, xyz8_to_rgb,
 };
 
 pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
@@ -30,7 +34,7 @@ pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     (hue, saturation, max)
 }
 
-pub fn rgb_to_encoded_hsv(rgb: Rgb8) -> Rgb8 {
+pub(crate) fn rgb_to_encoded_hsv(rgb: Rgb8) -> Rgb8 {
     rgb_to_encoded_hsv_with_tables(rgb, rgb_to_encoded_hsv_tables())
 }
 
@@ -124,7 +128,7 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb8 {
     }
 }
 
-pub fn encoded_hsv_to_rgb(h: u8, s: u8, v: u8) -> Rgb8 {
+pub(crate) fn encoded_hsv_to_rgb(h: u8, s: u8, v: u8) -> Rgb8 {
     let hue = &encoded_hue_table()[h as usize];
     let (chroma_product, m) = encoded_hsv_value_components(s, v);
     let x = hsv_x_byte(v, chroma_product, hue.x_factor_255);
@@ -273,7 +277,7 @@ pub fn lab_to_rgb8(lab: LabF32) -> Rgb8 {
 }
 
 #[allow(dead_code)]
-pub fn encoded_lab_to_rgb8(l: u8, a: u8, b: u8) -> Rgb8 {
+pub(crate) fn encoded_lab_to_rgb8(l: u8, a: u8, b: u8) -> Rgb8 {
     let tables = encoded_lab_tables();
     let srgb = linear_to_srgb_unit_table();
     encoded_lab_to_rgb8_with_tables(l, a, b, tables, srgb)

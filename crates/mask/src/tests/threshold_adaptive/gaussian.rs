@@ -31,7 +31,7 @@ fn adaptive_gaussian_threshold_uses_weighted_local_window() {
     });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("adaptive Gaussian threshold");
@@ -74,7 +74,7 @@ fn adaptive_gaussian_threshold_radius_three_uses_binomial_window() {
     });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("adaptive Gaussian threshold");
@@ -104,10 +104,11 @@ fn adaptive_gaussian_radius_three_matches_full_frame_binomial_oracle() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut mask = FrameFixture::new(FixtureSize {
         width: 7,
@@ -122,7 +123,7 @@ fn adaptive_gaussian_radius_three_matches_full_frame_binomial_oracle() {
         offset: -4,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive Gaussian threshold");
@@ -173,7 +174,7 @@ fn adaptive_gaussian_radius_three_wide_native_matches_binomial_oracle() {
         offset: 5,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive Gaussian threshold");
@@ -219,7 +220,7 @@ fn adaptive_gaussian_radius_three_one_column_native_matches_oracle_and_preserves
         offset: 5,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive Gaussian threshold one-column");
@@ -252,10 +253,11 @@ fn adaptive_gaussian_equal_rows_still_matches_binomial_oracle() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut mask = FrameFixture::new(FixtureSize {
         width: 9,
@@ -269,7 +271,7 @@ fn adaptive_gaussian_equal_rows_still_matches_binomial_oracle() {
         offset: 2,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive Gaussian threshold");
@@ -295,7 +297,7 @@ fn adaptive_gaussian_threshold_reads_bgr_luma_and_allocates_output() {
         offset: 0,
     })
     .apply_with_output(ThresholdOutputArgs {
-        src: &frame,
+        src: (&frame).into(),
         output: MaskOutput::Alloc(MaskSpec {
             timestamp: 71,
             ..MaskSpec::default()
@@ -332,7 +334,7 @@ fn adaptive_gaussian_threshold_handles_large_radius_without_overflow() {
         offset: 4,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive Gaussian threshold");

@@ -1,4 +1,5 @@
 use crate::{BlendMode, EidosResult, Rgba8};
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvPathKind, CvRun, EidosError, FrameLease,
     VisibleRowMut, VisibleRowsMut,
@@ -39,6 +40,11 @@ pub(crate) struct DrawRows<'a> {
 impl<'a> DrawRows<'a> {
     pub(crate) fn new(rows: VisibleRowsMut<'a>) -> Self {
         Self { rows }
+    }
+
+    #[inline]
+    pub(crate) fn row_mut(&mut self, y: usize) -> Option<&mut [u8]> {
+        self.rows.row_mut(y)
     }
 
     pub(crate) fn for_each_row_mut<F>(&mut self, f: F)

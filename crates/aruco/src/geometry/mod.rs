@@ -1,4 +1,6 @@
 use crate::{ArucoDetection2d, ArucoQuad, DetectionSelectMode};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::PointI;
 
 pub(crate) fn scale_quad_in_place(quad: &mut ArucoQuad, scale: f32) {
@@ -34,7 +36,7 @@ pub(crate) fn compare_detection_select(
     a: &ArucoDetection2d,
     b: &ArucoDetection2d,
     mode: DetectionSelectMode,
-) -> std::cmp::Ordering {
+) -> core::cmp::Ordering {
     let (ax, ay) = detection_center(a);
     let (bx, by) = detection_center(b);
     match mode {

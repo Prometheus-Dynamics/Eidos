@@ -10,6 +10,13 @@
 //! approximation, contour filtering, quad extraction, sampling kernels, or
 //! decode algorithms. If a detector needs one of those operations, add it to the
 //! primitive crate first and call it from here.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
 
 use eidos_core::EidosError;
 
@@ -129,5 +136,62 @@ mod tests {
         assert!(aruco.uses_sampling);
         assert!(aruco.uses_aruco_decode);
         assert!(aruco.owns_pipeline_diagnostics);
+    }
+}
+
+/// The kernels this crate was built with ([`eidos_core::SimdPath`]).
+pub const SIMD_PATH: eidos_core::SimdPath = eidos_core::simd_path!();
+
+/// The kernels each crate of the tag detector was built with. A consumer's
+/// test can hold its build to the fast paths:
+/// `assert!(eidos_detectors::tag_simd_complete(), "{:?}", eidos_detectors::TAG_SIMD_PATHS)`.
+pub const TAG_SIMD_PATHS: [(&str, eidos_core::SimdPath); 6] = [
+    ("eidos-frame", eidos_frame::SIMD_PATH),
+    ("eidos-mask", eidos_mask::SIMD_PATH),
+    ("eidos-contour", eidos_contour::SIMD_PATH),
+    ("eidos-aruco", eidos_aruco::SIMD_PATH),
+    ("eidos-calibration", eidos_calibration::SIMD_PATH),
+    ("eidos-detectors", SIMD_PATH),
+];
+
+/// Whether every crate of the tag detector has the kernels Eidos has for
+/// this target ([`eidos_core::SimdPath::target_fast_path`]); true on a
+/// target with none. False on aarch64 means a build without `neon`.
+pub const fn tag_simd_complete() -> bool {
+    let Some(fast) = eidos_core::SimdPath::target_fast_path() else {
+        return true;
+    };
+    let mut i = 0;
+    while i < TAG_SIMD_PATHS.len() {
+        if TAG_SIMD_PATHS[i].1 as u8 != fast as u8 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(test)]
+mod simd_path_tests {
+    use eidos_core::SimdPath;
+
+    /// The report follows the features this test build has: complete with
+    /// the target's kernels on, and naming every crate's path.
+    #[test]
+    fn tag_simd_paths_follow_the_features() {
+        let kernels = cfg!(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", target_arch = "x86_64")
+        ));
+        assert_eq!(
+            super::tag_simd_complete(),
+            kernels || SimdPath::target_fast_path().is_none(),
+            "{:?}",
+            super::TAG_SIMD_PATHS
+        );
+        if kernels {
+            let fast = SimdPath::target_fast_path();
+            assert!(super::TAG_SIMD_PATHS.iter().all(|&(_, p)| Some(p) == fast));
+        }
     }
 }

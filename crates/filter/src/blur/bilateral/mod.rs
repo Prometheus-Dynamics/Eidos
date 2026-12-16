@@ -58,9 +58,9 @@ impl BilateralFilter {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         validate_positive_sigma(self.config.spatial_sigma, "bilateral spatial sigma")?;
         validate_positive_sigma(self.config.range_sigma, "bilateral range sigma")?;
@@ -79,7 +79,7 @@ impl BilateralFilter {
         self.metrics.select_path(path);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
@@ -100,7 +100,7 @@ impl BilateralFilter {
                 || {
                     let parallel = try_bilateral_rows_parallel(
                         self.config,
-                        src_rows,
+                        &src_rows,
                         args.dst.as_frame_mut(),
                         &mut self.spatial_weights,
                         &mut self.range_weights,
@@ -115,15 +115,11 @@ impl BilateralFilter {
                             execution.transient_scratch_per_worker,
                         ),
                         Ok(None) => {
-                            let result = args
-                                .dst
-                                .as_frame_mut()
-                                .visible_rows_mut(0)
-                                .map_err(EidosError::from)
-                                .and_then(|mut dst_rows| {
+                            let result = args.dst.as_frame_mut().visible_rows_mut(0).and_then(
+                                |mut dst_rows| {
                                     bilateral_rows(
                                         self.config,
-                                        src_rows,
+                                        &src_rows,
                                         &mut dst_rows,
                                         &mut self.spatial_weights,
                                         &mut self.range_weights,
@@ -132,7 +128,8 @@ impl BilateralFilter {
                                         &mut self.luma_tags,
                                         &mut stage_timings,
                                     )
-                                });
+                                },
+                            );
                             (result, None, 0)
                         }
                         Err(err) => (Err(err), None, 0),

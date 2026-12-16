@@ -12,17 +12,20 @@ pub(crate) fn run_threshold_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    for _ in 0..iterations {
-        let mask = op.apply_with_output(ThresholdOutputArgs {
-            src: &src,
-            output: eidos_mask::MaskOutput::Borrowed(&mut dst),
-        })?;
-        let width = match mask {
-            eidos_mask::MaskOutputResult::Borrowed(mask) => mask.as_frame().descriptor().width,
-            eidos_mask::MaskOutputResult::Allocated(mask) => mask.as_frame().descriptor().width,
-        };
-        checksum = checksum.saturating_add(width as u64);
-    }
+    crate::case::counted(|| -> Result<(), EidosError> {
+        for _ in 0..iterations {
+            let mask = op.apply_with_output(ThresholdOutputArgs {
+                src: (&src).into(),
+                output: eidos_mask::MaskOutput::Borrowed(&mut dst),
+            })?;
+            let width = match mask {
+                eidos_mask::MaskOutputResult::Borrowed(mask) => mask.as_frame().descriptor().width,
+                eidos_mask::MaskOutputResult::Allocated(mask) => mask.as_frame().descriptor().width,
+            };
+            checksum = checksum.saturating_add(width as u64);
+        }
+        Ok(())
+    })?;
     finish_report(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         op.metrics(),
@@ -60,23 +63,29 @@ pub(crate) fn run_mask_catalog_row(
     match row.operation {
         "threshold_otsu" => {
             let mut op = OtsuThreshold::new();
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })? as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })? as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "threshold_triangle" => {
             let mut op = TriangleThreshold::new();
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })? as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })? as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
@@ -85,13 +94,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 3,
                 offset: 5,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -104,13 +116,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 8,
                 offset: 5,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -123,13 +138,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 3,
                 offset: 5,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -142,13 +160,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 8,
                 sensitivity_milli: 150,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -158,13 +179,16 @@ pub(crate) fn run_mask_catalog_row(
         }
         "threshold_hysteresis" => {
             let mut op = HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -177,13 +201,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 3,
                 k_milli: 200,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -196,13 +223,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 3,
                 k_milli: -200,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -215,13 +245,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 8,
                 k_milli: 200,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -234,13 +267,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 8,
                 k_milli: -200,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -255,13 +291,16 @@ pub(crate) fn run_mask_catalog_row(
                 sauvola_k_milli: 200,
                 confidence_margin: 4,
             });
-            for _ in 0..iterations {
-                op.apply(ThresholdArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(ThresholdArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -271,10 +310,13 @@ pub(crate) fn run_mask_catalog_row(
         }
         "invert" => {
             let mut op = InvertMask::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(InvertMaskArgs { mask: &mut dst })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(InvertMaskArgs { mask: &mut dst })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "apply_luma_arithmetic" => {
@@ -283,27 +325,33 @@ pub(crate) fn run_mask_catalog_row(
                 threshold: Some(32),
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(GrayscaleArithmeticArgs {
-                    lhs: &src,
-                    rhs: &src_b,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(GrayscaleArithmeticArgs {
+                        lhs: (&src).into(),
+                        rhs: (&src_b).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "combine" => {
             let mut op =
                 MaskCombine::new(MaskCombineOp::Or).with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(MaskCombineArgs {
-                    lhs: &mask,
-                    rhs: &mask_b,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskCombineArgs {
+                        lhs: &mask,
+                        rhs: &mask_b,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "morphology" => {
@@ -312,13 +360,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 1,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(MorphologyArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MorphologyArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -333,13 +384,16 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 2,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(MorphologyArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MorphologyArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.scratch_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -363,25 +417,31 @@ pub(crate) fn run_mask_catalog_row(
                 ],
             );
             let mut op = HitOrMiss::new(kernel);
-            for _ in 0..iterations {
-                op.apply(HitOrMissArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(HitOrMissArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "reconstruct_morphology" => {
             let mut op = MorphologicalReconstruction::new(Connectivity::Four);
-            for _ in 0..iterations {
-                op.apply(MorphologicalReconstructionArgs {
-                    marker: &mask,
-                    mask: &mask_b,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MorphologicalReconstructionArgs {
+                        marker: &mask,
+                        mask: &mask_b,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
@@ -395,25 +455,28 @@ pub(crate) fn run_mask_catalog_row(
             } else {
                 ConnectedComponents::new()
             };
-            for _ in 0..iterations {
-                let components = if row.operation == "component_stats_block2x2_run_length" {
-                    op.apply_block2x2_run_length_without_label_image(ConnectedComponentsArgs {
-                        mask: &mask,
-                    })?
-                } else {
-                    op.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?
-                };
-                let count = if row.operation == "component_stats_quad_like_candidates" {
-                    components
-                        .items
-                        .iter()
-                        .filter(|component| is_quad_like_component_candidate(**component))
-                        .count()
-                } else {
-                    components.items.len()
-                };
-                checksum = checksum.saturating_add(count as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    let components = if row.operation == "component_stats_block2x2_run_length" {
+                        op.apply_block2x2_run_length_without_label_image(ConnectedComponentsArgs {
+                            mask: &mask,
+                        })?
+                    } else {
+                        op.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?
+                    };
+                    let count = if row.operation == "component_stats_quad_like_candidates" {
+                        components
+                            .items
+                            .iter()
+                            .filter(|component| is_quad_like_component_candidate(**component))
+                            .count()
+                    } else {
+                        components.items.len()
+                    };
+                    checksum = checksum.saturating_add(count as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             if row.operation == "component_stats_run_length_release_workspace" {
@@ -424,22 +487,28 @@ pub(crate) fn run_mask_catalog_row(
         }
         "downscale" => {
             let mut op = MaskDownscale::new(MaskDownscaleConfig { factor: 2 });
-            for _ in 0..iterations {
-                op.apply(MaskDownscaleArgs {
-                    src: &mask,
-                    dst: &mut downscale_dst,
-                })?;
-                checksum =
-                    checksum.saturating_add(downscale_dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskDownscaleArgs {
+                        src: &mask,
+                        dst: &mut downscale_dst,
+                    })?;
+                    checksum =
+                        checksum.saturating_add(downscale_dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "fill_holes" => {
             let mut op = HoleFill::new();
-            for _ in 0..iterations {
-                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -449,26 +518,32 @@ pub(crate) fn run_mask_catalog_row(
         }
         "clear_border" => {
             let mut op = BorderClear::new();
-            for _ in 0..iterations {
-                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "flood_fill_seeded" => {
             let mut op = SeededFloodFill::new(SeededFloodFillConfig { fill: 255 });
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(op.apply_output(
-                    FloodFillOutputMode::Mask,
-                    FloodFillOutputArgs {
-                        src: &mask,
-                        dst: &mut dst,
-                        seed_x: size.width / 2,
-                        seed_y: size.height / 2,
-                    },
-                )? as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(op.apply_output(
+                        FloodFillOutputMode::Mask,
+                        FloodFillOutputArgs {
+                            src: &mask,
+                            dst: &mut dst,
+                            seed_x: size.width / 2,
+                            seed_y: size.height / 2,
+                        },
+                    )? as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -481,14 +556,17 @@ pub(crate) fn run_mask_catalog_row(
                 tolerance: 8,
                 output: FloodFillOutputMode::Mask,
             });
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(op.apply(LumaFloodFillArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    seed_x: size.width / 2,
-                    seed_y: size.height / 2,
-                })? as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(op.apply(LumaFloodFillArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        seed_x: size.width / 2,
+                        seed_y: size.height / 2,
+                    })? as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -509,16 +587,19 @@ pub(crate) fn run_mask_catalog_row(
                 "distance_transform_signed_l2_bias128" => DistanceMetric::SignedL2Bias128,
                 _ => unreachable!("distance transform operation filter matched unknown metric"),
             };
-            for _ in 0..iterations {
-                op.apply_metric(
-                    metric,
-                    DistanceTransformArgs {
-                        src: &mask,
-                        dst: &mut dst,
-                    },
-                )?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_metric(
+                        metric,
+                        DistanceTransformArgs {
+                            src: &mask,
+                            dst: &mut dst,
+                        },
+                    )?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -532,31 +613,40 @@ pub(crate) fn run_mask_catalog_row(
         }
         "remove_small_noise" => {
             let mut op = RemoveSmallNoise::new(AreaCleanupConfig { max_area: 16 });
-            for _ in 0..iterations {
-                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "remove_small_holes" => {
             let mut op = RemoveSmallHoles::new(AreaCleanupConfig { max_area: 16 });
-            for _ in 0..iterations {
-                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "prepare_watershed" => {
             let mut op = WatershedPrep::new(WatershedPrepConfig::exact_l2(3));
-            for _ in 0..iterations {
-                op.apply(DistanceTransformArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(DistanceTransformArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             set_scratch_diagnostics(
                 op.scratch_diagnostics(),
@@ -569,10 +659,13 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 1,
                 threshold: 5,
             });
-            for _ in 0..iterations {
-                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
@@ -581,23 +674,29 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 1,
                 threshold: 2,
             });
-            for _ in 0..iterations {
-                op.apply(MaskInPlaceArgs { mask: &mut dst })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskInPlaceArgs { mask: &mut dst })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "skeletonize" => {
             let mut op = Skeletonize::with_config(SkeletonizeConfig::iterative_morphology())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(MorphologyArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MorphologyArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -606,13 +705,16 @@ pub(crate) fn run_mask_catalog_row(
         "skeletonize_zhang_suen" => {
             let mut op = Skeletonize::with_config(SkeletonizeConfig::zhang_suen())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(MorphologyArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MorphologyArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -623,49 +725,61 @@ pub(crate) fn run_mask_catalog_row(
                 radius: 1,
                 min_gradient: 8,
             });
-            for _ in 0..iterations {
-                op.apply(GradientGateArgs {
-                    mask: &mut dst,
-                    gray: &src,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(GradientGateArgs {
+                        mask: &mut dst,
+                        gray: (&src).into(),
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
             scratch_high_water_bytes = op.scratch_capacity_bytes();
         }
         "copy" => {
             let mut op = MaskCopy::new();
-            for _ in 0..iterations {
-                op.apply(MaskCopyArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                    roi: None,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskCopyArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                        roi: None,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "fill" => {
             let mut op = MaskFill::new();
-            for _ in 0..iterations {
-                op.apply(MaskFillArgs {
-                    mask: &mut dst,
-                    value: 255,
-                    roi: None,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MaskFillArgs {
+                        mask: &mut dst,
+                        value: 255,
+                        roi: None,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "apply_sparse" => {
             let mut op = MaskSparseApply::new();
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(op.apply(MaskSparseApplyArgs {
-                    src: &mask,
-                    dst: &mut dst,
-                    value: 255,
-                })? as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(op.apply(MaskSparseApplyArgs {
+                        src: &mask,
+                        dst: &mut dst,
+                        value: 255,
+                    })? as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         _ => {

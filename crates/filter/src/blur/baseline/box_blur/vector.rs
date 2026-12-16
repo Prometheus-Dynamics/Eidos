@@ -34,7 +34,7 @@ pub(crate) fn box_3x3_vector_route_applies(source: LumaSourceKind) -> bool {
 /// Blurs every output row pair, returning the executor report and the
 /// backend that wrote most pixels.
 pub(crate) fn box_blur_rows_3x3_clamp_vector(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     rings: &eidos_frame::worker_scratch::WorkerScratchPool<BoxLumaRing>,
 ) -> EidosResult<(
@@ -213,7 +213,7 @@ pub(crate) fn box_ring_vector_route<const TAPS: usize>() -> bool {
 /// Runs the `TAPS`-wide clamp box through `TAPS` retained `i16` rows of
 /// horizontal sums with both passes on the lanes.
 pub(crate) fn box_ring_rows<const TAPS: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut Vec<i16>,
     horizontal_tags: &mut Vec<usize>,
@@ -237,7 +237,7 @@ pub(crate) fn box_ring_rows<const TAPS: usize>(
 /// scheduler keeps serial.
 pub(crate) fn try_box_ring_parallel(
     radius: u32,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pools: &RingPools,
 ) -> EidosResult<Option<ParallelBlurExecution>> {
@@ -447,13 +447,24 @@ mod tests {
 
     #[test]
     fn ring_rows_match_the_scalar_rows_at_every_width_and_extreme() {
-        ring_rows_match::<5>(
-            super::super::horizontal_box_5tap_clamp_row,
-            super::super::box_5tap_vertical_row,
-        );
-        ring_rows_match::<7>(
-            super::super::horizontal_box_7tap_clamp_row,
-            super::super::box_7tap_output_row,
+        crate::accel::conform_all(
+            &[
+                ("eidos.filter.blur_box", daedalus_accel::Backend::Neon32),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::Rvv),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::Neon64),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::X86Avx2),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                ring_rows_match::<5>(
+                    super::super::horizontal_box_5tap_clamp_row,
+                    super::super::box_5tap_vertical_row,
+                );
+                ring_rows_match::<7>(
+                    super::super::horizontal_box_7tap_clamp_row,
+                    super::super::box_7tap_output_row,
+                );
+            },
         );
     }
     #[test]

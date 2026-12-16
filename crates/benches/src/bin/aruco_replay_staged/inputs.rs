@@ -3,8 +3,8 @@
 use std::{collections::HashMap, fs, path::Path};
 
 use eidos_core::{
-    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
-    plane_layout_with_stride,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, layouts_from_slice, plane_layout_with_stride,
 };
 
 use super::BoxResult;
@@ -123,18 +123,22 @@ pub(crate) fn downscale2(image: &GrayImage) -> GrayImage {
 pub(crate) fn luma_frame(image: &GrayImage, stride_pad: usize) -> BoxResult<FrameLease> {
     let resolution =
         Resolution::new(image.width as u32, image.height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     let stride = image.width + stride_pad;
     let layout = plane_layout_with_stride(resolution.width, resolution.height, stride);
-    let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
-    let mut frame =
-        FrameLease::single_plane(FrameMeta::new(format, 0), pool.lease(), layout.len, stride);
+    let layouts = layouts_from_slice(&[layout])?;
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(layout.len.max(1), 0))?;
+    let mut frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
     {
-        let mut planes = frame.planes_mut();
-        let plane = planes.first_mut().ok_or("frame has no plane")?;
-        let data = plane.data();
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("frame has no plane")?;
         for (y, row) in image.data.chunks_exact(image.width).enumerate() {
-            data[y * stride..y * stride + image.width].copy_from_slice(row);
+            plane.data[y * stride..y * stride + image.width].copy_from_slice(row);
         }
     }
     Ok(frame)

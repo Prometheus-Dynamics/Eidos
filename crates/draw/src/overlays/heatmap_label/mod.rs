@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_core::FrameLeaseCompat as _;
 impl HeatMapDrawer {
     pub fn new(style: HeatMapStyle, config: DrawConfig) -> Self {
         Self {
@@ -87,6 +88,9 @@ fn vector_colorize(
 /// Colorizes a heat map. A style that normalizes values to themselves runs
 /// on the vector layer; any other range needs a per-value table lookup,
 /// which the layer lacks, so it stays with per-pixel scalar writes.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn draw_heat_map(
     args: HeatMapDrawArgs<'_>,
     style: HeatMapStyle,
@@ -119,7 +123,7 @@ fn draw_heat_map(
         heat_rows
             .row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "heatmap visualization row is outside heatmap data",
             })
     };
@@ -328,10 +332,11 @@ const LABEL_MAP_PATHS: [CvPathDeclaration; 6] =
     CvPathDeclaration::native_for(CvOperationId::DrawLabelMap, crate::PACKED_FORMATS, 2, 1);
 
 pub(crate) fn heatmap_color(value: u8, style: HeatMapStyle) -> Rgba8 {
-    let min = style.min_value;
-    let max = style.max_value.max(min.saturating_add(1));
-    let normalized = value.saturating_sub(min) as u16 * 255 / max.saturating_sub(min) as u16;
-    let v = normalized as u8;
+    // The range holds at least one step (so `min_value` 255 maps every value
+    // to 0), and values past its end saturate.
+    let min = u16::from(style.min_value);
+    let max = u16::from(style.max_value).max(min + 1);
+    let v = (u16::from(value).saturating_sub(min) * 255 / (max - min)).min(255) as u8;
     match style.color_map {
         HeatMapColorMap::Grayscale => Rgba8 {
             r: v,

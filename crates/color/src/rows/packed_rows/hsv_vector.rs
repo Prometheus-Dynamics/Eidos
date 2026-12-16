@@ -206,41 +206,57 @@ mod tests {
 
     #[test]
     fn vector_hsv_covers_every_24_bit_value() {
-        let src = every_rgb();
-        let width = 1 << 24;
-        let tables = rgb_to_encoded_hsv_tables();
-        let mut dst = vec![0u8; src.len()];
-        rgb_to_hsv_row(
-            PackedChannels::Rgb,
-            PackedChannels::Rgb,
-            width,
-            &src,
-            &mut dst,
-        )
-        .expect("row converts");
-        for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
-            let expected = rgb_to_encoded_hsv_with_tables(
-                Rgb8 {
-                    r: pixel[0],
-                    g: pixel[1],
-                    b: pixel[2],
-                },
-                tables,
-            );
-            assert_eq!(out, [expected.r, expected.g, expected.b], "rgb {pixel:?}");
-        }
-        map_rgb_row(
-            HsvToRgb,
-            PackedChannels::Rgb,
-            PackedChannels::Rgb,
-            width,
-            &src,
-            &mut dst,
-        )
-        .expect("row converts");
-        for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
-            let expected = encoded_hsv_to_rgb(pixel[0], pixel[1], pixel[2]);
-            assert_eq!(out, [expected.r, expected.g, expected.b], "hsv {pixel:?}");
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.rgb_to_hsv", daedalus_accel::Backend::Neon32),
+                ("eidos.color.rgb_to_hsv", daedalus_accel::Backend::Rvv),
+                ("eidos.color.rgb_to_hsv", daedalus_accel::Backend::Neon64),
+                ("eidos.color.rgb_to_hsv", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.rgb_to_hsv", daedalus_accel::Backend::X86Sse2),
+                ("eidos.color.hsv_to_rgb", daedalus_accel::Backend::Neon32),
+                ("eidos.color.hsv_to_rgb", daedalus_accel::Backend::Rvv),
+                ("eidos.color.hsv_to_rgb", daedalus_accel::Backend::Neon64),
+                ("eidos.color.hsv_to_rgb", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.hsv_to_rgb", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let src = every_rgb();
+                let width = 1 << 24;
+                let tables = rgb_to_encoded_hsv_tables();
+                let mut dst = vec![0u8; src.len()];
+                rgb_to_hsv_row(
+                    PackedChannels::Rgb,
+                    PackedChannels::Rgb,
+                    width,
+                    &src,
+                    &mut dst,
+                )
+                .expect("row converts");
+                for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
+                    let expected = rgb_to_encoded_hsv_with_tables(
+                        Rgb8 {
+                            r: pixel[0],
+                            g: pixel[1],
+                            b: pixel[2],
+                        },
+                        tables,
+                    );
+                    assert_eq!(out, [expected.r, expected.g, expected.b], "rgb {pixel:?}");
+                }
+                map_rgb_row(
+                    HsvToRgb,
+                    PackedChannels::Rgb,
+                    PackedChannels::Rgb,
+                    width,
+                    &src,
+                    &mut dst,
+                )
+                .expect("row converts");
+                for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
+                    let expected = encoded_hsv_to_rgb(pixel[0], pixel[1], pixel[2]);
+                    assert_eq!(out, [expected.r, expected.g, expected.b], "hsv {pixel:?}");
+                }
+            },
+        );
     }
 }

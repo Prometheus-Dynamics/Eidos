@@ -30,14 +30,14 @@ impl ColorToLuma {
             dimensions,
             None,
         );
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         validate_luma_dst(args.dst)?;
         let kernel =
             color_to_luma_kernel(descriptor.fourcc, args.dst.as_frame().descriptor().fourcc)?;
-        let src = validate_readable(args.src)?;
-        let channels = match src.format_class() {
+        let src_class = validate_readable_ref(args.src)?;
+        let channels = match src_class {
             FrameFormatClass::PackedColor(channels) => channels,
             _ => {
                 return Err(EidosError::UnsupportedFormat {
@@ -113,15 +113,15 @@ impl ColorToLuma {
             dimensions,
             roi_dimensions,
         );
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         validate_luma_dst(args.dst)?;
         validate_roi(args.src, args.roi)?;
         let kernel =
             color_to_luma_kernel(descriptor.fourcc, args.dst.as_frame().descriptor().fourcc)?;
-        let src = validate_readable(args.src)?;
-        let channels = match src.format_class() {
+        let src_class = validate_readable_ref(args.src)?;
+        let channels = match src_class {
             FrameFormatClass::PackedColor(channels) => channels,
             _ => {
                 return Err(EidosError::UnsupportedFormat {

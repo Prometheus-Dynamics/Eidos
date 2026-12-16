@@ -35,7 +35,10 @@ pub struct RunImage {
     pub(crate) row_offsets: Vec<usize>,
 }
 
+/// `repr(C)`: the runs of a row are also written as one `u16` array of
+/// alternating starts and ends (the NEON radius-3 emitter).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub struct RowRun {
     pub start_x: u16,
     /// Exclusive end coordinate.
@@ -301,6 +304,37 @@ impl CompactRunImage {
         self.runs.push(run);
     }
 
+    /// Reserves `max_runs` spare slots in `self.runs` once and passes a
+    /// zero-reallocation cursor directly over the spare buffer, committing the
+    /// final length once on return. Eliminates per-run `Vec::push` capacity
+    /// checks and cold `RawVec::grow_one` calls from inner scalar loops.
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    pub(crate) fn with_reserved_row<R>(
+        &mut self,
+        max_runs: usize,
+        f: impl FnOnce(&mut ReservedRowRuns<'_>) -> R,
+    ) -> R {
+        self.runs.reserve(max_runs);
+        let base_len = self.runs.len();
+        let width = self.width;
+        let spare = self.runs.spare_capacity_mut();
+        let mut writer = ReservedRowRuns {
+            spare,
+            written: 0,
+            width,
+        };
+        let ret = f(&mut writer);
+        let written = writer.written;
+        debug_assert!(written <= max_runs);
+        // SAFETY: `ReservedRowRuns::push` initializes `spare[0..written]`
+        // contiguously and never advances past `spare.len()`.
+        unsafe {
+            self.runs.set_len(base_len + written);
+        }
+        ret
+    }
+
     pub fn write_mask(&self, dst: &mut MaskFrame) -> EidosResult<()> {
         let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
         if rows.row_bytes() != self.width as usize || rows.len() != self.height as usize {
@@ -327,6 +361,128 @@ impl CompactRunImage {
     pub fn used_bytes(&self) -> usize {
         self.runs.len() * core::mem::size_of::<RowRun>()
             + self.row_offsets.len() * core::mem::size_of::<usize>()
+    }
+}
+
+/// Direct spare-capacity writer for one row of [`CompactRunImage`].
+pub(crate) struct ReservedRowRuns<'a> {
+    spare: &'a mut [core::mem::MaybeUninit<RowRun>],
+    written: usize,
+    width: u32,
+}
+
+impl ReservedRowRuns<'_> {
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    pub(crate) fn push(&mut self, run: RowRun) {
+        debug_assert!(!run.is_empty());
+        debug_assert!(u32::from(run.end_x) <= self.width);
+        debug_assert!(self.written < self.spare.len());
+        // SAFETY: Caller reserved `width / 2 + 2`, which strictly bounds the
+        // maximum number of disjoint non-empty runs in a row of `width` pixels.
+        unsafe {
+            self.spare.get_unchecked_mut(self.written).write(run);
+        }
+        self.written += 1;
+    }
+}
+
+/// A row's runs written as the positions its foreground flips at
+/// (`RowRun` is `repr(C)`, so a row's runs are one `u16` array of alternating
+/// starts and ends): opened by [`ReservedRowRuns::flips`], fed one 64-lane
+/// word of bits at a time.
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+pub(crate) struct RowFlips {
+    at: *mut u16,
+    /// The last lane's bit.
+    last: u64,
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[allow(unsafe_code)]
+impl RowFlips {
+    /// Appends the flips of the 64 lanes from `x` on. Four positions are
+    /// written at a time whether or not there are that many, and the cursor
+    /// moves by their count: a word's number of flips follows the image, so
+    /// a loop over them mispredicts its end often.
+    ///
+    /// # Safety
+    /// The words given start at the row's first lane, or at the lane
+    /// [`ReservedRowRuns::flips`] opened at, one after another within the
+    /// row: `n` lanes flip at most `n` times, so with the open run's start
+    /// and the three positions past the count, at most `width + 4` positions
+    /// are written, which the reserved `width / 2 + 4` runs hold.
+    #[inline(always)]
+    pub(crate) unsafe fn word(&mut self, bits: u64, x: usize) {
+        let mut flips = bits ^ ((bits << 1) | self.last);
+        self.last = bits >> 63;
+        if flips == 0 {
+            return;
+        }
+        let count = flips.count_ones() as usize;
+        let mut at = self.at;
+        loop {
+            for k in 0..4 {
+                // SAFETY: as the function's.
+                unsafe {
+                    at.add(k)
+                        .write((x + flips.trailing_zeros() as usize) as u16)
+                };
+                flips &= flips.wrapping_sub(1);
+            }
+            if flips == 0 {
+                break;
+            }
+            // SAFETY: as the function's: more flips are left to write there.
+            at = unsafe { at.add(4) };
+        }
+        // SAFETY: as the function's.
+        self.at = unsafe { self.at.add(count) };
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[allow(unsafe_code)]
+impl ReservedRowRuns<'_> {
+    /// Opens the row's flips after the runs written so far; `run_start` is
+    /// the start of the run left open, or `usize::MAX`.
+    #[inline(always)]
+    pub(crate) fn flips(&mut self, run_start: usize) -> RowFlips {
+        debug_assert!(self.spare.len() - self.written >= self.width as usize / 2 + 4);
+        // SAFETY: `written <= spare.len()`.
+        let mut at = unsafe { self.spare.as_mut_ptr().add(self.written) }.cast::<u16>();
+        let open = run_start != usize::MAX;
+        if open {
+            // SAFETY: the row's reserved runs are spare from there on.
+            unsafe {
+                at.write(run_start as u16);
+                at = at.add(1);
+            }
+        }
+        RowFlips {
+            at,
+            last: u64::from(open),
+        }
+    }
+
+    /// Takes back the runs `flips` wrote; returns the start of the run left
+    /// open, or `usize::MAX`.
+    #[inline(always)]
+    pub(crate) fn close_flips(&mut self, flips: RowFlips) -> usize {
+        // SAFETY: `flips.at` came from this writer's `flips`, so points into
+        // `spare`, at or after `written`.
+        let count = unsafe {
+            flips
+                .at
+                .offset_from(self.spare.as_ptr().add(self.written).cast::<u16>())
+        } as usize;
+        self.written += count / 2;
+        if count % 2 == 1 {
+            // SAFETY: `count` is at least 1, and that position was written.
+            usize::from(unsafe { flips.at.sub(1).read() })
+        } else {
+            usize::MAX
+        }
     }
 }
 
@@ -393,6 +549,59 @@ pub(crate) fn append_bit_runs(
     run_start: &mut usize,
     runs: &mut CompactRunImage,
 ) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if zbb_runs() {
+        // SAFETY: the core implements Zbb (checked).
+        #[allow(unsafe_code)]
+        return unsafe { append_bit_runs_zbb(bits, lanes, base_x, run_start, runs) };
+    }
+    append_bit_runs_words(bits, lanes, base_x, run_start, runs);
+}
+
+/// [`append_bit_runs`] with Zbb's `ctz` per flip (one instruction where the
+/// base ISA needs about a dozen). Written, untested on board.
+///
+/// # Safety
+/// The core implements Zbb.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "zbb")]
+unsafe fn append_bit_runs_zbb(
+    bits: u64,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    append_bit_runs_words(bits, lanes, base_x, run_start, runs);
+}
+
+/// Whether the bit runs are read with Zbb (a test can turn it off on its
+/// thread through `ZBB_OFF`, so one process checks both forms).
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[inline]
+fn zbb_runs() -> bool {
+    #[cfg(test)]
+    if ZBB_OFF.with(|off| off.get()) {
+        return false;
+    }
+    eidos_frame::rvv::zbb()
+}
+
+#[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+std::thread_local! {
+    /// Test switch: read the bit runs without Zbb on this thread.
+    pub(crate) static ZBB_OFF: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+#[inline(always)]
+fn append_bit_runs_words(
+    bits: u64,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
     const NO_RUN: usize = usize::MAX;
     if lanes == 0 {
         return;
@@ -412,6 +621,62 @@ pub(crate) fn append_bit_runs(
         let x = base_x + flips.trailing_zeros() as usize;
         if open {
             runs.push_run_reserved(RowRun {
+                start_x: start as u16,
+                end_x: x as u16,
+            });
+        } else {
+            start = x;
+        }
+        open = !open;
+        flips &= flips - 1;
+    }
+    *run_start = if open { start } else { NO_RUN };
+}
+
+/// Emits runs for `lanes` (1..=64) packed mask bits directly into a
+/// pre-reserved row cursor, avoiding per-run `Vec::push` capacity checks.
+#[inline(always)]
+#[allow(dead_code)]
+pub(crate) fn append_bit_runs_reserved_u64(
+    bits: u64,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    writer: &mut ReservedRowRuns<'_>,
+) {
+    const NO_RUN: usize = usize::MAX;
+    if lanes == 0 {
+        return;
+    }
+    let lane_mask = if lanes >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << lanes) - 1
+    };
+    let bits = bits & lane_mask;
+    let mut start = *run_start;
+    if bits == 0 {
+        if start != NO_RUN {
+            writer.push(RowRun {
+                start_x: start as u16,
+                end_x: base_x as u16,
+            });
+            *run_start = NO_RUN;
+        }
+        return;
+    }
+    if bits == lane_mask {
+        if start == NO_RUN {
+            *run_start = base_x;
+        }
+        return;
+    }
+    let mut open = start != NO_RUN;
+    let mut flips = (bits ^ ((bits << 1) | u64::from(open))) & lane_mask;
+    while flips != 0 {
+        let x = base_x + flips.trailing_zeros() as usize;
+        if open {
+            writer.push(RowRun {
                 start_x: start as u16,
                 end_x: x as u16,
             });
@@ -630,5 +895,106 @@ impl RunImage {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+mod zbb_tests {
+    use super::*;
+
+    /// One row's runs from a sequence of words, through `append_bit_runs`.
+    fn runs_of(words: &[(u64, usize)], zbb_off: bool) -> Vec<(u16, u16)> {
+        ZBB_OFF.with(|off| off.set(zbb_off));
+        let width: usize = words.iter().map(|&(_, lanes)| lanes).sum();
+        let mut runs = CompactRunImage::new(width as u32, 1);
+        runs.reserve_runs(width + 1);
+        runs.begin_row(0);
+        let mut run_start = usize::MAX;
+        let mut x = 0;
+        for &(bits, lanes) in words {
+            append_bit_runs(bits, lanes, x, &mut run_start, &mut runs);
+            x += lanes;
+        }
+        if run_start != usize::MAX {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+        }
+        runs.end_row(0);
+        runs.finish_rows();
+        ZBB_OFF.with(|off| off.set(false));
+        runs.row_runs(0)
+            .iter()
+            .map(|r| (r.start_x, r.end_x))
+            .collect()
+    }
+
+    /// The bit runs read with Zbb's `ctz` against the plain scan, over words
+    /// of every density and partial lane counts (recorded as the `rvv+zbb`
+    /// evidence of the run-producing adaptive mean thresholds).
+    #[test]
+    fn zbb_bit_runs_match_the_plain_scan() {
+        let zbb = eidos_frame::rvv::zbb();
+        let check = || {
+            if !zbb {
+                return;
+            }
+            let mut seed = 0x0bad_5eed_1234_5678u64;
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            for round in 0..300 {
+                let count = 1 + (next() % 12) as usize;
+                let words: Vec<(u64, usize)> = (0..count)
+                    .map(|_| {
+                        let bits = match round % 5 {
+                            0 => 0,
+                            1 => u64::MAX,
+                            2 => next() & next(),
+                            3 => next() | next(),
+                            _ => next(),
+                        };
+                        let lanes = if next() % 4 == 0 {
+                            1 + (next() % 64) as usize
+                        } else {
+                            64
+                        };
+                        (bits, lanes)
+                    })
+                    .collect();
+                assert_eq!(
+                    runs_of(&words, false),
+                    runs_of(&words, true),
+                    "round {round}"
+                );
+            }
+        };
+        if !zbb || std::env::var_os("ACCEL_SCALAR_LANE").is_some() {
+            return check();
+        }
+        // One check, recorded for each op whose runs it extracts.
+        let ops = [
+            "eidos.mask.threshold_adaptive_mean",
+            "eidos.mask.threshold_adaptive_mean_radius5",
+            "eidos.mask.threshold_adaptive_mean_radius8",
+        ];
+        for op in ops {
+            let recorded = daedalus_accel::conform_with(
+                daedalus_accel::Evidence::new(op, daedalus_accel::Backend::Rvv)
+                    .variant("zbb")
+                    .extensions(&[daedalus_accel::Ext::Zbb]),
+                || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check))
+                        .map_err(|_| std::string::String::from("runs differ from the plain scan"))
+                },
+            );
+            if !recorded {
+                check();
+            }
+        }
     }
 }

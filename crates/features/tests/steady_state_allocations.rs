@@ -7,13 +7,14 @@
 //! stay zero.
 #![allow(unsafe_code)]
 
+use eidos_frame::BorrowedLuma;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use eidos_features::{
     BinaryDescriptors, Brief, BriefConfig, BruteForceMatcher, CornerSubPix, CornerSubPixConfig,
-    FastConfig, FastDetector, FloatDescriptors, GoodFeatures, GoodFeaturesConfig, GreyImage,
-    KeyPoint, KnnMatches, Orb, OrbConfig, ratio_test,
+    FastConfig, FastDetector, FloatDescriptors, GoodFeatures, GoodFeaturesConfig, KeyPoint,
+    KnnMatches, Orb, OrbConfig, ratio_test,
 };
 
 struct CountingAllocator;
@@ -101,12 +102,12 @@ fn frames(width: usize, height: usize) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn check(name: &str, mut run: impl FnMut(&GreyImage<'_>)) {
+fn check(name: &str, mut run: impl FnMut(&BorrowedLuma<'_>)) {
     let (w, h) = (320, 240);
     let frames = frames(w, h);
-    let images: Vec<GreyImage<'_>> = frames
+    let images: Vec<BorrowedLuma<'_>> = frames
         .iter()
-        .map(|f| GreyImage::tight(f, w, h).unwrap())
+        .map(|f| BorrowedLuma::tight_grey(f, w, h).unwrap())
         .collect();
     // Warm up on every frame, so each output has seen its largest size.
     for image in &images {
@@ -121,7 +122,9 @@ fn check(name: &str, mut run: impl FnMut(&GreyImage<'_>)) {
 fn feature_operations_do_not_allocate_per_frame() {
     let mut fast = FastDetector::new(FastConfig::default());
     let mut corners = Vec::new();
-    check("fast", |image| fast.detect(*image, &mut corners).unwrap());
+    check("fast", |image| {
+        fast.detect(image.as_borrowed(), &mut corners).unwrap()
+    });
 
     let mut gftt = GoodFeatures::new(GoodFeaturesConfig {
         max_corners: 200,
@@ -130,14 +133,14 @@ fn feature_operations_do_not_allocate_per_frame() {
     });
     let mut subpix = CornerSubPix::new(CornerSubPixConfig::default());
     check("good features + subpix", |image| {
-        gftt.detect(*image, &mut corners).unwrap();
-        subpix.refine(*image, &mut corners).unwrap();
+        gftt.detect(image.as_borrowed(), &mut corners).unwrap();
+        subpix.refine(image.as_borrowed(), &mut corners).unwrap();
     });
 
     let mut orb = Orb::new(OrbConfig::default());
     let (mut keypoints, mut descriptors) = (Vec::new(), BinaryDescriptors::default());
     check("orb", |image| {
-        orb.detect_and_compute(*image, &mut keypoints, &mut descriptors)
+        orb.detect_and_compute(image.as_borrowed(), &mut keypoints, &mut descriptors)
             .unwrap()
     });
 
@@ -150,14 +153,15 @@ fn feature_operations_do_not_allocate_per_frame() {
             k.octave = i % 3;
             k
         }));
-        orb.compute(*image, &mut given, &mut descriptors).unwrap();
+        orb.compute(image.as_borrowed(), &mut given, &mut descriptors)
+            .unwrap();
     });
 
     let mut brief = Brief::new(BriefConfig::default());
     check("brief", |image| {
-        fast.detect(*image, &mut keypoints).unwrap();
+        fast.detect(image.as_borrowed(), &mut keypoints).unwrap();
         brief
-            .compute(*image, &mut keypoints, &mut descriptors)
+            .compute(image.as_borrowed(), &mut keypoints, &mut descriptors)
             .unwrap();
     });
 
@@ -166,13 +170,13 @@ fn feature_operations_do_not_allocate_per_frame() {
     let (mut matches, mut knn, mut good) = (Vec::new(), KnnMatches::default(), Vec::new());
     let mut previous: Option<Vec<u8>> = None;
     check("hamming matching", |image| {
-        orb.detect_and_compute(*image, &mut keypoints, &mut query)
+        orb.detect_and_compute(image.as_borrowed(), &mut keypoints, &mut query)
             .unwrap();
         if previous.is_none() {
             previous = Some(image.data().to_vec());
         }
         let prev = previous.as_ref().unwrap();
-        let prev_image = GreyImage::tight(prev, image.width(), image.height()).unwrap();
+        let prev_image = BorrowedLuma::tight_grey(prev, image.width(), image.height()).unwrap();
         orb.detect_and_compute(prev_image, &mut given, &mut train)
             .unwrap();
         matcher.match_hamming(&query, &train, &mut matches).unwrap();

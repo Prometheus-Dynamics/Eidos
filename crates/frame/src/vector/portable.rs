@@ -431,6 +431,7 @@ fn mask_bits(mask: f32x4) -> WideI32 {
 
 impl F32x for WideF32 {
     type I32 = WideI32;
+    type F64 = super::array::F64x2Array;
     const LANES: usize = 4;
 
     #[inline(always)]

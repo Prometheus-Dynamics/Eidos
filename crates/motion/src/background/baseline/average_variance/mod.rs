@@ -63,6 +63,9 @@ impl ModelRoute {
 
 /// The luma of `source_row`: native and YUYV rows in place, UYVY and packed
 /// color copied into `dst`.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn row_luma<'a>(
     source_row: eidos_frame::LumaRow<'a>,
     dst: &mut [u8],
@@ -79,7 +82,7 @@ fn row_luma<'a>(
         .data()
         .get(..bytes)
         .map(wrap)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "background source row is shorter than visible width",
         })
 }

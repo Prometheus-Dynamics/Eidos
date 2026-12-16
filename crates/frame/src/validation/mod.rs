@@ -1,8 +1,8 @@
 use crate::{
     AlphaInfo, AlphaPolicy, ChromaPolicy, EidosError, EidosResult, FormatPolicy, FourCc,
     FrameBandwidthEstimate, FrameDescription, FrameFormatClass, FrameLease, FrameLeaseDescriptor,
-    FrameMutability, FrameOutputAliasPolicy, FrameOutputAliasState, FrameResidency, FrameRoi,
-    MaskFrame, OperationContext, RasterRole, ReadableFrame, WritableFrame,
+    FrameMutability, FrameOutputAliasPolicy, FrameOutputAliasState, FrameRef, FrameResidency,
+    FrameRoi, MaskFrame, OperationContext, RasterRole, ReadableFrame, WritableFrame,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -20,17 +20,24 @@ pub fn describe(frame: &FrameLease) -> FrameDescription<'_> {
 }
 
 pub fn validate_readable(frame: &FrameLease) -> EidosResult<ReadableFrame<'_>> {
-    let description = describe(frame);
-    validate_host_readable_layout(frame)?;
-    if !description.format_class.is_supported_first_cut() {
-        return Err(EidosError::UnsupportedFormat {
-            fourcc: description.descriptor.fourcc,
-        });
-    }
+    let format_class = validate_readable_ref(frame.frame_ref())?;
     Ok(ReadableFrame {
         frame,
-        format_class: description.format_class,
+        format_class,
     })
+}
+
+/// [`validate_readable`] over a [`FrameRef`]: the same checks, giving the
+/// frame's format class.
+pub fn validate_readable_ref(frame: FrameRef<'_>) -> EidosResult<FrameFormatClass> {
+    let format_class = FrameFormatClass::from_fourcc(frame.format().code);
+    validate_host_readable_layout_ref(frame)?;
+    if !format_class.is_supported_first_cut() {
+        return Err(EidosError::UnsupportedFormat {
+            fourcc: frame.format().code,
+        });
+    }
+    Ok(format_class)
 }
 
 pub fn validate_readable_with_context<'a>(
@@ -41,12 +48,17 @@ pub fn validate_readable_with_context<'a>(
 }
 
 pub fn validate_host_readable_layout(frame: &FrameLease) -> EidosResult<()> {
+    validate_host_readable_layout_ref(frame.frame_ref())
+}
+
+/// [`validate_host_readable_layout`] over a [`FrameRef`].
+pub fn validate_host_readable_layout_ref(frame: FrameRef<'_>) -> EidosResult<()> {
     if !cpu_readable(frame) {
         return Err(EidosError::FrameNotReadable {
             residency: frame.residency(),
         });
     }
-    validate_frame_layout(frame)
+    validate_frame_layout_ref(frame)
 }
 
 /// Whether the CPU can read the frame's planes in place. Residency says where
@@ -54,8 +66,8 @@ pub fn validate_host_readable_layout(frame: &FrameLease) -> EidosResult<()> {
 /// for the CPU (ISP output, a `FrameClient` frame) as readable through its
 /// `CpuAccess`, and GPU textures as unreadable. Compressed packets carry no
 /// pixel planes, so Eidos never reads them as frames.
-fn cpu_readable(frame: &FrameLease) -> bool {
-    frame.residency() != FrameResidency::CompressedPacket && frame.can_read_planes()
+fn cpu_readable(frame: FrameRef<'_>) -> bool {
+    !frame.format().code.is_compressed() && frame.can_read_planes()
 }
 
 pub fn validate_writable(frame: &mut FrameLease) -> EidosResult<WritableFrame<'_>> {
@@ -63,11 +75,14 @@ pub fn validate_writable(frame: &mut FrameLease) -> EidosResult<WritableFrame<'_
     let format_class = FrameFormatClass::from_fourcc(descriptor.fourcc);
     let residency = frame.residency();
     let mutability = frame.mutability();
+    if frame.format().code.is_compressed() {
+        return Err(EidosError::FrameNotReadable { residency });
+    }
     match residency {
-        FrameResidency::HostOwned => {}
-        // Caller memory the frame writes in place (a writable Styx
-        // `MemoryRegion`, this frame its one owner).
-        FrameResidency::HostExternal | FrameResidency::Dmabuf if frame.can_write_planes() => {}
+        FrameResidency::Host => {}
+        // Caller or shared memory the frame writes in place (this frame its
+        // sole owner and mapped CPU-writable).
+        FrameResidency::Memfd | FrameResidency::Dmabuf if frame.can_write_planes() => {}
         residency => return Err(EidosError::FrameNotReadable { residency }),
     }
     if mutability != FrameMutability::Mutable {
@@ -245,15 +260,20 @@ pub fn validate_plane_minimum(
 }
 
 pub fn validate_frame_layout(frame: &FrameLease) -> EidosResult<()> {
+    validate_frame_layout_ref(frame.frame_ref())
+}
+
+/// [`validate_frame_layout`] over a [`FrameRef`].
+pub fn validate_frame_layout_ref(frame: FrameRef<'_>) -> EidosResult<()> {
     frame.validate_plane_layouts()?;
     validate_eidos_semantic_layout(frame)
 }
 
 pub fn format_policy(frame: &FrameLease) -> FormatPolicy {
-    let format_class = FrameFormatClass::from_fourcc(frame.meta().format.code);
+    let format_class = FrameFormatClass::from_fourcc(frame.format().code);
     FormatPolicy {
         format_class,
-        color_space: frame.meta().format.color,
+        color_space: frame.format().color,
         chroma: chroma_policy(format_class),
         alpha: alpha_policy(format_class),
     }
@@ -282,7 +302,7 @@ pub fn alpha_policy(format_class: FrameFormatClass) -> AlphaInfo {
 }
 
 pub fn validate_subsampled_roi_alignment(frame: &FrameLease, roi: FrameRoi) -> EidosResult<()> {
-    let policy = chroma_policy(FrameFormatClass::from_fourcc(frame.meta().format.code));
+    let policy = chroma_policy(FrameFormatClass::from_fourcc(frame.format().code));
     if !policy.requires_roi_alignment() {
         return Ok(());
     }
@@ -309,16 +329,16 @@ pub fn validate_nonzero_dimensions(width: u32, height: u32) -> EidosResult<()> {
 }
 
 pub fn visible_payload_bytes(frame: &FrameLease) -> EidosResult<usize> {
-    Ok(frame.visible_payload_bytes()?)
+    frame.visible_payload_bytes()
 }
 
 pub fn is_tightly_packed(frame: &FrameLease) -> EidosResult<bool> {
-    Ok(frame.is_tightly_packed()?)
+    frame.is_tightly_packed()
 }
 
-fn validate_eidos_semantic_layout(frame: &FrameLease) -> EidosResult<()> {
-    let descriptor = frame.descriptor();
-    let format_class = FrameFormatClass::from_fourcc(descriptor.fourcc);
+fn validate_eidos_semantic_layout(frame: FrameRef<'_>) -> EidosResult<()> {
+    let format = frame.format();
+    let format_class = FrameFormatClass::from_fourcc(format.code);
     if !format_class.is_yuv420() {
         return Ok(());
     }
@@ -333,11 +353,16 @@ fn validate_eidos_semantic_layout(frame: &FrameLease) -> EidosResult<()> {
             reason: format!("{name} {what}"),
         })
     };
-    if !descriptor.width.is_multiple_of(2) || !descriptor.height.is_multiple_of(2) {
+    let (width, height) = (
+        format.resolution.width.get(),
+        format.resolution.height.get(),
+    );
+    if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
         return layout_error("dimensions must be even");
     }
-    let width = descriptor.width as usize;
-    let chroma_height = (descriptor.height / 2) as usize;
+    let layouts = frame.layout_slice();
+    let width = width as usize;
+    let chroma_height = (height / 2) as usize;
     // Semi-planar: one interleaved chroma plane as wide as Y in bytes;
     // planar: two half-width chroma planes.
     let (planes, chroma_width) = if matches!(
@@ -348,31 +373,44 @@ fn validate_eidos_semantic_layout(frame: &FrameLease) -> EidosResult<()> {
     } else {
         (3, width / 2)
     };
-    if descriptor.planes.len() != planes {
+    if layouts.len() != planes {
         return layout_error(if planes == 2 {
             "requires exactly two planes"
         } else {
             "requires exactly three planes"
         });
     }
-    if descriptor.planes[0].stride < width {
+    if layouts[0].stride < width {
         return layout_error("Y plane stride is smaller than width");
     }
-    for chroma in &descriptor.planes[1..] {
+    for chroma in &layouts[1..] {
         if chroma.stride < chroma_width {
             return layout_error("chroma plane stride is smaller than its width");
         }
-        if chroma.len < chroma.stride.saturating_mul(chroma_height) {
-            return layout_error("chroma plane length is smaller than stride * chroma height");
+        let min_chroma_len = if chroma_height == 0 {
+            0
+        } else {
+            (chroma_height - 1)
+                .saturating_mul(chroma.stride)
+                .saturating_add(chroma_width)
+        };
+        if chroma.len < min_chroma_len {
+            return layout_error("chroma plane length is smaller than visible chroma rows");
         }
     }
     Ok(())
 }
 
 pub fn validate_same_dimensions(src: &FrameLease, dst: &FrameLease) -> EidosResult<()> {
-    let src = src.descriptor();
-    let dst = dst.descriptor();
-    if src.width == dst.width && src.height == dst.height {
+    validate_same_dimensions_ref(src.frame_ref(), dst)
+}
+
+/// [`validate_same_dimensions`] with a [`FrameRef`] source.
+pub fn validate_same_dimensions_ref<'b>(
+    src: FrameRef<'_>,
+    dst: impl Into<FrameRef<'b>>,
+) -> EidosResult<()> {
+    if src.format().resolution == dst.into().format().resolution {
         Ok(())
     } else {
         Err(EidosError::IncompatibleFrames {
@@ -382,16 +420,15 @@ pub fn validate_same_dimensions(src: &FrameLease, dst: &FrameLease) -> EidosResu
 }
 
 pub fn validate_mask_dst(dst: &MaskFrame) -> EidosResult<()> {
-    let descriptor = dst.as_frame().descriptor();
     if matches!(
-        FrameFormatClass::from_fourcc(descriptor.fourcc),
+        FrameFormatClass::from_fourcc(dst.as_frame().format().code),
         FrameFormatClass::Luma8
     ) {
         Ok(())
     } else {
         Err(EidosError::InvalidRasterRole {
             role: dst.role(),
-            fourcc: descriptor.fourcc,
+            fourcc: dst.as_frame().format().code,
         })
     }
 }
@@ -422,7 +459,17 @@ pub fn map_frame_format_error(context: &OperationContext, err: EidosError) -> Ei
 }
 
 pub fn validate_no_alias_if_required(src: &FrameLease, dst: &FrameLease) -> EidosResult<()> {
-    validate_output_alias(src, dst, FrameOutputAliasPolicy::Disallow).map(|_| ())
+    validate_no_alias_if_required_ref(src.frame_ref(), dst)
+}
+
+/// [`validate_no_alias_if_required`] with a [`FrameRef`] source.
+pub fn validate_no_alias_if_required_ref(src: FrameRef<'_>, dst: &FrameLease) -> EidosResult<()> {
+    if src.may_alias(dst)? {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "source and destination frames alias but this operation requires separate storage",
+        });
+    }
+    Ok(())
 }
 
 pub fn output_alias_state(

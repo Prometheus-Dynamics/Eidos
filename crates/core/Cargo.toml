@@ -4,14 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Shared core types for the Eidos workspace."
 
 [dependencies]
 eidos-macros.workspace = true
+portable-atomic.workspace = true
+portable-atomic-util.workspace = true
 serde = { workspace = true, optional = true }
-styx-core = { workspace = true, features = ["neon", "x86"] }
+smallvec.workspace = true
+styx-format.workspace = true
+styx-frame.workspace = true
+styx-math.workspace = true
+styx-simd = { workspace = true, features = ["neon", "x86"] }
 spin.workspace = true
 thiserror.workspace = true
 
@@ -23,14 +28,39 @@ default = ["std"]
 # Without it the crate is `no_std` + `alloc`: the shims in `math` (Styx's,
 # over libm), `sync` and `time` take their libm / spin-lock / platform-clock
 # paths, and SIMD selection is compile-time (`x86_feature_detected!`).
-std = ["styx-core/std", "thiserror/std"]
+std = ["styx-format/std", "styx-frame/std", "styx-simd/std", "thiserror/std"]
+# Targets without compare-and-swap (ARMv6-M, RISC-V without `a`): route `Arc`,
+# `Weak`, and spin locks through `portable-atomic` / `portable-atomic-util`.
+# Pair with a platform single-core assumption (e.g. `esp-hal` on ESP32-C3) or
+# enable `critical-section` below to back them with a critical section.
+portable-atomic = ["spin/portable_atomic"]
 # Targets without compare-and-swap (ARMv6-M, RISC-V without `a`): atomics,
-# `Arc` and the spin locks through the platform's critical section (Styx's
-# feature of the same name).
-critical-section = ["styx-core/critical-section", "spin/portable_atomic"]
+# `Arc` and the spin locks through the platform's critical section.
+critical-section = ["portable-atomic", "portable-atomic/critical-section", "styx-frame/critical-section"]
 labels = []
 metrics = []
+# Stage boundaries call a probe a bench installs (`stage_probe::install`):
+# per-stage hardware counters and allocations in `eidos-benches`'s
+# `stage-metrics`. Bench-only; off, the boundaries compile to nothing.
+stage-probe = ["std"]
+# The `dataflow` module's tag path byte and pass counters (the `dataflow_audit`
+# bench). Off by default: every hook is then an empty inline function.
+dataflow-counters = []
 serde = ["std", "dep:serde"]
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+manual_checked_ops = "allow"
+chunks_exact_to_as_chunks = "allow"
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"

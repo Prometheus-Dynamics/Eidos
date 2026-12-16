@@ -16,6 +16,8 @@
 extern crate alloc;
 
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+pub(crate) use eidos_core::FrameLeaseCompat as _;
 pub use eidos_core::Rgba8;
 pub use eidos_core::{HeatMapFrame, OverlayFrame};
 pub use eidos_geometry::{PointF, PointI, Quad, RectI, RotatedRect, SizeF};
@@ -44,6 +46,8 @@ pub(crate) const DRAW_FORMATS: [eidos_core::FourCc; 8] = [
     eidos_core::FourCc::GREY,
 ];
 
+#[cfg(test)]
+mod accel;
 mod adapters;
 pub mod catalog;
 mod overlays;
@@ -66,7 +70,9 @@ pub use types::{
 };
 
 #[cfg(feature = "aruco")]
-pub use types::{DetectionDrawArgs, DetectionDrawer};
+pub use types::{
+    DetectionDrawArgs, DetectionDrawer, TagOverlayArgs, TagOverlayDrawer, TagOverlayStyle,
+};
 
 #[cfg(test)]
 mod tests;

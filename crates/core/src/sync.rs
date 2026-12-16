@@ -12,10 +12,14 @@
 //!
 //! The spin locks are held for a few instructions (a free list, a lazy
 //! table's first build) and never across anything that waits. With feature
-//! `critical-section` (targets without compare-and-swap), their atomics go
-//! through the platform's critical section.
+//! `portable-atomic` (targets without compare-and-swap), `Arc`, `Weak`, and
+//! spin locks go through `portable-atomic` (paired with either a single-core
+//! platform assumption or feature `critical-section`).
 
-pub use styx_core::sync::{Arc, Weak};
+#[cfg(not(feature = "portable-atomic"))]
+pub use alloc::sync::{Arc, Weak};
+#[cfg(feature = "portable-atomic")]
+pub use portable_atomic_util::{Arc, Weak};
 
 #[cfg(feature = "std")]
 pub use core::sync::atomic::{
@@ -23,7 +27,7 @@ pub use core::sync::atomic::{
     AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, compiler_fence, fence,
 };
 #[cfg(not(feature = "std"))]
-pub use styx_core::sync::{
+pub use portable_atomic::{
     AtomicBool, AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU8,
     AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering, compiler_fence, fence,
 };

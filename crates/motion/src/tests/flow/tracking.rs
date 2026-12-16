@@ -45,13 +45,13 @@ fn rendered(width: u32, height: u32, source: impl Fn(f32, f32) -> (f32, f32)) ->
         .build()
         .expect("grey frame");
     {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = frame.write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         for y in 0..height as usize {
             for x in 0..width as usize {
                 let (sx, sy) = source(x as f32, y as f32);
-                plane.data()[y * stride + x] = pattern(sx, sy).round().clamp(0.0, 255.0) as u8;
+                plane.data[y * stride + x] = pattern(sx, sy).round().clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -88,8 +88,8 @@ fn track(
 ) -> Vec<SparseFlowObservation> {
     track_sparse_lucas_kanade(
         SparseLucasKanadeArgs {
-            prev,
-            current,
+            prev: prev.into(),
+            current: current.into(),
             points,
         },
         config,
@@ -134,19 +134,21 @@ fn assert_tracked_to(
 
 #[test]
 fn lucas_kanade_recovers_a_sub_pixel_translation() {
-    let (prev, current) = translated_pair(96, 96, 1.35, -0.8);
-    let points = grid(20.0, 76.0, 8.0);
-    let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
-    assert_eq!(observations.len(), points.len());
-    assert_tracked_to(
-        &observations,
-        |p| MotionPoint {
-            x: p.x + 1.35,
-            y: p.y - 0.8,
-        },
-        0.08,
-        2.0,
-    );
+    crate::accel::conform_scalar(&["eidos.motion.sparse_lucas_kanade"], || {
+        let (prev, current) = translated_pair(96, 96, 1.35, -0.8);
+        let points = grid(20.0, 76.0, 8.0);
+        let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
+        assert_eq!(observations.len(), points.len());
+        assert_tracked_to(
+            &observations,
+            |p| MotionPoint {
+                x: p.x + 1.35,
+                y: p.y - 0.8,
+            },
+            0.08,
+            2.0,
+        );
+    });
 }
 
 #[test]
@@ -183,33 +185,35 @@ fn lucas_kanade_pyramid_follows_motion_larger_than_the_window() {
 
 #[test]
 fn lucas_kanade_tracks_a_small_rotation() {
-    let (cx, cy) = (64.0f32, 64.0f32);
-    let angle = 2.0f32.to_radians();
-    let (sin, cos) = angle.sin_cos();
-    let prev = rendered(128, 128, |x, y| (x, y));
-    // The current frame shows the pattern rotated by `angle` about the
-    // centre: its pixel samples the pattern at the inverse rotation.
-    let current = rendered(128, 128, |x, y| {
-        let (rx, ry) = (x - cx, y - cy);
-        (cx + cos * rx + sin * ry, cy - sin * rx + cos * ry)
+    crate::accel::conform_scalar(&["eidos.motion.lucas_kanade_driver"], || {
+        let (cx, cy) = (64.0f32, 64.0f32);
+        let angle = 2.0f32.to_radians();
+        let (sin, cos) = angle.sin_cos();
+        let prev = rendered(128, 128, |x, y| (x, y));
+        // The current frame shows the pattern rotated by `angle` about the
+        // centre: its pixel samples the pattern at the inverse rotation.
+        let current = rendered(128, 128, |x, y| {
+            let (rx, ry) = (x - cx, y - cy);
+            (cx + cos * rx + sin * ry, cy - sin * rx + cos * ry)
+        });
+        let points = grid(30.0, 98.0, 17.0);
+        let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
+        assert_tracked_to(
+            &observations,
+            |p| {
+                let (rx, ry) = (p.x - cx, p.y - cy);
+                MotionPoint {
+                    x: cx + cos * rx - sin * ry,
+                    y: cy + sin * rx + cos * ry,
+                }
+            },
+            // The window itself rotates, which the translation LK fits cannot
+            // match exactly: corner points, 1.7 pixels from where they started,
+            // land within a fifth of a pixel.
+            0.3,
+            3.0,
+        );
     });
-    let points = grid(30.0, 98.0, 17.0);
-    let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
-    assert_tracked_to(
-        &observations,
-        |p| {
-            let (rx, ry) = (p.x - cx, p.y - cy);
-            MotionPoint {
-                x: cx + cos * rx - sin * ry,
-                y: cy + sin * rx + cos * ry,
-            }
-        },
-        // The window itself rotates, which the translation LK fits cannot
-        // match exactly: corner points, 1.7 pixels from where they started,
-        // land within a fifth of a pixel.
-        0.3,
-        3.0,
-    );
 }
 
 #[test]
@@ -240,8 +244,8 @@ fn lucas_kanade_guesses_start_the_search_and_lost_guesses_are_out_of_bounds() {
     let mut tracker = SparseLucasKanade::new(config);
     let mut out = Vec::new();
     let args = || SparseLucasKanadeArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         points: &points,
     };
     tracker
@@ -289,8 +293,8 @@ fn lucas_kanade_validates_points_and_config() {
         SparseLucasKanade::new(SparseLucasKanadeConfig::default())
             .track_into(
                 SparseLucasKanadeArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     points: &outside,
                 },
                 &mut Vec::new(),
@@ -305,8 +309,8 @@ fn lucas_kanade_validates_points_and_config() {
     assert!(
         track_sparse_lucas_kanade(
             SparseLucasKanadeArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 points: &inside,
             },
             zero_window,
@@ -335,33 +339,35 @@ fn opencv_configuration_maps_window_level_and_criteria() {
 
 #[test]
 fn block_matching_recovers_an_integer_translation() {
-    let (prev, current) = translated_pair(64, 48, 3.0, -2.0);
-    let config = DenseBlockMatchingConfig {
-        block_radius: 4,
-        search_radius: 5,
-        stride: 8,
-        ..DenseBlockMatchingConfig::default()
-    };
-    let field = dense_block_matching(&prev, &current, config).expect("field");
-    assert_eq!((field.grid_width, field.grid_height), (8, 6));
-    assert_eq!(field.vectors.len(), 48);
-    assert_eq!(field.costs.len(), 48);
-    // Grid points whose block and search stay inside the frame.
-    for gy in 2..4 {
-        for gx in 2..6 {
-            let vector = field.vector(gx, gy).expect("vector");
-            assert_eq!((vector.dx, vector.dy), (3.0, -2.0), "grid ({gx}, {gy})");
-            assert_eq!(
-                vector.start,
-                MotionPoint {
-                    x: (gx * 8) as f32,
-                    y: (gy * 8) as f32
-                }
-            );
-            assert_eq!(field.costs[gy * 8 + gx], 0);
+    crate::accel::conform_scalar(&["eidos.motion.dense_block_matching"], || {
+        let (prev, current) = translated_pair(64, 48, 3.0, -2.0);
+        let config = DenseBlockMatchingConfig {
+            block_radius: 4,
+            search_radius: 5,
+            stride: 8,
+            ..DenseBlockMatchingConfig::default()
+        };
+        let field = dense_block_matching(&prev, &current, config).expect("field");
+        assert_eq!((field.grid_width, field.grid_height), (8, 6));
+        assert_eq!(field.vectors.len(), 48);
+        assert_eq!(field.costs.len(), 48);
+        // Grid points whose block and search stay inside the frame.
+        for gy in 2..4 {
+            for gx in 2..6 {
+                let vector = field.vector(gx, gy).expect("vector");
+                assert_eq!((vector.dx, vector.dy), (3.0, -2.0), "grid ({gx}, {gy})");
+                assert_eq!(
+                    vector.start,
+                    MotionPoint {
+                        x: (gx * 8) as f32,
+                        y: (gy * 8) as f32
+                    }
+                );
+                assert_eq!(field.costs[gy * 8 + gx], 0);
+            }
         }
-    }
-    assert!(field.vector(8, 0).is_none());
+        assert!(field.vector(8, 0).is_none());
+    });
 }
 
 #[test]
@@ -373,6 +379,147 @@ fn block_matching_reports_no_motion_on_flat_frames() {
     assert_eq!(field.vectors.len(), 36);
     assert!(field.vectors.iter().all(|v| v.dx == 0.0 && v.dy == 0.0));
     assert!(field.costs.iter().all(|&c| c == 0));
+}
+
+/// A block radius past `DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS` is refused
+/// (its sum of absolute differences would pass `u32`), by the matcher and
+/// the plan alike.
+#[test]
+fn block_matching_refuses_a_block_whose_sad_can_pass_u32() {
+    let flat = rendered(4, 4, |_, _| (0.0, 0.0));
+    let config = DenseBlockMatchingConfig {
+        block_radius: DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS + 5,
+        search_radius: 1,
+        stride: 4,
+        ..DenseBlockMatchingConfig::default()
+    };
+    let mut flow = Default::default();
+    assert!(
+        DenseBlockMatcher::new(config)
+            .apply_into(&flat, &flat, &mut flow)
+            .is_err()
+    );
+    assert!(
+        DenseBlockMatcher::new(DenseBlockMatchingConfig {
+            block_radius: DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS + 1,
+            ..config
+        })
+        .apply_into(&flat, &flat, &mut flow)
+        .is_err()
+    );
+    assert!(
+        255u64 * (2 * u64::from(DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS) + 1).pow(2)
+            <= u64::from(u32::MAX)
+    );
+}
+
+/// Tracks three frames with the pyramid companions attached (`levels` of them,
+/// `None` for none), and checks each step against `track_into` on the plain
+/// frames: a companion is read in place of the level it stands for, so the
+/// output must not change.
+#[test]
+fn companion_pyramids_track_identically_to_the_internal_pyramid() {
+    let frames = [
+        rendered(96, 96, |x, y| (x, y)),
+        rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+        rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+    ];
+    let points = grid(20.0, 76.0, 8.0);
+    let config = SparseLucasKanadeConfig::default();
+    let generation = |n| crate::FrameGeneration(n);
+    for levels in [1u8, 3] {
+        let with = [
+            rendered(96, 96, |x, y| (x, y)),
+            rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+            rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+        ];
+        let with_levels = with
+            .each_ref()
+            .map(|f| eidos_frame::pyramid::build_box_pyramid(f, levels, 1).expect("companions"));
+        let mut chained = SparseLucasKanade::new(config);
+        let mut out = Vec::new();
+        for step in 0..2 {
+            chained
+                .track_chained_pyramid_into(
+                    SparseLucasKanadeArgs {
+                        prev: (&with[step]).into(),
+                        current: (&with[step + 1]).into(),
+                        points: &points,
+                    },
+                    Some(&with_levels[step]),
+                    Some(&with_levels[step + 1]),
+                    generation(step as u64 + 1),
+                    generation(step as u64 + 2),
+                    &mut out,
+                )
+                .expect("companions");
+            assert_eq!(
+                out,
+                track(&frames[step], &frames[step + 1], &points, config),
+                "levels {levels}, step {step}"
+            );
+        }
+    }
+}
+
+/// A forward-backward check on frames whose levels are read in place: the
+/// backward call reads the forward call's levels (in place, not packed), and
+/// the chain goes on from them, all as `track_into` gives.
+#[test]
+fn reversed_calls_on_levels_read_in_place_match_track_into() {
+    let plain = [
+        rendered(96, 96, |x, y| (x, y)),
+        rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+        rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+    ];
+    let with = [
+        rendered(96, 96, |x, y| (x, y)),
+        rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+        rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+    ];
+    let with_levels = with
+        .each_ref()
+        .map(|f| eidos_frame::pyramid::build_box_pyramid(f, 3, 1).expect("companions"));
+    let points = grid(20.0, 76.0, 8.0);
+    let config = SparseLucasKanadeConfig::default();
+    let generation = |n| crate::FrameGeneration(n);
+    let mut chained = SparseLucasKanade::new(config);
+    let mut out = Vec::new();
+    for step in 0..2 {
+        let (prev, current) = (&with[step], &with[step + 1]);
+        chained
+            .track_chained_pyramid_into(
+                SparseLucasKanadeArgs {
+                    prev: prev.into(),
+                    current: current.into(),
+                    points: &points,
+                },
+                Some(&with_levels[step]),
+                Some(&with_levels[step + 1]),
+                generation(step as u64 + 1),
+                generation(step as u64 + 2),
+                &mut out,
+            )
+            .expect("forward");
+        assert_eq!(out, track(&plain[step], &plain[step + 1], &points, config));
+        let ends: Vec<MotionPoint> = out.iter().map(|o| o.flow.end).collect();
+        chained
+            .track_reversed_chained_into(
+                SparseLucasKanadeArgs {
+                    prev: current.into(),
+                    current: prev.into(),
+                    points: &ends,
+                },
+                generation(step as u64 + 2),
+                &mut out,
+            )
+            .expect("backward");
+        assert_eq!(
+            out,
+            track(&plain[step + 1], &plain[step], &ends, config),
+            "step {step}"
+        );
+    }
 }
 
 #[test]
@@ -390,8 +537,8 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     chained
         .track_chained_into(
             SparseLucasKanadeArgs {
-                prev: &a,
-                current: &b,
+                prev: (&a).into(),
+                current: (&b).into(),
                 points: &points,
             },
             generation(1),
@@ -403,8 +550,8 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     chained
         .track_chained_into(
             SparseLucasKanadeArgs {
-                prev: &b,
-                current: &c,
+                prev: (&b).into(),
+                current: (&c).into(),
                 points: &points,
             },
             generation(2),
@@ -419,8 +566,8 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     chained
         .track_chained_into(
             SparseLucasKanadeArgs {
-                prev: &a,
-                current: &b,
+                prev: (&a).into(),
+                current: (&b).into(),
                 points: &points,
             },
             generation(7),
@@ -429,4 +576,51 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
         )
         .expect("unknown");
     assert_eq!(out, track(&a, &b, &points, config));
+}
+
+#[test]
+fn a_second_call_on_the_held_pair_builds_nothing() {
+    let a = rendered(96, 96, |x, y| (x, y));
+    let b = rendered(96, 96, |x, y| (x - 1.5, y + 0.5));
+    let c = rendered(96, 96, |x, y| (x - 3.0, y + 1.0));
+    let points = grid(20.0, 76.0, 8.0);
+    let more = grid(24.0, 72.0, 12.0);
+    let config = SparseLucasKanadeConfig::default();
+    let mut chained = SparseLucasKanade::new(config);
+    let mut out = Vec::new();
+    let generation = |n| crate::FrameGeneration(n);
+    let pair = |prev, current, points| SparseLucasKanadeArgs {
+        prev,
+        current,
+        points,
+    };
+    chained
+        .track_chained_into(
+            pair((&a).into(), (&b).into(), &points),
+            generation(1),
+            generation(2),
+            &mut out,
+        )
+        .expect("first");
+    // The same generations again: the held pyramids answer, so frames the
+    // caller passes are not read (here deliberately wrong ones).
+    chained
+        .track_chained_into(
+            pair((&c).into(), (&c).into(), &more),
+            generation(1),
+            generation(2),
+            &mut out,
+        )
+        .expect("same pair");
+    assert_eq!(out, track(&a, &b, &more, config));
+    // The chain goes on from the held current frame.
+    chained
+        .track_chained_into(
+            pair((&c).into(), (&c).into(), &points),
+            generation(2),
+            generation(3),
+            &mut out,
+        )
+        .expect("next");
+    assert_eq!(out, track(&b, &c, &points, config));
 }

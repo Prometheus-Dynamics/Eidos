@@ -1,16 +1,17 @@
 pub(crate) use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
 pub(crate) fn validate_warp_frames(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<()> {
     validate_compatible_format(src, dst)?;
-    validate_no_alias_if_required(src, dst)?;
-    let readable = validate_readable(src)?;
+    validate_no_alias_if_required_ref(src, dst)?;
+    let readable = validate_readable_ref(src)?;
     validate_writable(dst)?;
-    match readable.format_class() {
+    match readable {
         FrameFormatClass::Luma8 | FrameFormatClass::PackedColor(_) => Ok(()),
         _ => Err(EidosError::UnsupportedFormat {
             fourcc: src.descriptor().fourcc,
@@ -19,7 +20,7 @@ pub(crate) fn validate_warp_frames(
 }
 
 pub(crate) fn execute_nearest_clamp_dense_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[PointF],
 ) -> EidosResult<WarpRowExecution> {
@@ -37,7 +38,7 @@ fn no_coordinates<T>(_: &[T]) -> Option<&[f32]> {
 }
 
 pub(crate) fn execute_nearest_clamp_dense_fixed_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[(i32, i32)],
     scale_bits: u8,
@@ -56,7 +57,7 @@ pub(crate) fn execute_nearest_clamp_dense_fixed_rows(
 }
 
 pub(crate) fn execute_nearest_clamp_dense_compact_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[(i16, i16)],
     scale_bits: u8,
@@ -75,7 +76,7 @@ pub(crate) fn execute_nearest_clamp_dense_compact_rows(
 }
 
 fn execute_nearest_clamp_dense_full<T, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[T],
     point: F,
@@ -120,7 +121,7 @@ where
 /// full-frame plans use `(0, 0)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_nearest_clamp_dense_rows_validated_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     map: &[PointF],
@@ -146,7 +147,7 @@ pub(crate) fn execute_nearest_clamp_dense_rows_validated_window(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_nearest_clamp_dense_fixed_rows_validated_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     map: &[(i32, i32)],
@@ -177,7 +178,7 @@ pub(crate) fn execute_nearest_clamp_dense_fixed_rows_validated_window(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_nearest_clamp_dense_compact_rows_validated_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     map: &[(i16, i16)],
@@ -208,7 +209,7 @@ pub(crate) fn execute_nearest_clamp_dense_compact_rows_validated_window(
 
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_clamp_dense_rows_layout<T, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     x_start: usize,
     x_end: usize,
@@ -225,7 +226,7 @@ where
     T: Sync,
     F: Fn(&T) -> PointF + Copy + Sync,
 {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -328,8 +329,11 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn execute_nearest_clamp_dense_rows_bpp<const BPP: usize, T, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -348,7 +352,11 @@ where
     T: Sync,
     F: Fn(&T) -> PointF + Copy + Sync,
 {
-    let source = ValidatedNearestClampSource::new::<BPP>(src, src_width, src_height)?;
+    let planes = src.planes();
+    let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let source = ValidatedNearestClampSource::new::<BPP>(plane, src_width, src_height)?;
     let byte_start = x_start
         .checked_mul(BPP)
         .ok_or(EidosError::InvalidFrameDescriptor {
@@ -372,16 +380,16 @@ where
                     let local_y = map_y + (dy - y_start);
                     let point_start = local_y * map_width + map_x;
                     let point_end = point_start + point_count;
-                    let points = map.get(point_start..point_end).ok_or(
+                    let points = map.get(point_start..point_end).ok_or_else(|| {
                         EidosError::InvalidFrameDescriptor {
                             reason: "dense remap map row is outside map data",
-                        },
-                    )?;
-                    let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
+                        }
+                    })?;
+                    let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or_else(|| {
                         EidosError::InvalidFrameDescriptor {
                             reason: "warp destination pixel is outside row data",
-                        },
-                    )?;
+                        }
+                    })?;
                     let backend = source.write_dense_row::<BPP, T>(
                         points,
                         point,
@@ -400,7 +408,7 @@ where
 }
 
 pub(crate) fn execute_remap_rows<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     interpolation: Interpolation,
     border: BorderMode,
@@ -409,7 +417,7 @@ pub(crate) fn execute_remap_rows<F>(
 where
     F: Fn(usize, usize) -> PointF + Sync,
 {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -418,12 +426,22 @@ where
     let src_rows = src.visible_rows(0)?;
     match interpolation {
         Interpolation::Nearest => execute_nearest_remap_rows(
-            src, src_rows, src_width, src_height, dst, 0, dst_width, 0, dst_height, bpp, border,
+            src,
+            src_rows.slice(),
+            src_width,
+            src_height,
+            dst,
+            0,
+            dst_width,
+            0,
+            dst_height,
+            bpp,
+            border,
             &map,
         ),
         Interpolation::Linear => execute_linear_remap_rows(
             src,
-            src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -435,7 +453,7 @@ where
         ),
         Interpolation::LinearFixedPoint => execute_linear_remap_rows(
             src,
-            src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -446,7 +464,7 @@ where
             LinearMath::FixedPoint,
         ),
         Interpolation::Cubic | Interpolation::Lanczos3 => execute_kernel_remap_rows(
-            src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -475,7 +493,7 @@ fn kernel_of(interpolation: Interpolation) -> EidosResult<crate::interp_weights:
 /// [`execute_remap_rows`] over a dense full-frame map, whose rows bilinear
 /// Clamp sampling reads directly instead of point by point.
 pub(crate) fn execute_remap_dense_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     interpolation: Interpolation,
     border: BorderMode,
@@ -488,7 +506,7 @@ pub(crate) fn execute_remap_dense_rows(
         Interpolation::LinearFixedPoint if border == BorderMode::Clamp => LinearMath::FixedPoint,
         _ => return execute_remap_rows(src, dst, interpolation, border, at),
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     let (src_width, src_height) = (
         src.descriptor().width as usize,
         src.descriptor().height as usize,
@@ -497,7 +515,7 @@ pub(crate) fn execute_remap_dense_rows(
     let src_rows = src.visible_rows(0)?;
     execute_linear_clamp_remap_rows(
         src,
-        src_rows,
+        src_rows.slice(),
         src_width,
         src_height,
         dst,
@@ -516,8 +534,8 @@ pub(crate) fn execute_remap_dense_rows(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_remap_rows<F>(
-    src: &eidos_core::FrameLease,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src: FrameRef<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -551,6 +569,19 @@ where
     }
     let rows =
         crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if math == LinearMath::Float
+                && crate::warp::rvv::linear_row(
+                    src_rows,
+                    (src_width, src_height, bpp),
+                    border,
+                    map,
+                    (dy, 0, dst_width),
+                    dst_row,
+                )?
+            {
+                return Ok(());
+            }
             for dx in 0..dst_width {
                 let point = map(dx, dy);
                 let sample =
@@ -569,7 +600,7 @@ where
 }
 
 pub(crate) fn execute_remap_rows_validated_window<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     interpolation: Interpolation,
@@ -579,7 +610,7 @@ pub(crate) fn execute_remap_rows_validated_window<F>(
 where
     F: Fn(usize, usize) -> PointF + Sync,
 {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -587,7 +618,7 @@ where
     match interpolation {
         Interpolation::Nearest => execute_nearest_remap_rows(
             src,
-            src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -601,7 +632,7 @@ where
         ),
         Interpolation::Linear => execute_linear_remap_rows_window(
             src,
-            src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -613,7 +644,7 @@ where
         ),
         Interpolation::LinearFixedPoint => execute_linear_remap_rows_window(
             src,
-            src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -624,7 +655,7 @@ where
             LinearMath::FixedPoint,
         ),
         Interpolation::Cubic | Interpolation::Lanczos3 => execute_kernel_remap_rows(
-            src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -644,8 +675,8 @@ where
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_remap_rows_window<F>(
-    src: &eidos_core::FrameLease,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src: FrameRef<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -681,6 +712,19 @@ where
             if dy < window.y as usize || dy >= window.bottom() as usize {
                 return Ok(());
             }
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if math == LinearMath::Float
+                && crate::warp::rvv::linear_row(
+                    src_rows,
+                    (src_width, src_height, bpp),
+                    border,
+                    map,
+                    (dy, window.x as usize, window.right() as usize),
+                    dst_row,
+                )?
+            {
+                return Ok(());
+            }
             for dx in window.x as usize..window.right() as usize {
                 let point = map(dx, dy);
                 let sample =
@@ -700,8 +744,8 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_clamp_remap_rows<F>(
-    src: &eidos_core::FrameLease,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src: FrameRef<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -772,8 +816,8 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_clamp_remap_rows_bpp<const BPP: usize, F>(
-    src: &eidos_core::FrameLease,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src: FrameRef<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -789,7 +833,11 @@ fn execute_linear_clamp_remap_rows_bpp<const BPP: usize, F>(
 where
     F: Fn(usize, usize) -> PointF + Sync,
 {
-    let source = ValidatedLinearClampSource::new::<BPP>(src, src_width, src_height)?;
+    let planes = src.planes();
+    let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let source = ValidatedLinearClampSource::new::<BPP>(plane, src_width, src_height)?;
     let byte_start = x_start
         .checked_mul(BPP)
         .ok_or(EidosError::InvalidFrameDescriptor {
@@ -865,8 +913,8 @@ where
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_remap_rows<F>(
-    src: &eidos_core::FrameLease,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src: FrameRef<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -909,7 +957,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_clamp_remap_rows<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -941,7 +989,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_clamp_remap_rows_bpp<const BPP: usize, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -954,7 +1002,11 @@ fn execute_nearest_clamp_remap_rows_bpp<const BPP: usize, F>(
 where
     F: Fn(usize, usize) -> PointF + Sync,
 {
-    let source = ValidatedNearestClampSource::new::<BPP>(src, src_width, src_height)?;
+    let planes = src.planes();
+    let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let source = ValidatedNearestClampSource::new::<BPP>(plane, src_width, src_height)?;
     let byte_start = x_start
         .checked_mul(BPP)
         .ok_or(EidosError::InvalidFrameDescriptor {
@@ -1003,8 +1055,11 @@ pub(crate) fn validate_dst_window(
     Ok(window)
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn try_fill_linear_luma_translation_remap_row<F>(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst_width: usize,
@@ -1040,12 +1095,16 @@ where
     }
     let y0 = clamp_i32_to_index(y0f as i32, src_height);
     let y1 = clamp_i32_to_index((y0f as i32).saturating_add(1), src_height);
-    let row0 = src_rows.row(y0).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "warp source row is outside frame data",
-    })?;
-    let row1 = src_rows.row(y1).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "warp source row is outside frame data",
-    })?;
+    let row0 = src_rows
+        .row(y0)
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+            reason: "warp source row is outside frame data",
+        })?;
+    let row1 = src_rows
+        .row(y1)
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+            reason: "warp source row is outside frame data",
+        })?;
     let Some(row0) = row0.data().get(..src_width) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "warp linear source row is shorter than visible width",
@@ -1067,7 +1126,7 @@ where
 }
 
 fn try_fill_linear_packed4_translation_remap_row<F>(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst_width: usize,
@@ -1132,7 +1191,7 @@ where
 }
 
 fn try_fill_linear_packed3_translation_remap_row<F>(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst_width: usize,
@@ -1206,7 +1265,7 @@ fn clamp_i32_to_index(value: i32, len: usize) -> usize {
 }
 
 pub(crate) fn sample_nearest(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -1228,7 +1287,7 @@ pub(crate) fn sample_nearest(
 }
 
 pub(crate) fn sample_linear(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -1268,7 +1327,7 @@ pub(crate) fn sample_linear(
 /// [`sample_linear`] or [`sample_linear_fixed`], per `math`.
 #[allow(clippy::too_many_arguments)]
 fn sample_linear_math(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -1282,8 +1341,11 @@ fn sample_linear_math(
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sample_integer(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -1294,20 +1356,22 @@ pub(crate) fn sample_integer(
     let Some((x, y)) = border_coord(border, width, height, x, y) else {
         return constant_or_invalid(border);
     };
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "warp source row is outside frame data",
-    })?;
+    let row = rows
+        .row(y)
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+            reason: "warp source row is outside frame data",
+        })?;
     let start = x
         .checked_mul(bpp)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "warp source pixel byte offset overflowed",
         })?;
-    let pixel = row
-        .data()
-        .get(start..start + bpp)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "warp source pixel is outside row data",
-        })?;
+    let pixel =
+        row.data()
+            .get(start..start + bpp)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "warp source pixel is outside row data",
+            })?;
     let mut out = [0u8; 4];
     out[..bpp].copy_from_slice(pixel);
     Ok(out)

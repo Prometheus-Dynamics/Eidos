@@ -13,28 +13,20 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
-crates=(eidos-frame eidos-color eidos-contour eidos-draw eidos-filter eidos-geometry eidos-mask eidos-motion eidos-sampling)
+crates=(eidos-frame eidos-color eidos-contour eidos-depth eidos-draw eidos-filter eidos-geometry eidos-mask eidos-motion eidos-sampling)
 package_args=()
 for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")
 done
 
-mapfile -t binaries < <(
+bins=$(
     CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/inlined-intrinsics" \
         CARGO_PROFILE_RELEASE_STRIP=none \
         cargo test --release --locked --lib --no-run --no-default-features --features std,x86 \
         "${package_args[@]}" --message-format=json 2>/dev/null |
-        python3 -c '
-import json, sys
-for line in sys.stdin:
-    try:
-        message = json.loads(line)
-    except ValueError:
-        continue
-    if message.get("executable"):
-        print(message["executable"])
-'
-)
+        python3 scripts/cargo_executables.py --expect "${#crates[@]}"
+) || { echo "test binary build failed" >&2; exit 1; }
+mapfile -t binaries <<<"$bins"
 if [[ ${#binaries[@]} -ne ${#crates[@]} ]]; then
     echo "expected ${#crates[@]} test binaries, built ${#binaries[@]}" >&2
     exit 1

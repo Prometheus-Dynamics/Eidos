@@ -82,7 +82,8 @@ pub(super) fn encodes_bgra_as_rgb_and_skips_stride_padding() {
     .stride_padding(3)
     .build()
     .expect("frame");
-    frame.planes_mut().pop().expect("plane").data()[..8].copy_from_slice(&[3, 2, 1, 9, 6, 5, 4, 9]);
+    frame.write().expect("write").plane(0).expect("plane").data[..8]
+        .copy_from_slice(&[3, 2, 1, 9, 6, 5, 4, 9]);
 
     let encoded = encode_pnm(&frame, PnmEncoding::Binary).expect("encode");
     assert_eq!(encoded, b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06");

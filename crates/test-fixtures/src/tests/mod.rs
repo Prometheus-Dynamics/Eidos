@@ -1,4 +1,6 @@
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{FourCc, FrameMutability, MaskFrame};
 use eidos_frame::{
     BayerPattern, BayerSampleColor, FrameFormatClass, FrameRoi, LumaPolicy, bayer_source,
@@ -540,10 +542,9 @@ fn builder_can_make_compressed_negative_fixture() {
     .expect("compressed frame");
 
     assert_eq!(frame.descriptor().fourcc, FourCc::MJPG);
-    assert_eq!(
-        frame.residency(),
-        eidos_core::FrameResidency::CompressedPacket
-    );
+    assert!(frame.format().code.is_compressed());
+    assert!(!frame.can_read_planes());
+    assert_eq!(frame.residency(), eidos_core::FrameResidency::Host);
 }
 
 #[test]
@@ -556,9 +557,10 @@ fn builder_can_make_gpu_only_negative_fixture() {
     .build_gpu_only()
     .expect("gpu-only frame");
 
-    assert_eq!(frame.residency(), eidos_core::FrameResidency::GpuTexture);
+    assert_eq!(frame.residency(), eidos_core::FrameResidency::Gpu);
     assert_eq!(frame.mutability(), FrameMutability::ReadOnly);
-    assert_eq!(frame.external_backing_kind(), Some("fixture_gpu_only"));
+    assert!(!frame.can_read_planes());
+    assert!(frame.memory().cpu_ptr().is_none());
 }
 
 #[test]

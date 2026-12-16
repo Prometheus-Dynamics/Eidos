@@ -25,7 +25,7 @@ pub(crate) struct ValidatedNearestClampSource<'a> {
 
 impl<'a> ValidatedNearestClampSource<'a> {
     pub(crate) fn new<const BPP: usize>(
-        src: &'a eidos_core::FrameLease,
+        plane: &'a eidos_core::PlaneView<'_>,
         width: usize,
         height: usize,
     ) -> EidosResult<Self> {
@@ -44,10 +44,6 @@ impl<'a> ValidatedNearestClampSource<'a> {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp source pixel byte offset overflowed",
             })?;
-        let planes = src.planes();
-        let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "warp source row is outside frame data",
-        })?;
         let stride = plane.stride();
         let data = plane.data();
         let last_row_start =
@@ -658,6 +654,7 @@ mod tests {
     use super::{
         ValidatedNearestClampSource, nearest_clamp_coordinate_interval, round_clamp_coordinate,
     };
+    use eidos_core::FrameLeaseCompat as _;
     use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
     #[test]
@@ -669,8 +666,8 @@ mod tests {
         .build()
         .expect("frame");
 
-        assert!(ValidatedNearestClampSource::new::<1>(&frame, 0, 1).is_err());
-        assert!(ValidatedNearestClampSource::new::<1>(&frame, 1, 0).is_err());
+        assert!(ValidatedNearestClampSource::new::<1>(&frame.planes()[0], 0, 1).is_err());
+        assert!(ValidatedNearestClampSource::new::<1>(&frame.planes()[0], 1, 0).is_err());
     }
 
     #[test]
@@ -777,93 +774,127 @@ mod tests {
 
     #[test]
     fn dense_row_matches_point_sampler_for_every_bpp_and_edge_value() {
-        use crate::PointF;
-        use eidos_test_fixtures::{FixtureFormat, FixturePattern};
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                use crate::PointF;
+                use eidos_test_fixtures::{FixtureFormat, FixturePattern};
 
-        let mut values = vec![-f32::MAX, -1e30, -1.5, -0.5, -0.49999997, -0.0, 0.0, 0.25];
-        for index in [0.0f32, 1.0, 5.0, 17.0, 18.0, 19.0] {
-            for delta in [-0.5f32, 0.5] {
-                let boundary = index + delta;
-                if boundary >= 0.0 {
-                    values.push(f32::from_bits(boundary.to_bits().saturating_sub(1)));
-                    values.push(boundary);
-                    values.push(f32::from_bits(boundary.to_bits() + 1));
+                let mut values = vec![-f32::MAX, -1e30, -1.5, -0.5, -0.49999997, -0.0, 0.0, 0.25];
+                for index in [0.0f32, 1.0, 5.0, 17.0, 18.0, 19.0] {
+                    for delta in [-0.5f32, 0.5] {
+                        let boundary = index + delta;
+                        if boundary >= 0.0 {
+                            values.push(f32::from_bits(boundary.to_bits().saturating_sub(1)));
+                            values.push(boundary);
+                            values.push(f32::from_bits(boundary.to_bits() + 1));
+                        }
+                    }
+                    values.push(index);
                 }
-            }
-            values.push(index);
-        }
-        values.extend([19.49999, 19.5, 20.0, 1e30, f32::MAX]);
+                values.extend([19.49999, 19.5, 20.0, 1e30, f32::MAX]);
 
-        for (format, bpp) in [
-            (FixtureFormat::Grey, 1usize),
-            (FixtureFormat::Rgb3, 3),
-            (FixtureFormat::Rgba, 4),
-        ] {
-            let (width, height) = (20usize, 7usize);
-            let frame = FrameFixture::new(FixtureSize {
-                width: width as u32,
-                height: height as u32,
-            })
-            .format(format)
-            .stride_padding(3)
-            .pattern(FixturePattern::DeterministicNoise {
-                seed: 0x0DE5_E000,
-                low: 0,
-                high: 255,
-            })
-            .build()
-            .expect("frame");
-            // 300 points cross the 256-point chunk boundary.
-            let points: Vec<PointF> = (0..300)
-                .map(|index| PointF {
-                    x: values[index % values.len()],
-                    y: values[(index * 7 + 3) % values.len()],
-                })
-                .collect();
-            macro_rules! check {
-                ($bpp:literal) => {{
-                    let source = ValidatedNearestClampSource::new::<$bpp>(&frame, width, height)
-                        .expect("source");
-                    let mut expected = vec![0u8; points.len() * $bpp];
-                    let mut sampler = source.row_sampler::<$bpp>();
-                    for (point, pixel) in points.iter().zip(expected.chunks_exact_mut($bpp)) {
-                        sampler.write_point(*point, pixel).expect("finite point");
+                for (format, bpp) in [
+                    (FixtureFormat::Grey, 1usize),
+                    (FixtureFormat::Rgb3, 3),
+                    (FixtureFormat::Rgba, 4),
+                ] {
+                    let (width, height) = (20usize, 7usize);
+                    let frame = FrameFixture::new(FixtureSize {
+                        width: width as u32,
+                        height: height as u32,
+                    })
+                    .format(format)
+                    .stride_padding(3)
+                    .pattern(FixturePattern::DeterministicNoise {
+                        seed: 0x0DE5_E000,
+                        low: 0,
+                        high: 255,
+                    })
+                    .build()
+                    .expect("frame");
+                    // 300 points cross the 256-point chunk boundary.
+                    let points: Vec<PointF> = (0..300)
+                        .map(|index| PointF {
+                            x: values[index % values.len()],
+                            y: values[(index * 7 + 3) % values.len()],
+                        })
+                        .collect();
+                    macro_rules! check {
+                        ($bpp:literal) => {{
+                            let planes = frame.planes();
+                            let source =
+                                ValidatedNearestClampSource::new::<$bpp>(&planes[0], width, height)
+                                    .expect("source");
+                            let mut expected = vec![0u8; points.len() * $bpp];
+                            let mut sampler = source.row_sampler::<$bpp>();
+                            for (point, pixel) in points.iter().zip(expected.chunks_exact_mut($bpp))
+                            {
+                                sampler.write_point(*point, pixel).expect("finite point");
+                            }
+                            let mut actual = vec![0u8; points.len() * $bpp];
+                            source
+                                .write_dense_row::<$bpp, PointF>(
+                                    &points,
+                                    |point| *point,
+                                    None,
+                                    &mut actual,
+                                )
+                                .expect("dense row");
+                            assert_eq!(actual, expected, "bpp {}", $bpp);
+                            // The interleaved route, on every backend, at every tail.
+                            let interleaved = ValidatedNearestClampSource {
+                                float_lanes: true,
+                                ..source
+                            };
+                            for count in (0..70).chain([255, 256, 257, 300]) {
+                                let mut actual = vec![0xa5; count * $bpp];
+                                interleaved
+                                    .write_dense_row::<$bpp, PointF>(
+                                        &points[..count],
+                                        |point| *point,
+                                        Some(PointF::interleaved(&points[..count])),
+                                        &mut actual,
+                                    )
+                                    .expect("interleaved row");
+                                assert_eq!(
+                                    actual,
+                                    expected[..count * $bpp],
+                                    "bpp {} count {count}",
+                                    $bpp
+                                );
+                            }
+                        }};
                     }
-                    let mut actual = vec![0u8; points.len() * $bpp];
-                    source
-                        .write_dense_row::<$bpp, PointF>(&points, |point| *point, None, &mut actual)
-                        .expect("dense row");
-                    assert_eq!(actual, expected, "bpp {}", $bpp);
-                    // The interleaved route, on every backend, at every tail.
-                    let interleaved = ValidatedNearestClampSource {
-                        float_lanes: true,
-                        ..source
-                    };
-                    for count in (0..70).chain([255, 256, 257, 300]) {
-                        let mut actual = vec![0xa5; count * $bpp];
-                        interleaved
-                            .write_dense_row::<$bpp, PointF>(
-                                &points[..count],
-                                |point| *point,
-                                Some(PointF::interleaved(&points[..count])),
-                                &mut actual,
-                            )
-                            .expect("interleaved row");
-                        assert_eq!(
-                            actual,
-                            expected[..count * $bpp],
-                            "bpp {} count {count}",
-                            $bpp
-                        );
+                    match bpp {
+                        1 => check!(1),
+                        3 => check!(3),
+                        _ => check!(4),
                     }
-                }};
-            }
-            match bpp {
-                1 => check!(1),
-                3 => check!(3),
-                _ => check!(4),
-            }
-        }
+                }
+            },
+        );
     }
 
     #[test]
@@ -875,9 +906,10 @@ mod tests {
         })
         .build()
         .expect("frame");
+        let planes = frame.planes();
         let source = ValidatedNearestClampSource {
             float_lanes: true,
-            ..ValidatedNearestClampSource::new::<1>(&frame, 9, 5).expect("source")
+            ..ValidatedNearestClampSource::new::<1>(&planes[0], 9, 5).expect("source")
         };
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             for at in [0usize, 5, 255, 256, 290, 299] {
@@ -917,11 +949,37 @@ mod tests {
 
     #[test]
     fn generated_lane_rows_match_the_point_sampler_for_every_bpp_and_tail() {
-        for padding in [0, 3] {
-            generated_rows_match::<1>(eidos_test_fixtures::FixtureFormat::Grey, padding);
-            generated_rows_match::<3>(eidos_test_fixtures::FixtureFormat::Rgb3, padding);
-            generated_rows_match::<4>(eidos_test_fixtures::FixtureFormat::Rgba, padding);
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_general_nearest",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for padding in [0, 3] {
+                    generated_rows_match::<1>(eidos_test_fixtures::FixtureFormat::Grey, padding);
+                    generated_rows_match::<3>(eidos_test_fixtures::FixtureFormat::Rgb3, padding);
+                    generated_rows_match::<4>(eidos_test_fixtures::FixtureFormat::Rgba, padding);
+                }
+            },
+        );
     }
 
     fn generated_rows_match<const BPP: usize>(
@@ -949,9 +1007,10 @@ mod tests {
         .expect("frame");
         // Every backend runs the perspective lanes here, including the one
         // that keeps them off in production.
+        let planes = frame.planes();
         let source = ValidatedNearestClampSource {
             float_lanes: true,
-            ..ValidatedNearestClampSource::new::<BPP>(&frame, width, height).expect("source")
+            ..ValidatedNearestClampSource::new::<BPP>(&planes[0], width, height).expect("source")
         };
         let counts = || (0..70).chain([255, 256, 257, 600]);
         // Steps that land on exact half units, reversed steps, rows starting

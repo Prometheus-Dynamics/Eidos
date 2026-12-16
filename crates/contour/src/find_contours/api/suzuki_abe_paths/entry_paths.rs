@@ -40,6 +40,14 @@ impl ContourFinder {
             let row_base = y * width;
             let mut x = 0usize;
             while x < width {
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, width) {
+                    x = next;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_zero(row, x, width) {
+                    x = next;
+                }
                 while x < width && row[x] == 0 {
                     x += 1;
                 }
@@ -56,6 +64,14 @@ impl ContourFinder {
                         self.push_contour(contour);
                         self.hierarchy.push(ContourHierarchyEntry::default());
                     }
+                }
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_nonzero(row, x, width) {
+                    x = next;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_nonzero(row, x, width) {
+                    x = next;
                 }
                 while x < width && row[x] != 0 {
                     x += 1;
@@ -273,34 +289,28 @@ impl ContourFinder {
                         continue;
                     }
 
-                    let contour = if self.config.approximation
-                        == ContourApproximationMode::ChainApproxSimple
-                    {
-                        trace_suzuki_abe_border::<true>(
-                            &mut self.suzuki_labels,
-                            &mut self.point_buffers,
-                            self.config.roi_offset,
-                            width,
-                            height,
-                            x as isize,
-                            y as isize,
-                            neighbor_x,
-                            neighbor_y,
-                            nbd,
-                        )
+                    macro_rules! trace_border {
+                        ($simple:literal) => {
+                            trace_suzuki_abe_border::<$simple>(
+                                &mut self.suzuki_labels,
+                                &mut self.point_buffers,
+                                self.config.roi_offset,
+                                width,
+                                height,
+                                x as isize,
+                                y as isize,
+                                neighbor_x,
+                                neighbor_y,
+                                nbd,
+                            )
+                        };
+                    }
+                    let simple =
+                        self.config.approximation == ContourApproximationMode::ChainApproxSimple;
+                    let contour = if simple {
+                        trace_border!(true)
                     } else {
-                        trace_suzuki_abe_border::<false>(
-                            &mut self.suzuki_labels,
-                            &mut self.point_buffers,
-                            self.config.roi_offset,
-                            width,
-                            height,
-                            x as isize,
-                            y as isize,
-                            neighbor_x,
-                            neighbor_y,
-                            nbd,
-                        )
+                        trace_border!(false)
                     };
                     self.record_suzuki_border_trace(contour.points.len());
 

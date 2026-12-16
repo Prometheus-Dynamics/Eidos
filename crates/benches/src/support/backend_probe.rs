@@ -13,8 +13,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use eidos_core::CvBackendKind;
 use eidos_frame::backend_tally::{TallySummary, tally_summary};
 
-use super::backend_kind_label;
-
 /// Header of the sidecar CSV written by [`backend_probe_csv`].
 pub const BACKEND_PROBE_CSV_HEADER: &str =
     "category,operation,input_format,output_format,eidos_backend,noted_output_pixels";
@@ -62,7 +60,7 @@ pub fn backend_probe_csv() -> String {
         let backend = if row.summary.pixels == 0 {
             BACKEND_PROBE_UNREPORTED
         } else {
-            backend_kind_label(row.summary.backend)
+            row.summary.backend.label()
         };
         let [category, operation, input_format, output_format] = row.cell;
         let _ = writeln!(

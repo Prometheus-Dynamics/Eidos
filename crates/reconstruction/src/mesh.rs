@@ -11,9 +11,11 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use crate::blocks::{PAD, PAD_AREA, Pad, STEPS, Synced, gradient, owner_slot, pad_index, plan};
+use crate::blocks::{
+    PAD, PAD_AREA, Pad, STEPS, Synced, block_has_crossing, gradient, owner_slot, pad_index, plan,
+};
 use crate::mc_table::{EDGE_AXIS, EDGE_CORNERS, TABLE};
-use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume};
+use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_grey};
 
 /// An indexed triangle mesh in the volume's reference frame. Triangles
 /// wind counter-clockwise seen from outside (the side the camera saw),
@@ -86,6 +88,63 @@ impl Default for ExtractionConfig {
     }
 }
 
+/// The voxels an extraction reads ([`MeshExtractor::reads`]), both lists
+/// ascending by block.
+#[derive(Clone, Debug, Default)]
+pub struct MeshReads {
+    /// Blocks read whole: the ones the extraction rebuilds.
+    pub blocks: Vec<u32>,
+    /// The other blocks it reads a seam of: the block, and its reach (bit
+    /// `s` set where a rebuilt block reaches it through that block's
+    /// neighbour slot `s`); [`MeshReads::seam_voxels`] lists the voxels.
+    pub seams: Vec<[u32; 2]>,
+    reach: Vec<u32>,
+}
+
+impl MeshReads {
+    /// The rows of a seam block's voxels a reach reads: per row `y + 8 z`,
+    /// bit `x` set where voxel `x + 8 y + 64 z` is read.
+    pub fn seam_rows(reach: u32) -> [u8; 64] {
+        // Along an axis, the local coordinates a block at offset -1, 0 or 1
+        // from the reader is read at (one layer below a block, two above).
+        const LAYERS: [u8; 3] = [0x80, 0xFF, 0x03];
+        let mut rows = [0u8; 64];
+        let mut bits = reach;
+        while bits != 0 {
+            let slot = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let (x, y, z) = (LAYERS[slot % 3], LAYERS[slot / 3 % 3], LAYERS[slot / 9]);
+            for (r, row) in rows.iter_mut().enumerate() {
+                if (y >> (r & 7)) & 1 == 1 && (z >> (r >> 3)) & 1 == 1 {
+                    *row |= x;
+                }
+            }
+        }
+        rows
+    }
+
+    /// The voxels (`x + 8 y + 64 z`, ascending) a reach reads, into `out`.
+    pub fn seam_voxels(reach: u32, out: &mut Vec<u16>) {
+        out.clear();
+        for (r, &row) in Self::seam_rows(reach).iter().enumerate() {
+            let mut xs = row;
+            while xs != 0 {
+                let x = xs.trailing_zeros() as usize;
+                xs &= xs - 1;
+                out.push((x + 8 * r) as u16);
+            }
+        }
+    }
+
+    /// How many voxels a reach reads.
+    pub fn seam_len(reach: u32) -> usize {
+        Self::seam_rows(reach)
+            .iter()
+            .map(|r| r.count_ones() as usize)
+            .sum()
+    }
+}
+
 /// Edge slots per block: three axes of the block's 512 lower voxels.
 const EDGE_SLOTS: usize = 3 * BLOCK_VOXELS;
 const SLOT_WORDS: usize = EDGE_SLOTS / 64;
@@ -127,10 +186,14 @@ impl BlockMesh {
 #[derive(Clone, Debug, Default)]
 pub struct MeshExtractor {
     synced: Option<Synced>,
+    /// The extraction in progress: its settings and the next listed block.
+    now: Option<Synced>,
+    cursor: usize,
     blocks: Vec<BlockMesh>,
     marks: Vec<bool>,
     list: Vec<u32>,
     bases: Vec<u32>,
+    tri_bases: Vec<usize>,
     pad: Pad,
     rebuilt: usize,
 }
@@ -143,6 +206,27 @@ impl MeshExtractor {
     /// Blocks rebuilt by the last call (every block after a full extraction).
     pub fn rebuilt_blocks(&self) -> usize {
         self.rebuilt
+    }
+
+    /// Heap bytes the extractor keeps between extractions (capacity): the
+    /// cached block meshes and the working lists.
+    pub fn memory_bytes(&self) -> usize {
+        let blocks: usize = self
+            .blocks
+            .iter()
+            .map(|b| {
+                b.positions.capacity() * 12
+                    + b.normals.capacity() * 12
+                    + b.grey.capacity()
+                    + b.triangles.capacity() * 6
+            })
+            .sum();
+        self.blocks.capacity() * core::mem::size_of::<BlockMesh>()
+            + blocks
+            + self.marks.capacity() / 8
+            + self.list.capacity() * 4
+            + self.bases.capacity() * 4
+            + self.tri_bases.capacity() * core::mem::size_of::<usize>()
     }
 
     /// Replaces `mesh` with the zero level set of `volume`.
@@ -160,12 +244,68 @@ impl MeshExtractor {
         config: &ExtractionConfig,
         mesh: &mut TriangleMesh,
     ) {
-        let now = Synced {
+        self.begin(volume, config);
+        while !self.advance(volume, usize::MAX) {}
+        self.finish(volume, mesh);
+    }
+
+    /// The voxels the next extraction of `volume` reads (with the volume
+    /// unchanged until it [`begin`](Self::begin)s), for a volume whose
+    /// voxels are kept elsewhere: the blocks it rebuilds whole, and the
+    /// voxels of their other neighbours their padded neighbourhoods reach
+    /// (one layer below a block, two above).
+    pub fn reads(&mut self, volume: &TsdfVolume, config: &ExtractionConfig, reads: &mut MeshReads) {
+        let now = self.synced_for(volume, config);
+        let all = plan(
+            volume,
+            self.synced,
+            now,
+            self.blocks.len(),
+            &mut self.marks,
+            &mut self.list,
+        );
+        reads.blocks.clear();
+        reads.seams.clear();
+        reads.blocks.extend_from_slice(&self.list);
+        if all {
+            return;
+        }
+        // Per neighbour outside the rebuilt blocks, bit `s` set where a
+        // rebuilt block reaches it through its neighbour slot `s`.
+        let n = volume.block_count();
+        reads.reach.clear();
+        reads.reach.resize(n, 0);
+        for &block in &self.list {
+            for (slot, &neighbour) in volume.neighbours[block as usize].iter().enumerate() {
+                if neighbour != NO_BLOCK && !self.marks[neighbour as usize] {
+                    reads.reach[neighbour as usize] |= 1 << slot;
+                }
+            }
+        }
+        for (block, &reach) in reads.reach.iter().enumerate() {
+            if reach != 0 {
+                reads.seams.push([block as u32, reach]);
+            }
+        }
+    }
+
+    fn synced_for(&self, volume: &TsdfVolume, config: &ExtractionConfig) -> Synced {
+        Synced {
             uid: volume.uid(),
             pass: volume.pass,
             min_weight: config.min_weight.max(f32::MIN_POSITIVE),
             has_grey: volume.config().store_grey,
-        };
+        }
+    }
+
+    /// Starts an extraction of `volume` to be run in steps: [`advance`] the
+    /// blocks to rebuild, then [`finish`] to assemble the mesh. The volume
+    /// must not change until `finish`.
+    ///
+    /// [`advance`]: Self::advance
+    /// [`finish`]: Self::finish
+    pub fn begin(&mut self, volume: &TsdfVolume, config: &ExtractionConfig) {
+        let now = self.synced_for(volume, config);
         plan(
             volume,
             self.synced,
@@ -177,36 +317,257 @@ impl MeshExtractor {
         self.blocks
             .resize_with(volume.block_count(), BlockMesh::default);
         self.rebuilt = self.list.len();
-        let list = core::mem::take(&mut self.list);
+        self.now = Some(now);
+        self.cursor = 0;
+    }
+
+    /// Rebuilds up to `units` of the blocks [`begin`](Self::begin) listed.
+    /// Returns whether all of them are rebuilt.
+    pub fn advance(&mut self, volume: &TsdfVolume, units: usize) -> bool {
+        let Some(now) = self.now else {
+            return true;
+        };
         let voxel = volume.voxel_size();
         let coords = volume.block_coords();
-        for &block in &list {
-            let block = block as usize;
-            self.pad.gather(volume, block, now.min_weight, now.has_grey);
-            let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
-            build_mesh_block(
-                &self.pad,
-                &mut self.blocks[block],
-                origin,
-                voxel,
-                now.has_grey,
+        let end = self.cursor.saturating_add(units).min(self.list.len());
+        #[cfg(feature = "rayon")]
+        let ran_par = if self.cursor == 0
+            && end == self.list.len()
+            && end >= 16
+            && rayon::current_num_threads() > 1
+        {
+            use rayon::prelude::*;
+            let marks = &self.marks;
+            let rebuild_all =
+                self.list.len() == self.blocks.len() || marks.len() < self.blocks.len();
+            let num_threads = rayon::current_num_threads();
+            let chunk = (self.blocks.len() / (num_threads * 4)).clamp(16, 256);
+            self.blocks.par_chunks_mut(chunk).enumerate().for_each_init(
+                Pad::default,
+                |pad, (chunk_idx, block_slice)| {
+                    let base = chunk_idx * chunk;
+                    for (off, bm) in block_slice.iter_mut().enumerate() {
+                        let block = base + off;
+                        if !rebuild_all && !marks[block] {
+                            continue;
+                        }
+                        if !block_has_crossing(volume, block, now.min_weight) {
+                            bm.mask = [0; SLOT_WORDS];
+                            bm.rank = [0; SLOT_WORDS];
+                            bm.positions.clear();
+                            bm.normals.clear();
+                            bm.grey.clear();
+                            bm.triangles.clear();
+                            continue;
+                        }
+                        pad.gather(volume, block, now.min_weight, now.has_grey);
+                        let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
+                        build_mesh_block(pad, bm, origin, voxel, now.has_grey);
+                    }
+                },
             );
+            true
+        } else {
+            false
+        };
+        #[cfg(not(feature = "rayon"))]
+        let ran_par = false;
+        if !ran_par {
+            for &block in &self.list[self.cursor..end] {
+                let block = block as usize;
+                if !block_has_crossing(volume, block, now.min_weight) {
+                    let b = &mut self.blocks[block];
+                    b.mask = [0; SLOT_WORDS];
+                    b.rank = [0; SLOT_WORDS];
+                    b.positions.clear();
+                    b.normals.clear();
+                    b.grey.clear();
+                    b.triangles.clear();
+                    continue;
+                }
+                self.pad.gather(volume, block, now.min_weight, now.has_grey);
+                let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
+                build_mesh_block(
+                    &self.pad,
+                    &mut self.blocks[block],
+                    origin,
+                    voxel,
+                    now.has_grey,
+                );
+            }
         }
-        self.list = list;
+        self.cursor = end;
+        end == self.list.len()
+    }
+
+    /// Writes the mesh of the rebuilt volume into `mesh` (after the steps of
+    /// [`begin`](Self::begin) and [`advance`](Self::advance) are all done).
+    pub fn finish(&mut self, volume: &TsdfVolume, mesh: &mut TriangleMesh) {
+        let Some(now) = self.now.take() else {
+            mesh.clear();
+            return;
+        };
         self.synced = Some(now);
         self.assemble(volume, mesh, now.has_grey);
     }
 
     /// Writes the flat mesh from the block caches.
     fn assemble(&mut self, volume: &TsdfVolume, mesh: &mut TriangleMesh, has_grey: bool) {
-        mesh.clear();
         self.bases.clear();
+        self.bases.reserve(self.blocks.len());
+        self.tri_bases.clear();
+        self.tri_bases.reserve(self.blocks.len());
         let mut total = 0u32;
+        let mut total_tris = 0usize;
         for block in &self.blocks {
             self.bases.push(total);
+            self.tri_bases.push(total_tris);
             total += block.positions.len() as u32;
+            total_tris += block.triangles.len();
         }
+        let total_verts = total as usize;
+        if total_verts == 0 && total_tris == 0 {
+            mesh.clear();
+            return;
+        }
+        #[cfg(feature = "rayon")]
+        if total_tris >= 8192 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            const MAX_CHUNKS: usize = 32;
+            let n_blocks = self.blocks.len();
+            let n_chunks = (rayon::current_num_threads() * 4)
+                .clamp(2, MAX_CHUNKS)
+                .min(n_blocks);
+            let step = n_blocks.div_ceil(n_chunks);
+            let mut ranges = [(0usize, 0usize); MAX_CHUNKS];
+            let mut count = 0usize;
+            let mut b0 = 0usize;
+            while b0 < n_blocks && count < MAX_CHUNKS {
+                let b1 = if count + 1 == MAX_CHUNKS {
+                    n_blocks
+                } else {
+                    (b0 + step).min(n_blocks)
+                };
+                ranges[count] = (b0, b1);
+                count += 1;
+                b0 = b1;
+            }
+            // Resize without clearing first so warm buffers skip serial zero-filling
+            // of already-initialized elements that parallel workers immediately overwrite.
+            mesh.positions.resize(total_verts, [0.0; 3]);
+            mesh.normals.resize(total_verts, [0.0; 3]);
+            if has_grey {
+                mesh.grey.resize(total_verts, 0);
+            } else {
+                mesh.grey.clear();
+            }
+            mesh.triangles.resize(total_tris, [0; 3]);
+
+            // Split output slices into disjoint per-chunk views on the stack
+            // (zero heap allocation, zero unsafe).
+            let mut pos_chunks: [&mut [[f32; 3]]; MAX_CHUNKS] = Default::default();
+            let mut norm_chunks: [&mut [[f32; 3]]; MAX_CHUNKS] = Default::default();
+            let mut grey_chunks: [&mut [u8]; MAX_CHUNKS] = Default::default();
+            let mut tri_chunks: [&mut [[u32; 3]]; MAX_CHUNKS] = Default::default();
+            let mut pos_rem = mesh.positions.as_mut_slice();
+            let mut norm_rem = mesh.normals.as_mut_slice();
+            let mut grey_rem = mesh.grey.as_mut_slice();
+            let mut tri_rem = mesh.triangles.as_mut_slice();
+            for i in 0..count {
+                let (s, e) = ranges[i];
+                let v_end = if e < n_blocks {
+                    self.bases[e] as usize
+                } else {
+                    total_verts
+                };
+                let v_len = v_end - self.bases[s] as usize;
+                let t_end = if e < n_blocks {
+                    self.tri_bases[e]
+                } else {
+                    total_tris
+                };
+                let t_len = t_end - self.tri_bases[s];
+                let (p_head, p_tail) = pos_rem.split_at_mut(v_len);
+                pos_chunks[i] = p_head;
+                pos_rem = p_tail;
+                let (n_head, n_tail) = norm_rem.split_at_mut(v_len);
+                norm_chunks[i] = n_head;
+                norm_rem = n_tail;
+                if has_grey {
+                    let (g_head, g_tail) = grey_rem.split_at_mut(v_len);
+                    grey_chunks[i] = g_head;
+                    grey_rem = g_tail;
+                }
+                let (t_head, t_tail) = tri_rem.split_at_mut(t_len);
+                tri_chunks[i] = t_head;
+                tri_rem = t_tail;
+            }
+            let blocks = &self.blocks;
+            let bases = &self.bases;
+            let neighbours_all = &volume.neighbours;
+            let chunk_ranges = &ranges[..count];
+            pos_chunks[..count]
+                .par_iter_mut()
+                .zip(norm_chunks[..count].par_iter_mut())
+                .zip(grey_chunks[..count].par_iter_mut())
+                .zip(tri_chunks[..count].par_iter_mut())
+                .enumerate()
+                .for_each(|(ci, (((p_dst, n_dst), g_dst), t_dst))| {
+                    let (s, e) = chunk_ranges[ci];
+                    let mut v_off = 0usize;
+                    let mut t_off = 0usize;
+                    for index in s..e {
+                        let block = &blocks[index];
+                        let nv = block.positions.len();
+                        if nv > 0 {
+                            p_dst[v_off..v_off + nv].copy_from_slice(&block.positions);
+                            n_dst[v_off..v_off + nv].copy_from_slice(&block.normals);
+                            if has_grey {
+                                g_dst[v_off..v_off + nv].copy_from_slice(&block.grey);
+                            }
+                            v_off += nv;
+                        }
+                        if block.triangles.is_empty() {
+                            continue;
+                        }
+                        let neighbours = &neighbours_all[index];
+                        let mut owners = [index; 8];
+                        for (code, owner) in owners.iter_mut().enumerate() {
+                            let n = neighbours[owner_slot(code)];
+                            if n != NO_BLOCK {
+                                *owner = n as usize;
+                            }
+                        }
+                        let owner_bases = owners.map(|o| bases[o]);
+                        for corners in &block.triangles {
+                            let mut ids = [0u32; 3];
+                            for (id, &corner) in ids.iter_mut().zip(corners) {
+                                let code = usize::from(corner >> SLOT_BITS);
+                                let slot = usize::from(corner & SLOT_MASK);
+                                *id = owner_bases[code] + blocks[owners[code]].vertex(slot);
+                            }
+                            t_dst[t_off] = ids;
+                            t_off += 1;
+                        }
+                    }
+                });
+            return;
+        }
+        mesh.clear();
+        mesh.positions
+            .reserve(total_verts.saturating_sub(mesh.positions.capacity()));
+        mesh.normals
+            .reserve(total_verts.saturating_sub(mesh.normals.capacity()));
+        if has_grey {
+            mesh.grey
+                .reserve(total_verts.saturating_sub(mesh.grey.capacity()));
+        }
+        mesh.triangles
+            .reserve(total_tris.saturating_sub(mesh.triangles.capacity()));
         for block in &self.blocks {
+            if block.positions.is_empty() {
+                continue;
+            }
             mesh.positions.extend_from_slice(&block.positions);
             mesh.normals.extend_from_slice(&block.normals);
             if has_grey {
@@ -214,6 +575,9 @@ impl MeshExtractor {
             }
         }
         for (index, block) in self.blocks.iter().enumerate() {
+            if block.triangles.is_empty() {
+                continue;
+            }
             let neighbours = &volume.neighbours[index];
             // The block owning each offset-bits code (only blocks that
             // exist are ever named).
@@ -323,7 +687,7 @@ fn build_mesh_block(
             block.positions.push(position);
             block.normals.push(normal);
             if has_grey {
-                let (ia, ib) = (pad.grey[p0], pad.grey[p1]);
+                let (ia, ib) = (decode_grey(pad.grey_raw[p0]), decode_grey(pad.grey_raw[p1]));
                 let g = ia + (ib - ia) * t;
                 block.grey.push(g.round().clamp(0.0, 255.0) as u8);
             }
@@ -431,7 +795,8 @@ impl CloudExtractor {
             min_weight: config.min_weight.max(f32::MIN_POSITIVE),
             has_grey: volume.config().store_grey,
         };
-        plan(
+        #[allow(unused_variables)]
+        let rebuild_all_plan = plan(
             volume,
             self.synced,
             now,
@@ -445,18 +810,64 @@ impl CloudExtractor {
         let list = core::mem::take(&mut self.list);
         let voxel = volume.voxel_size();
         let coords = volume.block_coords();
-        for &block in &list {
-            let block = block as usize;
-            self.pad.gather(volume, block, now.min_weight, now.has_grey);
-            let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
-            let out = &mut self.blocks[block];
-            out.clear();
-            build_cloud_block(&self.pad, out, origin, voxel, now.has_grey);
+        #[cfg(feature = "rayon")]
+        let ran_par = if list.len() >= 16 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            let marks = &self.marks;
+            let rebuild_all = rebuild_all_plan || marks.len() < self.blocks.len();
+            let num_threads = rayon::current_num_threads();
+            let chunk = (self.blocks.len() / (num_threads * 4)).clamp(16, 256);
+            self.blocks.par_chunks_mut(chunk).enumerate().for_each_init(
+                Pad::default,
+                |pad, (chunk_idx, block_slice)| {
+                    let base = chunk_idx * chunk;
+                    for (off, out) in block_slice.iter_mut().enumerate() {
+                        let block = base + off;
+                        if !rebuild_all && !marks[block] {
+                            continue;
+                        }
+                        out.clear();
+                        pad.gather(volume, block, now.min_weight, now.has_grey);
+                        let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
+                        build_cloud_block(pad, out, origin, voxel, now.has_grey);
+                    }
+                },
+            );
+            true
+        } else {
+            false
+        };
+        #[cfg(not(feature = "rayon"))]
+        let ran_par = false;
+        if !ran_par {
+            for &block in &list {
+                let block = block as usize;
+                let out = &mut self.blocks[block];
+                out.clear();
+                self.pad.gather(volume, block, now.min_weight, now.has_grey);
+                let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
+                build_cloud_block(&self.pad, out, origin, voxel, now.has_grey);
+            }
         }
         self.list = list;
         self.synced = Some(now);
         cloud.clear();
+        let total_pts: usize = self.blocks.iter().map(|b| b.positions.len()).sum();
+        cloud
+            .positions
+            .reserve(total_pts.saturating_sub(cloud.positions.capacity()));
+        cloud
+            .normals
+            .reserve(total_pts.saturating_sub(cloud.normals.capacity()));
+        if now.has_grey {
+            cloud
+                .grey
+                .reserve(total_pts.saturating_sub(cloud.grey.capacity()));
+        }
         for block in &self.blocks {
+            if block.positions.is_empty() {
+                continue;
+            }
             cloud.positions.extend_from_slice(&block.positions);
             cloud.normals.extend_from_slice(&block.normals);
             if now.has_grey {
@@ -573,7 +984,8 @@ fn cloud_point(
     ]);
     out.normals.push(normal);
     if has_grey {
-        out.grey.push(pad.grey[p].round().clamp(0.0, 255.0) as u8);
+        out.grey
+            .push(decode_grey(pad.grey_raw[p]).round().clamp(0.0, 255.0) as u8);
     }
 }
 

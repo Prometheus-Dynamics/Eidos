@@ -90,9 +90,9 @@ impl FastGuidedFilter {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         if self.config.epsilon < 0.0 || !self.config.epsilon.is_finite() {
             self.metrics.finish(timer);
@@ -130,7 +130,7 @@ impl FastGuidedFilter {
         self.metrics.select_path(kernel.path_kind);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
@@ -149,7 +149,7 @@ impl FastGuidedFilter {
             || {
                 fast_guided_rows(
                     self.config,
-                    src_rows,
+                    &src_rows,
                     args.dst.as_frame_mut(),
                     &mut self.integral,
                     &mut self.squared_integral,
@@ -196,7 +196,7 @@ eidos_core::impl_cv_instrumented_op!(FastGuidedFilter, CvOperationId::FilterFast
 #[allow(clippy::too_many_arguments)]
 fn fast_guided_rows(
     config: FastGuidedFilterConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     integral: &mut Vec<u32>,
     squared_integral: &mut Vec<u64>,
@@ -305,7 +305,7 @@ type ExpandedRows = eidos_frame::worker_scratch::WorkerScratchPool<(Vec<f32>, Ve
 #[allow(clippy::too_many_arguments)]
 fn fast_guided_rows_subsampled(
     config: FastGuidedFilterConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     integral: &mut Vec<u32>,
     squared_integral: &mut Vec<u64>,
@@ -460,7 +460,7 @@ fn output_row_destination(row: &mut [u8], width: usize) -> EidosResult<&mut [u8]
 }
 
 fn downsample_luma_nearest(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     subsampling: usize,
@@ -574,7 +574,7 @@ fn box_mean_coefficients(
 }
 
 fn build_luma_integrals(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     integral: &mut [u32],

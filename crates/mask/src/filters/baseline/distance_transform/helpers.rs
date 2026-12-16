@@ -6,6 +6,14 @@ pub(crate) fn horizontal_binary_squared_distance_row_capped_u8(
     out: &mut [u8],
     cap: u8,
 ) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(background) = crate::filters::neon::squared_distance_row(src, width, out, cap) {
+        return background;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(background) = crate::filters::rvv::squared_distance_row(src, width, out, cap) {
+        return background;
+    }
     let src = &src[..width];
     if src.iter().all(|&pixel| pixel != 0) {
         out[..width].fill(cap);
@@ -104,7 +112,7 @@ pub(crate) fn capped_distance_increment(distance: u32) -> u32 {
 }
 
 pub(crate) fn fill_constant_distance_output_if_trivial(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
 ) -> EidosResult<bool> {
@@ -126,7 +134,7 @@ pub(crate) fn fill_constant_distance_output_if_trivial(
 }
 
 pub(crate) fn fill_constant_l2_seed_output_if_trivial(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     min_seed_distance: u8,
@@ -153,7 +161,7 @@ pub(crate) fn fill_constant_l2_seed_output_if_trivial(
 }
 
 fn constant_mask_occupancy(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     error_reason: &'static str,
 ) -> EidosResult<Option<(bool, bool)>> {
@@ -186,7 +194,7 @@ fn constant_mask_occupancy(
 }
 
 pub(crate) fn initialize_distance_buffer(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     distances: &mut [u32],
@@ -207,16 +215,21 @@ pub(crate) fn initialize_distance_buffer(
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn initialize_distance_buffer_u8(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     distances: &mut [u8],
 ) -> EidosResult<()> {
     for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "distance transform source row is outside mask data",
-        })?;
+        let row = rows
+            .row(y)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "distance transform source row is outside mask data",
+            })?;
         let dst = &mut distances[y * width..(y + 1) * width];
         for (dst, &src) in dst.iter_mut().zip(row.data()[..width].iter()) {
             *dst = if src == 0 { 0 } else { 255 };

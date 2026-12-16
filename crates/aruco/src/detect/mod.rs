@@ -6,5 +6,6 @@ pub use corner_refine::*;
 pub use decode_quad::*;
 pub use validate::{
     MarkerRejectReason, MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig,
-    MarkerValidator, RejectedMarker, ValidatedDetections,
+    MarkerValidator, NESTED_MIN_SIDE_RATIO, NESTED_SIDE_RATIO, RejectedMarker, ValidatedDetections,
+    is_nested_read,
 };

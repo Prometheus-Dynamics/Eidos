@@ -15,6 +15,8 @@
 //! documented in `docs/stage-timing.md`.
 
 use core::fmt::Write as _;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use eidos_contour::RunQuadsSubstageNs;
 use eidos_core::stage_timing::{CopyStats, FrameKey, ScratchUse};

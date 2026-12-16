@@ -15,13 +15,16 @@ pub(crate) fn run_box_blur_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    for _ in 0..iterations {
-        op.apply(FrameToFrameArgs {
-            src: &src,
-            dst: &mut dst,
-        })?;
-        checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-    }
+    crate::case::counted(|| -> Result<(), EidosError> {
+        for _ in 0..iterations {
+            op.apply(FrameToFrameArgs {
+                src: (&src).into(),
+                dst: &mut dst,
+            })?;
+            checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+        }
+        Ok(())
+    })?;
     finish_report(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         op.metrics(),
@@ -62,13 +65,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -79,13 +85,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_pixels();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -95,13 +104,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_pixels();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -116,13 +128,16 @@ pub(crate) fn run_filter_catalog_row(
                 normalization: KernelNormalization::None,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -130,13 +145,16 @@ pub(crate) fn run_filter_catalog_row(
         "edge_luma" => {
             let mut op =
                 EdgeLuma::new(EdgeConfig::laplacian()).with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(EdgeArgs {
-                    src: &src,
-                    dst: &mut edge,
-                })?;
-                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(EdgeArgs {
+                        src: (&src).into(),
+                        dst: &mut edge,
+                    })?;
+                    checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -144,26 +162,32 @@ pub(crate) fn run_filter_catalog_row(
         "canny" => {
             let mut op = Canny::new(CannyConfig::new(40.0, 120.0))
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(EdgeArgs {
-                    src: &src,
-                    dst: &mut edge,
-                })?;
-                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(EdgeArgs {
+                        src: (&src).into(),
+                        dst: &mut edge,
+                    })?;
+                    checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.scratch_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "sobel_edges" => {
             let mut op = SobelEdges::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(EdgeArgs {
-                    src: &src,
-                    dst: &mut edge,
-                })?;
-                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(EdgeArgs {
+                        src: (&src).into(),
+                        dst: &mut edge,
+                    })?;
+                    checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -171,13 +195,16 @@ pub(crate) fn run_filter_catalog_row(
         "prewitt_edges" => {
             let mut op =
                 EdgeLuma::new(EdgeConfig::prewitt()).with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(EdgeArgs {
-                    src: &src,
-                    dst: &mut edge,
-                })?;
-                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(EdgeArgs {
+                        src: (&src).into(),
+                        dst: &mut edge,
+                    })?;
+                    checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -185,27 +212,33 @@ pub(crate) fn run_filter_catalog_row(
         "scharr_edges" => {
             let mut op =
                 EdgeLuma::new(EdgeConfig::scharr()).with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(EdgeArgs {
-                    src: &src,
-                    dst: &mut edge,
-                })?;
-                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(EdgeArgs {
+                        src: (&src).into(),
+                        dst: &mut edge,
+                    })?;
+                    checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "compute_gradient" => {
             let mut op = GradientOutput::new(EdgeConfig::sobel());
-            for _ in 0..iterations {
-                op.apply(GradientOutputArgs {
-                    src: &src,
-                    magnitude: &mut edge,
-                    orientation: Some(&mut orientation),
-                })?;
-                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(GradientOutputArgs {
+                        src: (&src).into(),
+                        magnitude: &mut edge,
+                        orientation: Some(&mut orientation),
+                    })?;
+                    checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -222,23 +255,29 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })?;
             let mut op = ConvolveLumaF32::new(plan).with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "contrast_stretch" => {
             let mut op = ContrastStretch::new(ContrastStretchConfig { low: 16, high: 240 });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "tile_percentile_contrast_stretch" => {
@@ -248,10 +287,13 @@ pub(crate) fn run_filter_catalog_row(
                 low_percentile_milli: 20,
                 high_percentile_milli: 980,
             });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -264,10 +306,13 @@ pub(crate) fn run_filter_catalog_row(
                 target_stddev: 48,
                 min_stddev: 4,
             });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "tile_mean_stddev_fixed_point_normalize" => {
@@ -278,10 +323,13 @@ pub(crate) fn run_filter_catalog_row(
                 target_stddev: 48,
                 min_stddev: 4,
             });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "integral_mean_stddev_normalize" => {
@@ -291,10 +339,13 @@ pub(crate) fn run_filter_catalog_row(
                 target_stddev: 48,
                 min_stddev: 4,
             });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -306,13 +357,16 @@ pub(crate) fn run_filter_catalog_row(
                 target_stddev: 48,
                 min_stddev: 4,
             });
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -325,20 +379,26 @@ pub(crate) fn run_filter_catalog_row(
                 min_mean: 8,
                 max_gain_milli: 4000,
             });
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "min_max_normalize" => {
             let mut op = MinMaxNormalize::new();
-            for _ in 0..iterations {
-                let (min, max) = op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(u64::from(min) + u64::from(max));
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    let (min, max) = op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(u64::from(min) + u64::from(max));
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "apply_lut" => {
@@ -347,10 +407,13 @@ pub(crate) fn run_filter_catalog_row(
                 *value = 255u8.saturating_sub(index as u8);
             }
             let mut op = ApplyLut::new(table).with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LutArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LutArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -364,13 +427,16 @@ pub(crate) fn run_filter_catalog_row(
                 spatial_support: BilateralSpatialSupport::Disc,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -383,13 +449,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -401,13 +470,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_pixels();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -418,13 +490,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_pixels();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -435,13 +510,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_pixels();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -452,13 +530,16 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameToFrameArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })?;
-                checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                    })?;
+                    checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -469,27 +550,33 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(EdgeArgs {
-                    src: &src,
-                    dst: &mut edge,
-                })?;
-                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(EdgeArgs {
+                        src: (&src).into(),
+                        dst: &mut edge,
+                    })?;
+                    checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "non_max_suppression" => {
             let mut op = NonMaxSuppression::new(NonMaxSuppressionConfig { threshold: 8 });
-            for _ in 0..iterations {
-                op.apply(EdgeToEdgeArgs {
-                    magnitude: &edge,
-                    orientation: &orientation,
-                    dst: &mut edge_b,
-                })?;
-                checksum = checksum.saturating_add(edge_b.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(EdgeToEdgeArgs {
+                        magnitude: &edge,
+                        orientation: &orientation,
+                        dst: &mut edge_b,
+                    })?;
+                    checksum = checksum.saturating_add(edge_b.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "build_pyramid" => {
@@ -499,20 +586,26 @@ pub(crate) fn run_filter_catalog_row(
             })
             .with_metrics_level(CvMetricsLevel::Summary);
             let mut output = ImagePyramidOutput::default();
-            for _ in 0..iterations {
-                op.apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)?;
-                checksum = checksum.saturating_add(output.levels.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_into(FrameToOwnedPyramidArgs { src: (&src).into() }, &mut output)?;
+                    checksum = checksum.saturating_add(output.levels.len() as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = output.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "gamma_correction" => {
             let mut op = GammaCorrection::new(GammaConfig { gamma: 2.2 })
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -520,20 +613,26 @@ pub(crate) fn run_filter_catalog_row(
         "log_intensity_correction" => {
             let mut op = LogIntensityCorrection::new(LogIntensityConfig { gain: 8.0 })
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "equalize_histogram" => {
             let mut op = EqualizeHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -545,10 +644,13 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -559,10 +661,13 @@ pub(crate) fn run_filter_catalog_row(
                 border: BorderMode::Clamp,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
@@ -573,10 +678,13 @@ pub(crate) fn run_filter_catalog_row(
                 clip_limit: 4,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
@@ -588,10 +696,13 @@ pub(crate) fn run_filter_catalog_row(
                 clip_limit: 4,
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(LumaInPlaceArgs { frame: &mut luma })?;
-                checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(LumaInPlaceArgs { frame: &mut luma })?;
+                    checksum = checksum.saturating_add(luma.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             scratch_high_water_bytes = op.scratch_capacity_bytes();
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());

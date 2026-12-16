@@ -170,8 +170,8 @@ fn absolute_difference_matches_oracle_across_bench_fixture_patterns() {
 
         AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
             .apply(AbsoluteDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })
             .expect("absolute difference");
@@ -255,15 +255,15 @@ fn absolute_difference_tight_native_planes_match_strided_routes_and_metrics() {
 
                 tight_op
                     .apply(AbsoluteDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut tight,
                     })
                     .expect("tight absolute difference");
                 strided_op
                     .apply(AbsoluteDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut strided,
                     })
                     .expect("strided absolute difference");
@@ -307,7 +307,7 @@ fn absolute_difference_tight_native_planes_match_strided_routes_and_metrics() {
                     .planes()
                     .pop()
                     .expect("strided output plane");
-                for row in plane.data().chunks_exact(width + 5) {
+                for row in plane.data().chunks_exact(width + 5).take(height) {
                     assert!(row[width..].iter().all(|value| *value == 0xa5));
                 }
             }
@@ -401,15 +401,15 @@ fn absolute_difference_tight_encoded_planes_match_strided_routes_and_metrics() {
 
             tight_op
                 .apply(AbsoluteDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut tight,
                 })
                 .expect("tight encoded absolute difference");
             strided_op
                 .apply(AbsoluteDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut strided,
                 })
                 .expect("strided encoded absolute difference");
@@ -446,7 +446,7 @@ fn absolute_difference_tight_encoded_planes_match_strided_routes_and_metrics() {
                 .planes()
                 .pop()
                 .expect("strided output plane");
-            for row in plane.data().chunks_exact(width + 5) {
+            for row in plane.data().chunks_exact(width + 5).take(height) {
                 assert!(row[width..].iter().all(|value| *value == 0xa5));
             }
         }
@@ -491,7 +491,7 @@ fn absolute_difference_large_tight_native_planes_keep_auto_rayon() {
         .expect("tight current data");
     let expected: Vec<_> = prev_data
         .iter()
-        .zip(current_data)
+        .zip(current_data.iter())
         .map(|(prev, current)| current.abs_diff(*prev))
         .collect();
     let mut dst = heatmap(width as u32, height as u32, 0);
@@ -504,8 +504,8 @@ fn absolute_difference_large_tight_native_planes_keep_auto_rayon() {
 
     pool.install(|| {
         op.apply(AbsoluteDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
     })
@@ -555,8 +555,8 @@ fn frame_difference_metrics_report_derived_luma_policy_and_supported_paths() {
     .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -573,8 +573,8 @@ fn frame_difference_metrics_report_derived_luma_policy_and_supported_paths() {
     op.set_path_policy(CvPathPolicy::RequireNative);
     let err = op
         .apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
         .expect_err("derived path should fail when native is required");
@@ -611,8 +611,8 @@ fn frame_difference_reads_packed_bgr_luma_without_gray_copy() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -772,8 +772,8 @@ fn frame_difference_modes_match_packed_luma_oracle_for_layout_pairs() {
                 ..FrameDifferenceConfig::default()
             })
             .apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })
             .expect("difference");
@@ -887,8 +887,8 @@ fn frame_difference_tight_planes_match_luma_oracle_for_every_declared_layout_and
                 .with_metrics_level(CvMetricsLevel::Summary);
 
                 op.apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut dst,
                 })
                 .expect("tight frame difference");
@@ -992,8 +992,8 @@ fn frame_difference_tight_cross_layout_pairs_match_luma_oracle_for_every_mode() 
                 ..FrameDifferenceConfig::default()
             })
             .apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })
             .expect("tight cross-layout frame difference");
@@ -1080,8 +1080,8 @@ fn frame_difference_mixed_tight_source_kinds_keep_the_generic_fallback_exact() {
                     ..FrameDifferenceConfig::default()
                 })
                 .apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut dst,
                 })
                 .expect("mixed frame difference");
@@ -1134,8 +1134,8 @@ fn frame_difference_handles_padded_non_native_luma_sources() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -1171,25 +1171,25 @@ fn write_packed_pixels(
     pixels: &[Rgb8],
 ) {
     let bpp = packed_bpp(format);
-    let mut planes = frame.planes_mut();
-    let mut plane = planes.pop().expect("plane");
-    let stride = plane.stride();
+    let mut write = frame.write().expect("write");
+    let plane = write.plane(0).expect("plane");
+    let stride = plane.stride;
     for (index, rgb) in pixels.iter().enumerate() {
         let y = index / width;
         let x = index % width;
         let offset = y * stride + x * bpp;
         match format {
             FixtureFormat::Rgb3 => {
-                plane.data()[offset..offset + 3].copy_from_slice(&[rgb.r, rgb.g, rgb.b]);
+                plane.data[offset..offset + 3].copy_from_slice(&[rgb.r, rgb.g, rgb.b]);
             }
             FixtureFormat::Bgr3 => {
-                plane.data()[offset..offset + 3].copy_from_slice(&[rgb.b, rgb.g, rgb.r]);
+                plane.data[offset..offset + 3].copy_from_slice(&[rgb.b, rgb.g, rgb.r]);
             }
             FixtureFormat::Rgba => {
-                plane.data()[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 0xE1]);
+                plane.data[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 0xE1]);
             }
             FixtureFormat::Bgra => {
-                plane.data()[offset..offset + 4].copy_from_slice(&[rgb.b, rgb.g, rgb.r, 0xE1]);
+                plane.data[offset..offset + 4].copy_from_slice(&[rgb.b, rgb.g, rgb.r, 0xE1]);
             }
             _ => panic!("unsupported packed test format"),
         }

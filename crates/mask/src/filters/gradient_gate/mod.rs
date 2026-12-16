@@ -46,7 +46,7 @@ impl GradientGate {
                     return Ok(((), CvRun::new(CvPathKind::Native, CvBackendKind::Scalar)));
                 }
                 validate_mask_dst(args.mask)?;
-                validate_same_dimensions(args.gray, args.mask.as_frame())?;
+                validate_same_dimensions_ref(args.gray, args.mask.as_frame())?;
                 validate_writable(args.mask.as_frame_mut())?;
                 if config.radius == 1 {
                     // A radius-1 gradient of the constant luma mask is known
@@ -113,8 +113,8 @@ fn reusable_mask_like<'a>(
         .unwrap_or(false);
     if !reuse {
         *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: src.as_frame(),
-            timestamp: src.as_frame().meta().timestamp,
+            src: src.as_frame().into(),
+            timestamp: src.as_frame().timestamp_ns(),
             stride_alignment: None,
             plane_alignment: None,
         })?);
@@ -122,7 +122,13 @@ fn reusable_mask_like<'a>(
     let mask = slot.as_mut().ok_or(EidosError::InvalidFrameDescriptor {
         reason: "gradient gate work mask was not allocated",
     })?;
-    mask.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
+    let mut entry = *mask.as_frame().entry();
+    entry.timestamp_ns = src.as_frame().timestamp_ns();
+    mask.as_frame_mut()
+        .set_entry(entry)
+        .map_err(|_| EidosError::FrameNotWritable {
+            mutability: eidos_core::FrameMutability::ReadOnly,
+        })?;
     Ok(mask)
 }
 

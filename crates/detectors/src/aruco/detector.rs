@@ -2,13 +2,26 @@ use super::*;
 
 impl ArucoDetector {
     pub fn new(config: ArucoDetectorConfig) -> Self {
-        let dictionary = dictionary(config.dictionary);
+        Self::new_with_dictionary(dictionary(config.dictionary), config)
+    }
+
+    /// Constructs an [`ArucoDetector`] using an explicit `'static` dictionary
+    /// reference (for example `&eidos_aruco::dictionaries::DICT_APRILTAG_36H11`).
+    ///
+    /// Unlike [`Self::new`], this avoids referencing the runtime match table in
+    /// `eidos_aruco::dictionary`, so bare-metal linkers can dead-strip unused
+    /// dictionary tables from `.rodata`.
+    pub fn new_with_dictionary(
+        dict: &'static eidos_aruco::ArucoDictionary,
+        mut config: ArucoDetectorConfig,
+    ) -> Self {
+        config.dictionary = dict.kind;
         Self {
             config,
             mask_prep: ArucoMaskPrep::new(config.mask),
             quad_finder: CandidateQuadFinder::new(config.quads),
             decoder: QuadDetectionDecoder::new_with_policy(
-                dictionary,
+                dict,
                 config.max_correction_bits,
                 config.decode,
             ),
@@ -28,15 +41,75 @@ impl ArucoDetector {
         self.config
     }
 
-    pub fn apply(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetections> {
+    /// Detects markers in `frame`, a lease from a pool with any metadata
+    /// type (`FrameLease<()>` included): the frame's CPU read window is
+    /// open for the call and closed when it returns; nothing is copied.
+    /// The detection itself is [`ArucoDetector::apply_ref`].
+    pub fn apply<M>(&mut self, frame: &FrameLease<M>) -> EidosResult<ArucoDetections> {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.apply_ref(&FrameRef::new(
+            frame.entry(),
+            read.bytes(),
+            frame.memory_kind(),
+        ))
+    }
+
+    /// [`ArucoDetector::apply`] over a [`FrameRef`]: a frame read through a
+    /// window the caller holds open, or an Eidos lease's view.
+    pub fn apply_ref(&mut self, frame: &FrameRef<'_>) -> EidosResult<ArucoDetections> {
         let mut detections = ArucoDetections::default();
-        self.apply_into(frame, &mut detections)?;
+        self.apply_into_ref(frame, &mut detections)?;
         Ok(detections)
     }
 
-    pub fn apply_with_report(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetectorOutput> {
+    /// [`ArucoDetector::apply_ref`] dispatching adaptive thresholding and quad
+    /// decoding through `exec`.
+    pub fn apply_ref_with_executor(
+        &mut self,
+        frame: &FrameRef<'_>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<ArucoDetections> {
         let mut detections = ArucoDetections::default();
-        self.apply_inner_into(frame, None, &mut detections)?;
+        self.apply_inner_into(*frame, None, &mut detections, exec)?;
+        Ok(detections)
+    }
+
+    /// Runs [`Self::apply`] dispatching adaptive thresholding and quad decoding
+    /// through `exec`.
+    pub fn apply_with_executor<M>(
+        &mut self,
+        frame: &FrameLease<M>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<ArucoDetections> {
+        let mut detections = ArucoDetections::default();
+        self.apply_into_with_executor(frame, &mut detections, exec)?;
+        Ok(detections)
+    }
+
+    /// [`ArucoDetector::apply`] with the stage report.
+    pub fn apply_with_report<M>(
+        &mut self,
+        frame: &FrameLease<M>,
+    ) -> EidosResult<ArucoDetectorOutput> {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.apply_with_report_ref(&FrameRef::new(
+            frame.entry(),
+            read.bytes(),
+            frame.memory_kind(),
+        ))
+    }
+
+    /// [`ArucoDetector::apply_with_report`] over a [`FrameRef`].
+    pub fn apply_with_report_ref(
+        &mut self,
+        frame: &FrameRef<'_>,
+    ) -> EidosResult<ArucoDetectorOutput> {
+        let mut detections = ArucoDetections::default();
+        self.apply_inner_into(*frame, None, &mut detections, &eidos_core::InlineExecutor)?;
         Ok(ArucoDetectorOutput {
             detections,
             report: self.report.clone(),
@@ -46,21 +119,75 @@ impl ArucoDetector {
     /// Detects markers in `frame` into `detections`, reusing the mask,
     /// quad, decode and report storage held by the detector: once warmed up
     /// on a frame size it makes no heap allocations. The stage report stays
-    /// readable through [`ArucoDetector::last_report`].
-    pub fn apply_into(
+    /// readable through [`ArucoDetector::last_report`]. `frame` is a lease
+    /// from a pool with any metadata type, read in place as for
+    /// [`ArucoDetector::apply`].
+    pub fn apply_into<M>(
         &mut self,
-        frame: &FrameLease,
+        frame: &FrameLease<M>,
         detections: &mut ArucoDetections,
     ) -> EidosResult<()> {
-        self.apply_inner_into(frame, None, detections)
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.apply_into_ref(
+            &FrameRef::new(frame.entry(), read.bytes(), frame.memory_kind()),
+            detections,
+        )
     }
 
-    pub fn apply_into_with_report(
+    /// Runs [`Self::apply_into`] dispatching disjoint row bands of adaptive
+    /// thresholding and disjoint candidate quad ranges of decoding through
+    /// `exec`, matching [`Self::apply_into`] bit-for-bit regardless of worker
+    /// count or heterogeneous band weights.
+    pub fn apply_into_with_executor<M>(
         &mut self,
-        frame: &FrameLease,
+        frame: &FrameLease<M>,
+        detections: &mut ArucoDetections,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.apply_inner_into(
+            FrameRef::new(frame.entry(), read.bytes(), frame.memory_kind()),
+            None,
+            detections,
+            exec,
+        )
+    }
+
+    /// [`ArucoDetector::apply_into`] over a [`FrameRef`].
+    pub fn apply_into_ref(
+        &mut self,
+        frame: &FrameRef<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<()> {
+        self.apply_inner_into(*frame, None, detections, &eidos_core::InlineExecutor)
+    }
+
+    /// [`ArucoDetector::apply_into`] returning a copy of the stage report.
+    pub fn apply_into_with_report<M>(
+        &mut self,
+        frame: &FrameLease<M>,
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
-        self.apply_inner_into(frame, None, detections)?;
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.apply_into_with_report_ref(
+            &FrameRef::new(frame.entry(), read.bytes(), frame.memory_kind()),
+            detections,
+        )
+    }
+
+    /// [`ArucoDetector::apply_into_with_report`] over a [`FrameRef`].
+    pub fn apply_into_with_report_ref(
+        &mut self,
+        frame: &FrameRef<'_>,
+        detections: &mut ArucoDetections,
+    ) -> EidosResult<DetectorPipelineReport> {
+        self.apply_inner_into(*frame, None, detections, &eidos_core::InlineExecutor)?;
         Ok(self.report.clone())
     }
 
@@ -76,7 +203,12 @@ impl ArucoDetector {
     ) -> EidosResult<ArucoDetectorOutput> {
         validate_detector_roi(args.frame, args.roi)?;
         let mut detections = ArucoDetections::default();
-        self.apply_inner_into(args.frame, Some(args.roi), &mut detections)?;
+        self.apply_inner_into(
+            args.frame,
+            Some(args.roi),
+            &mut detections,
+            &eidos_core::InlineExecutor,
+        )?;
         Ok(ArucoDetectorOutput {
             detections,
             report: self.report.clone(),
@@ -89,7 +221,12 @@ impl ArucoDetector {
         detections: &mut ArucoDetections,
     ) -> EidosResult<()> {
         validate_detector_roi(args.frame, args.roi)?;
-        self.apply_inner_into(args.frame, Some(args.roi), detections)
+        self.apply_inner_into(
+            args.frame,
+            Some(args.roi),
+            detections,
+            &eidos_core::InlineExecutor,
+        )
     }
 
     pub fn apply_roi_into_with_report(
@@ -98,15 +235,21 @@ impl ArucoDetector {
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
         validate_detector_roi(args.frame, args.roi)?;
-        self.apply_inner_into(args.frame, Some(args.roi), detections)?;
+        self.apply_inner_into(
+            args.frame,
+            Some(args.roi),
+            detections,
+            &eidos_core::InlineExecutor,
+        )?;
         Ok(self.report.clone())
     }
 
     fn apply_inner_into(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         candidate_roi: Option<FrameRoi>,
         detections: &mut ArucoDetections,
+        exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
         let report = &mut self.report;
         report.clear();
@@ -119,10 +262,13 @@ impl ArucoDetector {
             })?;
 
         let timer = StageTimer::start(DetectorStage::Preprocess);
-        self.mask_prep.apply(ArucoMaskPrepArgs {
-            src: frame,
-            dst: mask,
-        })?;
+        self.mask_prep.apply_with_executor(
+            ArucoMaskPrepArgs {
+                src: frame,
+                dst: mask,
+            },
+            exec,
+        )?;
         report.push_timing(timer.finish());
         report.push_breakdown(StageBreakdown {
             stage: DetectorStage::Preprocess,
@@ -169,8 +315,11 @@ impl ArucoDetector {
         });
 
         let timer = StageTimer::start(DetectorStage::Decode);
-        self.decoder
-            .apply_into(DecodeQuadsArgs { frame, quads }, detections)?;
+        self.decoder.apply_into_with_executor(
+            DecodeQuadsArgs { frame, quads },
+            detections,
+            exec,
+        )?;
         report.push_timing(timer.finish());
         report.push_breakdown(StageBreakdown {
             stage: DetectorStage::Decode,
@@ -203,11 +352,11 @@ impl ArucoDetector {
     }
 }
 
-fn validate_detector_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<()> {
-    eidos_frame::roi_view(frame, roi).map(|_| ())
+fn validate_detector_roi(frame: FrameRef<'_>, roi: FrameRoi) -> EidosResult<()> {
+    eidos_frame::roi_view_ref(frame, roi).map(|_| ())
 }
 
-fn ensure_mask(mask: &mut Option<MaskFrame>, frame: &FrameLease) -> EidosResult<()> {
+fn ensure_mask(mask: &mut Option<MaskFrame>, frame: FrameRef<'_>) -> EidosResult<()> {
     let descriptor = frame.descriptor();
     let needs_alloc = mask.as_ref().is_none_or(|mask| {
         let mask_descriptor = mask.as_frame().descriptor();
@@ -216,12 +365,16 @@ fn ensure_mask(mask: &mut Option<MaskFrame>, frame: &FrameLease) -> EidosResult<
     if needs_alloc {
         let format = MediaFormat::new(
             FourCc::R8,
-            frame.meta().format.resolution,
+            frame.format().resolution,
             ColorSpace::Unknown,
+            ColorRange::Unknown,
         );
-        *mask = Some(MaskFrame::from_frame_unchecked(
-            FrameLease::allocate_host_owned(format, frame.meta().timestamp)?,
-        ));
+        *mask = Some(MaskFrame::from_frame_unchecked(allocate_host_frame(
+            format,
+            frame.timestamp_ns(),
+            None,
+            None,
+        )?));
     }
     Ok(())
 }

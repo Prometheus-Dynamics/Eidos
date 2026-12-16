@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x};
@@ -61,13 +62,16 @@ pub(crate) fn affine_axis_aligned(
     Some((sx, sy, tx, ty))
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn execute_translate_nearest_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     tx: i32,
     ty: i32,
 ) -> EidosResult<WarpRowExecution> {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -83,22 +87,22 @@ pub(crate) fn execute_translate_nearest_clamp_first_plane(
     let rows =
         crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Light, |dy, dst_row| {
             let sy = clamp_shifted_index(dy, ty, src_height);
-            let src_row = src_rows.row(sy).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "warp translation source row is outside frame data",
-            })?;
+            let src_row = src_rows
+                .row(sy)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "warp translation source row is outside frame data",
+                })?;
             let src_len = src_width.saturating_mul(bpp);
             let dst_len = dst_width.saturating_mul(bpp);
-            let src_data =
-                src_row
-                    .data()
-                    .get(..src_len)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "warp translation source row is shorter than visible width",
-                    })?;
+            let src_data = src_row.data().get(..src_len).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "warp translation source row is shorter than visible width",
+                }
+            })?;
             let dst_data =
                 dst_row
                     .get_mut(..dst_len)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "warp translation destination row is shorter than visible width",
                     })?;
             copy_translated_clamp_row(src_data, dst_data, src_width, dst_width, bpp, tx);
@@ -108,7 +112,7 @@ pub(crate) fn execute_translate_nearest_clamp_first_plane(
 }
 
 pub(crate) fn execute_scale_nearest_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     bpp: usize,
     sx: f32,
@@ -162,8 +166,11 @@ pub(crate) fn execute_scale_nearest_clamp_first_plane(
     Ok(WarpRowExecution::scalar(rows))
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn execute_translate_linear_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     bpp: usize,
     tx: f32,
@@ -203,32 +210,35 @@ pub(crate) fn execute_translate_linear_clamp_first_plane(
                     let wy = y - y0f;
                     let y0 = clamp_i32_to_index(y0f as i32, src_height);
                     let y1 = clamp_i32_to_index((y0f as i32).saturating_add(1), src_height);
-                    let row0 = src_rows.row(y0).ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "warp linear source row is outside frame data",
-                    })?;
-                    let row1 = src_rows.row(y1).ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "warp linear source row is outside frame data",
-                    })?;
+                    let row0 =
+                        src_rows
+                            .row(y0)
+                            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                                reason: "warp linear source row is outside frame data",
+                            })?;
+                    let row1 =
+                        src_rows
+                            .row(y1)
+                            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                                reason: "warp linear source row is outside frame data",
+                            })?;
                     let src_len = src_width.saturating_mul(bpp);
                     let dst_len = dst_width.saturating_mul(bpp);
-                    let src0 =
-                        row0.data()
-                            .get(..src_len)
-                            .ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "warp linear source row is shorter than visible width",
-                            })?;
-                    let src1 =
-                        row1.data()
-                            .get(..src_len)
-                            .ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "warp linear source row is shorter than visible width",
-                            })?;
-                    let dst =
-                        dst_row
-                            .get_mut(..dst_len)
-                            .ok_or(EidosError::InvalidFrameDescriptor {
-                                reason: "warp linear destination row is shorter than visible width",
-                            })?;
+                    let src0 = row0.data().get(..src_len).ok_or_else(|| {
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "warp linear source row is shorter than visible width",
+                        }
+                    })?;
+                    let src1 = row1.data().get(..src_len).ok_or_else(|| {
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "warp linear source row is shorter than visible width",
+                        }
+                    })?;
+                    let dst = dst_row.get_mut(..dst_len).ok_or_else(|| {
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "warp linear destination row is shorter than visible width",
+                        }
+                    })?;
                     let row_backend = match bpp {
                         1 | 3 | 4 => {
                             fill_linear_translation_row(src0, src1, dst, src_width, bpp, tx, wy)
@@ -280,7 +290,10 @@ pub(crate) fn fill_linear_translation_row(
     }
     #[cfg(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )
     ))]
     if bpp == 1
         && let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width)
@@ -288,7 +301,10 @@ pub(crate) fn fill_linear_translation_row(
         let base_x = tx.floor() as i32;
         let wx = tx - tx.floor();
         fill_linear_translation_luma_row_scalar(row0, row1, &mut dst[..start], src_width, tx, wy);
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         let vector_written = neon::fill_linear_fixed_luma_row(
             row0,
             row1,
@@ -478,15 +494,21 @@ fn average4<V: U8x>(row0: &[u8], row1: &[u8], bpp: usize, at: usize, dst: &mut [
 #[inline]
 #[cfg(any(
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )
 ))]
 fn linear_vector_backend(vector_written: usize) -> CvBackendKind {
     if vector_written == 0 {
         return CvBackendKind::ScalarSpecialized;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        return CvBackendKind::Neon;
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -504,6 +526,10 @@ pub(crate) fn copy_translated_clamp_row(
     bpp: usize,
     tx: i32,
 ) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::warp::rvv::translated_clamp_row(src, dst, src_width, dst_width, bpp, tx) {
+        return;
+    }
     let first = &src[..bpp];
     let last_start = (src_width - 1) * bpp;
     let last = &src[last_start..last_start + bpp];

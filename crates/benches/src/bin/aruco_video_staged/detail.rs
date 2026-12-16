@@ -50,7 +50,7 @@ struct StageStats {
 
 /// Stage records of every frame: written to JSONL (first run) and
 /// summarised (every run).
-pub struct StageDetail {
+pub(crate) struct StageDetail {
     out: BufWriter<fs::File>,
     line: String,
     order: Vec<&'static str>,

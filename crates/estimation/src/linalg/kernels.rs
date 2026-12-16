@@ -2,15 +2,17 @@
 //! 2, 3 or 6 rows; variables of 3 or 6), with a runtime-size fallback.
 //! Each specialisation is the same arithmetic in the same order as the
 //! fallback; the fixed bounds let the compiler unroll and keep blocks in
-//! registers.
+//! registers. Jacobian blocks are rows of `CA` (or `CB`) entries, of which
+//! the first `DA` (`DB`) are read: a factor's full 6x6 blocks, or a
+//! reprojection's compact 2x6 and 2x3 ones.
 
 /// `out += w A^T B` over the first `R` rows of `a` and `b`, columns `DA`
 /// and `DB`; `out` is row-major `DA x DB`, or its transpose `DB x DA`.
 #[inline(always)]
-fn atb<const R: usize, const DA: usize, const DB: usize>(
+fn atb<const R: usize, const DA: usize, const DB: usize, const CA: usize, const CB: usize>(
     w: f64,
-    a: &[[f64; 6]; 6],
-    b: &[[f64; 6]; 6],
+    a: &[[f64; CA]],
+    b: &[[f64; CB]],
     out: &mut [f64],
     transposed: bool,
 ) {
@@ -39,13 +41,13 @@ fn atb<const R: usize, const DA: usize, const DB: usize>(
     }
 }
 
-fn atb_any(
+fn atb_any<const CA: usize, const CB: usize>(
     rows: usize,
     da: usize,
     db: usize,
     w: f64,
-    a: &[[f64; 6]; 6],
-    b: &[[f64; 6]; 6],
+    a: &[[f64; CA]],
+    b: &[[f64; CB]],
     out: &mut [f64],
     transposed: bool,
 ) {
@@ -67,28 +69,93 @@ fn atb_any(
 }
 
 /// `out += w J_a^T J_b` for Jacobian blocks of `rows` rows.
-pub(crate) fn add_jtj(
+pub(crate) fn add_jtj<const CA: usize, const CB: usize>(
     rows: usize,
     da: usize,
     db: usize,
     w: f64,
-    a: &[[f64; 6]; 6],
-    b: &[[f64; 6]; 6],
+    a: &[[f64; CA]],
+    b: &[[f64; CB]],
     out: &mut [f64],
     transposed: bool,
 ) {
     match (rows, da, db) {
-        (2, 6, 6) => atb::<2, 6, 6>(w, a, b, out, transposed),
-        (2, 3, 3) => atb::<2, 3, 3>(w, a, b, out, transposed),
-        (2, 6, 3) => atb::<2, 6, 3>(w, a, b, out, transposed),
-        (6, 6, 6) => atb::<6, 6, 6>(w, a, b, out, transposed),
-        (3, 3, 3) => atb::<3, 3, 3>(w, a, b, out, transposed),
+        (2, 6, 6) => atb::<2, 6, 6, CA, CB>(w, a, b, out, transposed),
+        (2, 3, 3) => atb::<2, 3, 3, CA, CB>(w, a, b, out, transposed),
+        (2, 6, 3) => atb::<2, 6, 3, CA, CB>(w, a, b, out, transposed),
+        (6, 6, 6) => atb::<6, 6, 6, CA, CB>(w, a, b, out, transposed),
+        (3, 3, 3) => atb::<3, 3, 3, CA, CB>(w, a, b, out, transposed),
         _ => atb_any(rows, da, db, w, a, b, out, transposed),
     }
 }
 
+/// `out += w A^T A`'s lower triangle (diagonal included) over the first `R`
+/// rows of `a`; `out` is row-major `D x D`. Each entry is the one
+/// `add_jtj` gives; the upper triangle is left as it was (the
+/// factorization reads only the lower one).
 #[inline(always)]
-fn atr<const R: usize, const D: usize>(w: f64, a: &[[f64; 6]; 6], r: &[f64; 6], out: &mut [f64]) {
+fn ata_lower<const R: usize, const D: usize, const C: usize>(
+    w: f64,
+    a: &[[f64; C]],
+    out: &mut [f64],
+) {
+    let mut acc = [[0.0f64; D]; D];
+    for r in 0..R {
+        for x in 0..D {
+            let ax = w * a[r][x];
+            for y in 0..=x {
+                acc[x][y] += ax * a[r][y];
+            }
+        }
+    }
+    let out = &mut out[..D * D];
+    for x in 0..D {
+        for y in 0..=x {
+            out[x * D + y] += acc[x][y];
+        }
+    }
+}
+
+/// `out += w J^T J` on a diagonal block, its lower triangle only (see
+/// `ata_lower`).
+pub(crate) fn add_jtj_lower<const C: usize>(
+    rows: usize,
+    d: usize,
+    w: f64,
+    a: &[[f64; C]],
+    out: &mut [f64],
+) {
+    match (rows, d) {
+        (2, 6) => ata_lower::<2, 6, C>(w, a, out),
+        (2, 3) => ata_lower::<2, 3, C>(w, a, out),
+        (6, 6) => ata_lower::<6, 6, C>(w, a, out),
+        (3, 3) => ata_lower::<3, 3, C>(w, a, out),
+        _ => {
+            let mut acc = [[0.0f64; 6]; 6];
+            for r in 0..rows {
+                for x in 0..d {
+                    let ax = w * a[r][x];
+                    for y in 0..=x {
+                        acc[x][y] += ax * a[r][y];
+                    }
+                }
+            }
+            for x in 0..d {
+                for y in 0..=x {
+                    out[x * d + y] += acc[x][y];
+                }
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn atr<const R: usize, const D: usize, const C: usize>(
+    w: f64,
+    a: &[[f64; C]],
+    r: &[f64],
+    out: &mut [f64],
+) {
     let out = &mut out[..D];
     let mut acc = [0.0f64; D];
     for row in 0..R {
@@ -103,19 +170,19 @@ fn atr<const R: usize, const D: usize>(w: f64, a: &[[f64; 6]; 6], r: &[f64; 6], 
 }
 
 /// `out += w J^T r`.
-pub(crate) fn add_jtr(
+pub(crate) fn add_jtr<const C: usize>(
     rows: usize,
     d: usize,
     w: f64,
-    a: &[[f64; 6]; 6],
-    r: &[f64; 6],
+    a: &[[f64; C]],
+    r: &[f64],
     out: &mut [f64],
 ) {
     match (rows, d) {
-        (2, 6) => atr::<2, 6>(w, a, r, out),
-        (2, 3) => atr::<2, 3>(w, a, r, out),
-        (6, 6) => atr::<6, 6>(w, a, r, out),
-        (3, 3) => atr::<3, 3>(w, a, r, out),
+        (2, 6) => atr::<2, 6, C>(w, a, r, out),
+        (2, 3) => atr::<2, 3, C>(w, a, r, out),
+        (6, 6) => atr::<6, 6, C>(w, a, r, out),
+        (3, 3) => atr::<3, 3, C>(w, a, r, out),
         _ => {
             let mut acc = [0.0f64; 6];
             for row in 0..rows {

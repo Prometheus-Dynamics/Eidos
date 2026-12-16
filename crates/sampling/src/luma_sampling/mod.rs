@@ -4,11 +4,16 @@ use eidos_core::CvBackendKind;
 use eidos_core::prelude::*;
 use eidos_frame::LumaSourceKind;
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
+mod patch_rows;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 mod vector;
 
 pub fn sample_luma(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: i32,
@@ -44,7 +49,7 @@ const POINT_SPAN: usize = 256;
 /// non-finite ones. An error from `next` is returned after every earlier
 /// sample is written.
 pub(crate) fn sample_bilinear_clamp_luma(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst: &mut [u8],
     mut next: impl FnMut() -> EidosResult<SamplePoint>,
@@ -116,7 +121,7 @@ pub(crate) fn sample_bilinear_clamp_luma(
 
 pub fn sample_luma_roi(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     roi: FrameRoi,
     x: i32,
@@ -134,7 +139,7 @@ pub fn sample_luma_roi(
 
 pub fn extract_luma_patch(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     origin: PatchOrigin,
     patch: SampleSize,
@@ -151,7 +156,7 @@ pub fn extract_luma_patch(
 
 pub fn fill_luma_patch(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     origin: PatchOrigin,
     patch: SampleSize,
@@ -163,7 +168,9 @@ pub fn fill_luma_patch(
             reason: "borrowed patch buffer length must match patch dimensions",
         });
     }
-    let native = matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
+    let native = matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12)
+        .then(|| src.strided_source_plane())
+        .flatten();
     for yy in 0..patch.height {
         // A row inside the source is a slice of a native luma row: copy it
         // whole, whatever the border mode.
@@ -172,16 +179,15 @@ pub fn fill_luma_patch(
             i64::from(origin.x),
             i64::from(origin.x) + patch.width as i64,
         );
-        if native
-            && (0..source.height as i64).contains(&y)
+        if let Some((plane, stride, row_bytes)) = native
+            && (0..source.height.min(src.len()) as i64).contains(&y)
             && left >= 0
-            && right <= source.width as i64
-            && let Some(row) = src
-                .row(y as usize)?
-                .data()
-                .get(left as usize..right as usize)
+            && right <= source.width.min(row_bytes) as i64
+            && let Some(row) =
+                plane.get(y as usize * stride + left as usize..y as usize * stride + right as usize)
         {
-            dst[yy * patch.width..(yy + 1) * patch.width].copy_from_slice(row);
+            let out = &mut dst[yy * patch.width..(yy + 1) * patch.width];
+            patch_rows::copy_row(out, row);
             continue;
         }
         for xx in 0..patch.width {
@@ -200,7 +206,7 @@ pub fn fill_luma_patch(
 
 pub fn extract_luma_patch_subpixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     patch: SubpixelPatch,
 ) -> EidosResult<LumaPatch> {
@@ -216,7 +222,7 @@ pub fn extract_luma_patch_subpixel(
 
 pub fn fill_luma_patch_subpixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     patch: SubpixelPatch,
     dst: &mut [u8],
@@ -244,7 +250,7 @@ pub fn fill_luma_patch_subpixel(
 
 pub fn fill_luma_remap_nearest(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
@@ -257,11 +263,15 @@ pub fn fill_luma_remap_nearest(
 /// and the executor that ran the rows.
 pub(crate) fn fill_luma_remap_nearest_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
 ) -> EidosResult<RemapRun> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let plane = rvv::plane(src, source);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let plane = neon::plane(src, source);
     for_each_remap_row(map, dst, |y, map_row, dst_row| {
         if border == BorderMode::Clamp
             && y < source.height
@@ -271,6 +281,18 @@ pub(crate) fn fill_luma_remap_nearest_routed(
             // The luma of packed and YUYV rows is derived, not stored.
             src.row(y)?.copy_luma_to(dst_row)?;
             return Ok(CvBackendKind::ScalarSpecialized);
+        }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if let Some(plane) = plane
+            && rvv::remap_nearest_row(plane, border, map_row, dst_row)
+        {
+            return Ok(CvBackendKind::Rvv);
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if let Some(plane) = plane
+            && neon::remap_nearest_row(plane, border, map_row, dst_row)
+        {
+            return Ok(CvBackendKind::Neon);
         }
         for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
             if !point.x.is_finite() || !point.y.is_finite() {
@@ -293,7 +315,7 @@ pub(crate) fn fill_luma_remap_nearest_routed(
 
 pub fn fill_luma_remap_bilinear(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
@@ -306,7 +328,7 @@ pub fn fill_luma_remap_bilinear(
 /// generic per-sample interpolation, and the executor that ran the rows.
 pub(crate) fn fill_luma_remap_bilinear_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
@@ -396,7 +418,7 @@ fn widest_backend(current: CvBackendKind, row: CvBackendKind) -> CvBackendKind {
 /// Fills one Clamp row through a native-luma route, returning the backend
 /// that wrote it, or `None` when the row needs generic sampling.
 fn fill_luma_remap_bilinear_clamp_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map_row: &[RemapPoint],
     dst_row: &mut [u8],

@@ -22,7 +22,7 @@ pub(crate) struct ValidatedLinearClampSource<'a> {
 
 impl<'a> ValidatedLinearClampSource<'a> {
     pub(crate) fn new<const BPP: usize>(
-        src: &'a eidos_core::FrameLease,
+        plane: &'a eidos_core::PlaneView<'_>,
         width: usize,
         height: usize,
     ) -> EidosResult<Self> {
@@ -39,10 +39,6 @@ impl<'a> ValidatedLinearClampSource<'a> {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp source pixel byte offset overflowed",
             })?;
-        let planes = src.planes();
-        let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "warp source row is outside frame data",
-        })?;
         let stride = plane.stride();
         let data = plane.data();
         let last_row_start =
@@ -603,7 +599,7 @@ mod tests {
         interpolate_q8_scalar, linear_q8_weight,
     };
     use crate::warp::sample_linear;
-    use eidos_core::FrameLease;
+    use eidos_core::{FrameLease, FrameLeaseCompat as _};
     use eidos_sampling::BorderMode;
     use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
@@ -617,9 +613,9 @@ mod tests {
         .build()
         .expect("frame");
 
-        assert!(ValidatedLinearClampSource::new::<1>(&frame, 0, 1).is_err());
-        assert!(ValidatedLinearClampSource::new::<1>(&frame, 1, 0).is_err());
-        assert!(ValidatedLinearClampSource::new::<2>(&frame, 1, 1).is_err());
+        assert!(ValidatedLinearClampSource::new::<1>(&frame.planes()[0], 0, 1).is_err());
+        assert!(ValidatedLinearClampSource::new::<1>(&frame.planes()[0], 1, 0).is_err());
+        assert!(ValidatedLinearClampSource::new::<2>(&frame.planes()[0], 1, 1).is_err());
     }
 
     #[test]
@@ -750,7 +746,9 @@ mod tests {
         .build()
         .expect("frame");
         let rows = frame.visible_rows(0).expect("visible rows");
-        let source = ValidatedLinearClampSource::new::<BPP>(&frame, width, height).expect("source");
+        let planes = frame.planes();
+        let source =
+            ValidatedLinearClampSource::new::<BPP>(&planes[0], width, height).expect("source");
         let mut sampler = source.row_sampler::<BPP>();
         let fractions = [0.0f32, 0.25, 0.5, 0.75];
         let mut points = Vec::new();
@@ -786,8 +784,9 @@ mod tests {
         ]);
 
         for point in points {
-            let expected = sample_linear(rows, width, height, BPP, BorderMode::Clamp, point)
-                .expect("general sampler");
+            let expected =
+                sample_linear(rows.slice(), width, height, BPP, BorderMode::Clamp, point)
+                    .expect("general sampler");
             let mut actual = [0u8; 4];
             sampler
                 .write_point::<true>(point, &mut actual[..BPP])
@@ -802,13 +801,116 @@ mod tests {
 
     #[test]
     fn lane_samples_match_the_row_sampler_for_every_layout_and_tail() {
-        for math in [LinearMath::Float, LinearMath::FixedPoint] {
-            for padding in [0, 5] {
-                lane_samples_match::<1>(FixtureFormat::Grey, padding, math);
-                lane_samples_match::<3>(FixtureFormat::Rgb3, padding, math);
-                lane_samples_match::<4>(FixtureFormat::Rgba, padding, math);
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.geometry.remap_linear", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for math in [LinearMath::Float, LinearMath::FixedPoint] {
+                    for padding in [0, 5] {
+                        lane_samples_match::<1>(FixtureFormat::Grey, padding, math);
+                        lane_samples_match::<3>(FixtureFormat::Rgb3, padding, math);
+                        lane_samples_match::<4>(FixtureFormat::Rgba, padding, math);
+                    }
+                }
+            },
+        );
     }
 
     fn noise_frame(
@@ -856,7 +958,9 @@ mod tests {
     ) {
         let (width, height) = (37usize, 9usize);
         let frame = noise_frame(format, width, height, padding);
-        let source = ValidatedLinearClampSource::new::<BPP>(&frame, width, height).expect("source");
+        let planes = frame.planes();
+        let source =
+            ValidatedLinearClampSource::new::<BPP>(&planes[0], width, height).expect("source");
         // Fractions of every quarter, 1/32-step ties (odd multiples of
         // 1/64) and arbitrary ones, over and past each edge, plus the
         // largest magnitudes the lanes take.
@@ -959,8 +1063,9 @@ mod tests {
             math: LinearMath,
         ) {
             let frame = noise_frame(format, width, height, 0);
+            let planes = frame.planes();
             let source =
-                ValidatedLinearClampSource::new::<BPP>(&frame, width, height).expect("source");
+                ValidatedLinearClampSource::new::<BPP>(&planes[0], width, height).expect("source");
             let mut dst = vec![0u8; width * BPP];
             // The Myra shear and keystone in 16.16.
             let shear = FixedAffine2d {
@@ -1044,13 +1149,59 @@ mod tests {
 
     #[test]
     fn generated_affine_and_perspective_rows_match_the_row_sampler() {
-        for math in [LinearMath::Float, LinearMath::FixedPoint] {
-            for padding in [0, 3] {
-                generated_rows_match::<1>(FixtureFormat::Grey, padding, math);
-                generated_rows_match::<3>(FixtureFormat::Rgb3, padding, math);
-                generated_rows_match::<4>(FixtureFormat::Rgba, padding, math);
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for math in [LinearMath::Float, LinearMath::FixedPoint] {
+                    for padding in [0, 3] {
+                        generated_rows_match::<1>(FixtureFormat::Grey, padding, math);
+                        generated_rows_match::<3>(FixtureFormat::Rgb3, padding, math);
+                        generated_rows_match::<4>(FixtureFormat::Rgba, padding, math);
+                    }
+                }
+            },
+        );
     }
 
     fn generated_rows_match<const BPP: usize>(
@@ -1064,7 +1215,9 @@ mod tests {
         };
         let (width, height) = (29usize, 11usize);
         let frame = noise_frame(format, width, height, padding);
-        let source = ValidatedLinearClampSource::new::<BPP>(&frame, width, height).expect("source");
+        let planes = frame.planes();
+        let source =
+            ValidatedLinearClampSource::new::<BPP>(&planes[0], width, height).expect("source");
         let counts = || (0..70).chain([255, 256, 257]);
         // Shears, scales, reversed steps and rows starting outside the frame,
         // in 16.16 fixed point.

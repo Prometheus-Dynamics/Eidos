@@ -18,6 +18,7 @@ impl GaussianBlur {
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
             kernel: Vec::new(),
+            exact: Default::default(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             ring_pools: crate::blur::baseline::RingPools::default(),
@@ -57,6 +58,7 @@ impl GaussianBlur {
                     .capacity()
                     .saturating_mul(core::mem::size_of::<usize>()),
             )
+            .saturating_add(self.exact.capacity_bytes())
             .saturating_add(self.derived_luma.capacity_bytes())
             .saturating_add(self.ring_pools.capacity_bytes())
     }
@@ -85,9 +87,9 @@ impl GaussianBlur {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = gaussian_blur_kernel(descriptor.fourcc, output_format)?;
@@ -104,14 +106,14 @@ impl GaussianBlur {
         self.metrics.select_path(path);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         // Under Rayon, derived luma is decoded once so the native 3x3, 5x5
         // and 7x7 routes run in parallel; the other routes stream their own
         // luma rings.
         let decoded = self.derived_luma.decode_if(
             (1..=3).contains(&self.config.radius) && self.config.border == BorderMode::Clamp,
-            src_rows,
+            &src_rows,
             crate::blur::BLUR_3X3_DERIVED_DECODE_HINT,
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
@@ -128,7 +130,7 @@ impl GaussianBlur {
         let routed = crate::backend::noted_route(pixels, || {
             let parallel = if self.config.radius == 1 && self.config.border == BorderMode::Clamp {
                 try_gaussian_blur_rows_3x3_parallel(
-                    src_rows,
+                    &src_rows,
                     args.dst.as_frame_mut(),
                     &mut self.horizontal_sums_u16,
                     &mut stage_timings,
@@ -137,7 +139,7 @@ impl GaussianBlur {
             } else {
                 try_gaussian_ring_parallel(
                     self.config,
-                    src_rows,
+                    &src_rows,
                     args.dst.as_frame_mut(),
                     &self.ring_pools,
                 )
@@ -154,7 +156,7 @@ impl GaussianBlur {
                 Ok(None) => (
                     gaussian_blur_rows(
                         self.config,
-                        src_rows,
+                        &src_rows,
                         args.dst.as_frame_mut(),
                         &mut self.vertical_sums,
                         &mut self.horizontal_sums,
@@ -164,6 +166,7 @@ impl GaussianBlur {
                         &mut self.luma_ring,
                         &mut self.luma_tags,
                         &mut self.kernel,
+                        &mut self.exact,
                         &mut stage_timings,
                     ),
                     None,

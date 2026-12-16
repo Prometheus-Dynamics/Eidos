@@ -6,7 +6,7 @@
 //! then the reported route is checked against that plan.
 
 use super::*;
-use eidos_core::{CvInstrumentedOp, CvParallelismKind, FrameLease};
+use eidos_core::{CvInstrumentedOp, CvParallelismKind, FrameLease, FrameLeaseCompat as _};
 use eidos_frame::row_execution::{RowExecutionPolicy, RowExecutionWorkHint, planned_parallelism};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern};
 
@@ -67,8 +67,8 @@ fn rayon_threshold_difference_matches_serial() {
                     let mut dst = motion_mask(width, height, if threads == 1 { 0 } else { 3 });
                     for _ in 0..2 {
                         op.apply(FrameDifferenceArgs {
-                            prev: &prev,
-                            current: &current,
+                            prev: (&prev).into(),
+                            current: (&current).into(),
                             dst: &mut dst,
                         })
                         .expect("threshold difference");
@@ -124,4 +124,48 @@ fn rayon_scene_change_matches_serial() {
             assert_eq!(kind, planned, "{format:?}");
         }
     }
+}
+
+#[test]
+fn rayon_sparse_lucas_kanade_matches_serial_bit_for_bit() {
+    let (width, height) = (640u32, 400u32);
+    let prev = noise(FixtureFormat::R8, width, height, 11);
+    let current = noise(FixtureFormat::R8, width, height, 12);
+    let mut points = Vec::with_capacity(200);
+    for iy in 0..10 {
+        for ix in 0..20 {
+            points.push(MotionPoint {
+                x: 24.0 + ix as f32 * 30.0,
+                y: 24.0 + iy as f32 * 36.0,
+            });
+        }
+    }
+    let cfg = SparseLucasKanadeConfig {
+        window_radius: 7,
+        pyramid_levels: 4,
+        max_iterations: 10,
+        epsilon: 0.01,
+        min_eigenvalue: 0.001,
+        luma_policy: eidos_frame::LumaPolicy::PreferNative,
+    };
+    let run = |threads: usize| {
+        run_in(threads, || {
+            let mut lk = SparseLucasKanade::new(cfg);
+            let mut out = Vec::new();
+            lk.track_into(
+                SparseLucasKanadeArgs {
+                    prev: (&prev).into(),
+                    current: (&current).into(),
+                    points: &points,
+                },
+                &mut out,
+            )
+            .expect("lk");
+            out
+        })
+    };
+    let serial = run(1);
+    let parallel = run(4);
+    assert_eq!(serial.len(), 200);
+    assert_eq!(serial, parallel);
 }

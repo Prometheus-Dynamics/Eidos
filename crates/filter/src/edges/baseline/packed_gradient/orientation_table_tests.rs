@@ -1,6 +1,6 @@
 use super::{gradient_orientation, gradient_orientation_atan2};
 
-/// The four-quadrant table this module used before the quadrant table:
+/// The four-quadrant evaluation the orientation tables were built from:
 /// every sign pattern computed directly from its quadrant's formula.
 fn four_quadrant_reference(gx: i16, gy: i16) -> u8 {
     if gy == 0 || gx == 0 {
@@ -17,10 +17,11 @@ fn four_quadrant_reference(gx: i16, gy: i16) -> u8 {
     }
 }
 
-/// Every gradient pair in the table's domain, both signs, against the
-/// four-quadrant reference (axes and origin included).
+/// Every gradient pair in the bucket table's domain, both signs, against
+/// the four-quadrant reference (axes and origin included). This is the
+/// proof that the bucket table is exact on the target the test runs on.
 #[test]
-fn quadrant_table_matches_four_quadrant_table_on_full_domain() {
+fn bucket_table_matches_four_quadrant_evaluation_on_full_domain() {
     for gy in -1020i16..=1020 {
         for gx in -1020i16..=1020 {
             assert_eq!(

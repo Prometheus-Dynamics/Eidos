@@ -48,6 +48,9 @@ impl TilePercentileContrastStretch {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn percentile_stretch(
     config: TilePercentileContrastConfig,
     histogram: &mut [u32; 256],
@@ -88,14 +91,18 @@ fn percentile_stretch(
         executor.merge(bands.map_rows(frame.as_frame_mut(), grid, |_, _| {})?);
         return Ok(executor);
     }
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "tile percentile contrast frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let stride = plane.stride;
+    let data = plane.data;
 
     // Each band of tiles gathers its histograms, then maps its rows.
     let maps = bands.serial_maps(tiles_x);
@@ -111,7 +118,7 @@ fn percentile_stretch(
                 let row_start = y.saturating_mul(stride);
                 let row = data
                     .get(row_start..row_start.saturating_add(stride))
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "tile percentile contrast source row is outside frame data",
                     })?;
                 for value in &row[x0..x1] {

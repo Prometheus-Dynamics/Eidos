@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::{copy_single_plane_to_luma, demosaic_bayer_to_packed};
+use eidos_core::FrameLeaseCompat as _;
 
 static BAYER_TO_LUMA_PATHS: [CvPathDeclaration; 8] = format_pair_paths(
     CvOperationId::ColorBayerToLuma,
@@ -26,9 +27,9 @@ impl BayerToLuma {
         let input = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_host_readable_layout(args.src)?;
+            validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
+            validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
+            validate_host_readable_layout_ref(args.src)?;
             validate_writable(args.dst.as_frame_mut())?;
             validate_luma_dst(args.dst)?;
             if !matches!(
@@ -85,9 +86,9 @@ impl BayerDemosaicToRgb {
         let output_format = args.dst.descriptor().fourcc;
         let algorithm = self.algorithm;
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            validate_same_dimensions(args.src, args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst)?;
-            validate_host_readable_layout(args.src)?;
+            validate_same_dimensions_ref(args.src, &*args.dst)?;
+            validate_no_alias_if_required_ref(args.src, args.dst)?;
+            validate_host_readable_layout_ref(args.src)?;
             let pattern = match FrameFormatClass::from_fourcc(input.fourcc) {
                 FrameFormatClass::Bayer(pattern) => pattern,
                 _ => {

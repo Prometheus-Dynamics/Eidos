@@ -97,3 +97,28 @@ support_operation, input_format, output_format, path, axis, status, reason`.
   the stock aarch64 HALs, and has no IPP.
 - **CPU affinity.** The host pins passes with `taskset` (`cpu_affinity`); the
   Cortex-A76 has no `taskset`, so its runs are unpinned.
+
+## `aruco_video_staged --summary-json`
+
+`aruco_video_staged --summary-json PATH` (`-` for standard output, where it
+is the last line after the text report) writes one JSON object per run, so a
+CI controller can collect a tag-detection timing without parsing the text
+report. It is a separate schema from the bundle above
+(`schema` = `eidos-aruco-video-staged-summary`, `schema_version` = `1`; fields
+are only added within a version). The numbers are the report's own samples and
+percentile rule; the flag changes nothing about how the run is measured.
+
+| Key | Meaning |
+|---|---|
+| `eidos_rev` | Git revision given to the build in `EIDOS_GIT_REV` (the bin has no build script), else `"unknown"`. `version` is the crate version. |
+| `profile` | `release` or `debug`. |
+| `target` | `arch` and `os` the bin was compiled for (`std::env::consts`). |
+| `backends` | Booleans as compiled: `neon`, `simd`, `rvv`, `x86`, `rayon`, and `scalar` (none of the first four: the portable build). On aarch64 the compiler still auto-vectorises a `scalar` build; it lacks only Eidos's own kernels. |
+| `cpu_model` | `model name` from `/proc/cpuinfo`, else `uarch`, `Model`, `Hardware`, else `arm implementer I part P`; `null` if unreadable. |
+| `cpufreq` | `{start_khz, end_khz}` from cpu0's `scaling_cur_freq` at the start and end of the run; `null` when not readable (not Linux, or no cpufreq). Pin the clock for a measurement; this records what it was. |
+| `input` | `name` (file name only), `width`, `height`, `stride`, `frames` (timed per run), `runs`, `start`. |
+| `dictionary` | For example `AprilTag36h11`. |
+| `mode` | `level`, `cache` (`Cold`/`Hot`), `route`, `corners`, `predecode`, `weak_refine`, `stage_repeat`, `track`, `full_every` (list), `reference`. |
+| `wall_s`, `detections` | Wall time of the timed loop and total detections of the full-search pipeline (all runs). |
+| `timing_ms` | Per stage, in ms per frame: `{n, p50, p90, p99, max, mean}`. Stages: `pyramid`, `mask`, `quads`, `decode`, `validate`, `refine`, `pipeline` (mask to refine, the full-search pipeline), `pipeline+pyramid`, and the `*_min` stages with `--stage-repeat`. |
+| `track` | With `--track`, one object per `--full-every N`: `full_every`, `frames`, `tracked_frames`, `full_frames`, `detections` (`matched`, `extra`) and `timing_ms` with `all`, `tracked`, `research` and `full` (same six fields; `null` when no frame of that kind). `all` is the tracked mode's per-frame cost, `full` its full-search frames. |

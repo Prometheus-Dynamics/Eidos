@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 #[test]
 fn contour_finder_keeps_separated_components_distinct() {

@@ -38,12 +38,15 @@
 
 use super::board::ChessboardBoard;
 use super::image::{
-    Gray, LumaRef, grid_direction, local_maxima, median, positive_percentile, refine_corner,
-    saddle_response,
+    ChessboardScratch, Gray, grid_direction_gray, local_maxima, median, positive_percentile_into,
+    refine_corner, saddle_response_into,
 };
 use crate::EidosResult;
 use eidos_calibration::PixelCoordinate;
-use eidos_core::FrameLease;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::{FrameLease, FrameRef};
+use eidos_frame::BorrowedLuma;
 
 const SADDLE_SCALES: [f64; 3] = [2.0, 3.0, 4.5];
 /// Outward ring neighbours a whole board may lack inside the image (ring
@@ -131,16 +134,59 @@ impl ChessboardDetector {
         self.board
     }
 
-    /// Detects the board in a one-byte luma frame.
-    pub fn detect_frame(&self, frame: &FrameLease) -> EidosResult<Option<ChessboardDetection>> {
-        let luma = LumaRef::from_frame(frame)?;
+    /// Detects the board in a one-byte luma frame: a lease from a pool with
+    /// any metadata type, read in place for the call.
+    pub fn detect_frame<M>(
+        &self,
+        frame: &FrameLease<M>,
+    ) -> EidosResult<Option<ChessboardDetection>> {
+        BorrowedLuma::with_frame(frame, |luma| self.detect_luma(luma.as_borrowed()))
+    }
+
+    /// [`ChessboardDetector::detect_frame`] over a [`FrameRef`].
+    pub fn detect_frame_ref(
+        &self,
+        frame: &FrameRef<'_>,
+    ) -> EidosResult<Option<ChessboardDetection>> {
+        let luma = BorrowedLuma::from_frame_ref(*frame)?;
         Ok(self.detect_luma(luma))
     }
 
+    pub(crate) fn detect_frame_ref_with_scratch(
+        &self,
+        frame: &FrameRef<'_>,
+        scratch: &mut ChessboardScratch,
+    ) -> EidosResult<Option<ChessboardDetection>> {
+        let luma = BorrowedLuma::from_frame_ref(*frame)?;
+        Ok(self.detect_luma_with_scratch(luma, scratch))
+    }
+
     /// Detects the board in a borrowed one-byte luma plane.
-    pub fn detect_luma(&self, luma: LumaRef<'_>) -> Option<ChessboardDetection> {
-        let gray = Gray::from_luma(luma).blur(self.config.pre_blur_sigma);
-        let candidates = self.candidates(&gray)?;
+    pub fn detect_luma(&self, luma: BorrowedLuma<'_>) -> Option<ChessboardDetection> {
+        let mut scratch = ChessboardScratch::default();
+        self.detect_luma_with_scratch(luma, &mut scratch)
+    }
+
+    pub(crate) fn detect_luma_with_scratch(
+        &self,
+        luma: BorrowedLuma<'_>,
+        scratch: &mut ChessboardScratch,
+    ) -> Option<ChessboardDetection> {
+        scratch.raw.fill_from_luma(luma);
+        scratch.blurred.width = scratch.raw.width;
+        scratch.blurred.height = scratch.raw.height;
+        scratch.raw.blur_into(
+            self.config.pre_blur_sigma,
+            &mut scratch.horiz,
+            &mut scratch.blurred.pixels,
+        );
+        let candidates = self.candidates_with_scratch(
+            &scratch.blurred,
+            &mut scratch.horiz,
+            &mut scratch.smooth,
+            &mut scratch.response,
+            &mut scratch.positive,
+        )?;
         let square = self.strongest_spacing(
             &candidates
                 .iter()
@@ -150,10 +196,10 @@ impl ChessboardDetector {
         if square < 4.0 {
             return None;
         }
-        let (gx, gy) = gray.gradients();
+        let gray = &scratch.blurred;
         let mut cands: Vec<Candidate> = Vec::with_capacity(candidates.len());
         for c in candidates {
-            if let Some(theta) = grid_direction(&gx, &gy, c.x, c.y, 0.3 * square) {
+            if let Some(theta) = grid_direction_gray(gray, c.x, c.y, 0.3 * square) {
                 cands.push(Candidate { theta, ..c });
             }
         }
@@ -165,7 +211,7 @@ impl ChessboardDetector {
         let placed = grow(&links, seed, self.board.corner_count() * 2 + 16)?;
         let (height, width, grid) =
             self.inner_window(&placed, &cands, (gray.width, gray.height))?;
-        self.orient(&cands, &gray, (height, width), &grid, square)
+        self.orient(&cands, gray, (height, width), &grid, square)
     }
 
     /// Median nearest-neighbour distance of the strongest candidates (`(x, y,
@@ -185,13 +231,21 @@ impl ChessboardDetector {
 
     /// Saddle candidates, refined to sub-pixel, without duplicates, as
     /// `Candidate`s (orientation filled in later).
-    fn candidates(&self, gray: &Gray) -> Option<Vec<Candidate>> {
-        let response = saddle_response(gray, &SADDLE_SCALES);
-        let threshold = self.config.response_fraction * positive_percentile(&response, 0.99);
+    fn candidates_with_scratch(
+        &self,
+        gray: &Gray,
+        horiz: &mut Vec<f32>,
+        smooth: &mut Vec<f32>,
+        response: &mut Vec<f32>,
+        positive: &mut Vec<f32>,
+    ) -> Option<Vec<Candidate>> {
+        saddle_response_into(gray, &SADDLE_SCALES, horiz, smooth, response);
+        let threshold =
+            self.config.response_fraction * positive_percentile_into(response, 0.99, positive);
         if threshold <= 0.0 {
             return None;
         }
-        let mut raw = local_maxima(&response, gray.width, gray.height, threshold);
+        let mut raw = local_maxima(response, gray.width, gray.height, threshold);
         raw.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(core::cmp::Ordering::Equal));
         raw.truncate(self.config.max_candidates);
         if raw.len() < 4 {
@@ -480,9 +534,9 @@ fn grow(
     seed: [usize; 4],
     cap: usize,
 ) -> Option<Vec<(usize, (i32, i32))>> {
-    use std::collections::{HashMap, VecDeque};
-    let mut at: HashMap<usize, (i32, i32)> = HashMap::new();
-    let mut owner: HashMap<(i32, i32), usize> = HashMap::new();
+    use alloc::collections::{BTreeMap, VecDeque};
+    let mut at: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
+    let mut owner: BTreeMap<(i32, i32), usize> = BTreeMap::new();
     let mut queue = VecDeque::new();
     let placements = [
         (seed[0], (0, 0)),
@@ -534,14 +588,14 @@ impl ChessboardDetector {
         cands: &[Candidate],
         (image_w, image_h): (usize, usize),
     ) -> Option<(usize, usize, Vec<Option<usize>>)> {
-        use std::collections::HashMap;
+        use alloc::collections::BTreeMap;
         let min_r = placed.iter().map(|p| p.1.0).min()?;
         let max_r = placed.iter().map(|p| p.1.0).max()?;
         let min_c = placed.iter().map(|p| p.1.1).min()?;
         let max_c = placed.iter().map(|p| p.1.1).max()?;
         let height = (max_r - min_r + 1) as usize;
         let width = (max_c - min_c + 1) as usize;
-        let mut occupied: HashMap<(i32, i32), usize> = HashMap::with_capacity(placed.len());
+        let mut occupied: BTreeMap<(i32, i32), usize> = BTreeMap::new();
         for &(index, (r, c)) in placed {
             occupied.insert((r - min_r, c - min_c), index);
         }

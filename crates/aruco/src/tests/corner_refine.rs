@@ -5,7 +5,7 @@ use crate::{
     DistortionCoefficients, LensModel, PointF, PointI, PoseArgs, RefinedCorners, RefinedPoseArgs,
     RefinedQuad, TagPoseEstimator, TagPoses, dictionary,
 };
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -82,7 +82,7 @@ fn refine_one(frame: &FrameLease, input: ArucoQuad) -> RefinedQuad {
     CornerRefiner::default()
         .apply_quads_into(
             CornerRefineQuadsArgs {
-                frame,
+                frame: frame.into(),
                 quads: &ArucoQuads { items: vec![input] },
             },
             &mut out,
@@ -167,36 +167,38 @@ fn small_tilted_square(seed: u32) -> (FrameLease, [(f32, f32); 4]) {
 
 #[test]
 fn small_tilted_square_corners_are_accurate_and_steady_under_noise() {
-    // Sixteen noisy frames of one scene: every corner within a tenth of a
-    // pixel, and the rms spread around each corner's mean (the jitter a
-    // static tag shows) under 0.03 px.
-    let mut sum = [(0.0f32, 0.0f32); 4];
-    let mut runs = Vec::new();
-    for seed in 0..16 {
-        let (frame, truth) = small_tilted_square(seed);
-        let input = quad(truth.map(|(x, y)| (x.round() as i32, y.round() as i32)));
-        let refined = refine_one(&frame, input);
-        assert!(refined.refined);
-        for (k, (corner, expected)) in refined.corners.iter().zip(truth).enumerate() {
-            assert!(
-                distance(*corner, expected) < 0.1,
-                "seed {seed}: {corner:?} vs {expected:?}"
-            );
-            sum[k].0 += corner.x;
-            sum[k].1 += corner.y;
+    crate::accel::conform_scalar(&["eidos.aruco.aruco_corner_refine"], || {
+        // Sixteen noisy frames of one scene: every corner within a tenth of a
+        // pixel, and the rms spread around each corner's mean (the jitter a
+        // static tag shows) under 0.03 px.
+        let mut sum = [(0.0f32, 0.0f32); 4];
+        let mut runs = Vec::new();
+        for seed in 0..16 {
+            let (frame, truth) = small_tilted_square(seed);
+            let input = quad(truth.map(|(x, y)| (x.round() as i32, y.round() as i32)));
+            let refined = refine_one(&frame, input);
+            assert!(refined.refined);
+            for (k, (corner, expected)) in refined.corners.iter().zip(truth).enumerate() {
+                assert!(
+                    distance(*corner, expected) < 0.1,
+                    "seed {seed}: {corner:?} vs {expected:?}"
+                );
+                sum[k].0 += corner.x;
+                sum[k].1 += corner.y;
+            }
+            runs.push(refined.corners);
         }
-        runs.push(refined.corners);
-    }
-    let count = runs.len() as f32;
-    let mean = sum.map(|(x, y)| (x / count, y / count));
-    let mut squares = 0.0f32;
-    for corners in &runs {
-        for (corner, centre) in corners.iter().zip(mean) {
-            squares += distance(*corner, centre).powi(2);
+        let count = runs.len() as f32;
+        let mean = sum.map(|(x, y)| (x / count, y / count));
+        let mut squares = 0.0f32;
+        for corners in &runs {
+            for (corner, centre) in corners.iter().zip(mean) {
+                squares += distance(*corner, centre).powi(2);
+            }
         }
-    }
-    let jitter = (squares / (4.0 * count)).sqrt();
-    assert!(jitter < 0.03, "jitter {jitter}");
+        let jitter = (squares / (4.0 * count)).sqrt();
+        assert!(jitter < 0.03, "jitter {jitter}");
+    });
 }
 
 #[test]
@@ -253,7 +255,7 @@ fn refines_decoded_marker_corners_in_detection_order() {
     refiner
         .apply_into(
             CornerRefineArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut out,
@@ -306,7 +308,7 @@ fn steady_state_refine_does_not_allocate() {
         refiner
             .apply_into(
                 CornerRefineArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &detections,
                 },
                 out,
@@ -331,6 +333,103 @@ fn steady_state_refine_does_not_allocate() {
     assert_eq!(thread_allocations(), before);
     assert_eq!(out.items.len(), 3);
     assert_eq!(poses.items.len(), 3);
+}
+
+#[test]
+fn steady_state_multiband_mask_decode_and_refine_do_not_allocate() {
+    struct SyncMultiBandExecutor(&'static [u32]);
+    impl eidos_core::BandExecutor for SyncMultiBandExecutor {
+        fn worker_count(&self) -> usize {
+            self.0.len()
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            eidos_core::for_each_weighted_band(total_rows, self.0, f);
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            eidos_core::for_each_weighted_band_mut(total_rows, dst_stride, dst, self.0, f);
+        }
+    }
+
+    let exec = SyncMultiBandExecutor(&[3, 2, 1]);
+    let frame = square_frame(160, 20, 140, 9);
+    let mut mask_prep = crate::ArucoMaskPrep::new(crate::ArucoMaskPrepConfig::default());
+    let mut runs = crate::CompactRunImage::default();
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let mut decoder = crate::QuadDetectionDecoder::new(dict, dict.max_correction_bits);
+    let mut decoded = ArucoDetections::default();
+    let mut refiner = CornerRefiner::default();
+    let mut refined = RefinedCorners::default();
+    let quads = ArucoQuads {
+        items: vec![
+            quad([(21, 19), (138, 21), (141, 139), (19, 140)]),
+            quad([(20, 20), (140, 20), (140, 140), (20, 140)]),
+            quad([(19, 21), (141, 19), (139, 141), (21, 139)]),
+        ],
+    };
+
+    // Warm up persistent worker pools and outputs.
+    mask_prep
+        .apply_runs_with_executor(&frame, &mut runs, &exec)
+        .expect("warmup runs");
+    decoder
+        .apply_into_with_executor(
+            crate::DecodeQuadsArgs {
+                frame: (&frame).into(),
+                quads: &quads,
+            },
+            &mut decoded,
+            &exec,
+        )
+        .expect("warmup decode");
+    refiner
+        .apply_quads_into_with_executor(
+            CornerRefineQuadsArgs {
+                frame: (&frame).into(),
+                quads: &quads,
+            },
+            &mut refined,
+            &exec,
+        )
+        .expect("warmup refine");
+
+    let before = thread_allocations();
+    for _ in 0..4 {
+        mask_prep
+            .apply_runs_with_executor(&frame, &mut runs, &exec)
+            .expect("runs");
+        decoder
+            .apply_into_with_executor(
+                crate::DecodeQuadsArgs {
+                    frame: (&frame).into(),
+                    quads: &quads,
+                },
+                &mut decoded,
+                &exec,
+            )
+            .expect("decode");
+        refiner
+            .apply_quads_into_with_executor(
+                CornerRefineQuadsArgs {
+                    frame: (&frame).into(),
+                    quads: &quads,
+                },
+                &mut refined,
+                &exec,
+            )
+            .expect("refine");
+    }
+    assert_eq!(
+        thread_allocations(),
+        before,
+        "steady-state multi-band mask/decode/refine must not allocate"
+    );
+    assert_eq!(refined.items.len(), 3);
 }
 
 #[test]

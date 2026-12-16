@@ -4,18 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Temporal smoothing and stabilization for Eidos."
 
 [dependencies]
 eidos-aruco.workspace = true
-eidos-core = { workspace = true, features = ["std"] }
-eidos-frame = { workspace = true, features = ["std"] }
+eidos-core.workspace = true
+eidos-frame.workspace = true
 serde = { workspace = true, optional = true }
 
 [features]
-default = []
+default = ["std"]
+std = ["eidos-aruco/std", "eidos-core/std", "eidos-frame/std"]
 serde = ["dep:serde"]
 
 [lints]

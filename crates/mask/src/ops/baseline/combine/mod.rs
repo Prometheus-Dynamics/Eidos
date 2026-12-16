@@ -1,5 +1,6 @@
 pub(crate) use super::*;
 use crate::luma_vector::{map_pair, nonzero};
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::vector::{Map2, U8x};
 pub(crate) fn combine_frames(
     op: MaskCombineOp,
@@ -35,7 +36,7 @@ pub(crate) fn combine_frames(
             let data = band.data_mut();
             // Tight planes combine a whole band in one kernel call.
             if stride == row_bytes
-                && let Some((lhs, rhs)) = tight
+                && let Some((lhs, rhs)) = &tight
             {
                 let span = start * row_bytes..(start + count) * row_bytes;
                 let (Some(lhs), Some(rhs)) = (lhs.get(span.clone()), rhs.get(span)) else {
@@ -131,39 +132,51 @@ mod vector_tests {
 
     #[test]
     fn combine_rows_match_the_scalar_rule_for_every_op_and_tail() {
-        let ops = [
-            MaskCombineOp::And,
-            MaskCombineOp::Or,
-            MaskCombineOp::Xor,
-            MaskCombineOp::Subtract,
-            MaskCombineOp::Replace,
-        ];
-        let pick = |i: usize, seed: usize| [0u8, 1, 127, 128, 255, 0, 3][(i * seed + i / 3) % 7];
-        for op in ops {
-            for width in (0..70).chain([257, 1000]) {
-                let lhs: Vec<u8> = (0..width).map(|i| pick(i, 5)).collect();
-                let rhs: Vec<u8> = (0..width).map(|i| pick(i, 3)).collect();
-                let expected: Vec<u8> = lhs
-                    .iter()
-                    .zip(&rhs)
-                    .map(|(&l, &r)| {
-                        let (l, r) = (l != 0, r != 0);
-                        let on = match op {
-                            MaskCombineOp::And => l && r,
-                            MaskCombineOp::Or => l || r,
-                            MaskCombineOp::Xor => l ^ r,
-                            MaskCombineOp::Subtract => l && !r,
-                            MaskCombineOp::Replace => l,
-                        };
-                        if on { 255 } else { 0 }
-                    })
-                    .collect();
-                for native in [false, true] {
-                    let mut actual = vec![9u8; width];
-                    combine_row(op, &lhs, &rhs, &mut actual, native);
-                    assert_eq!(actual, expected, "{op:?} width={width} native={native}");
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.combine", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.combine", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.combine", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.combine", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.combine", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let ops = [
+                    MaskCombineOp::And,
+                    MaskCombineOp::Or,
+                    MaskCombineOp::Xor,
+                    MaskCombineOp::Subtract,
+                    MaskCombineOp::Replace,
+                ];
+                let pick =
+                    |i: usize, seed: usize| [0u8, 1, 127, 128, 255, 0, 3][(i * seed + i / 3) % 7];
+                for op in ops {
+                    for width in (0..70).chain([257, 1000]) {
+                        let lhs: Vec<u8> = (0..width).map(|i| pick(i, 5)).collect();
+                        let rhs: Vec<u8> = (0..width).map(|i| pick(i, 3)).collect();
+                        let expected: Vec<u8> = lhs
+                            .iter()
+                            .zip(&rhs)
+                            .map(|(&l, &r)| {
+                                let (l, r) = (l != 0, r != 0);
+                                let on = match op {
+                                    MaskCombineOp::And => l && r,
+                                    MaskCombineOp::Or => l || r,
+                                    MaskCombineOp::Xor => l ^ r,
+                                    MaskCombineOp::Subtract => l && !r,
+                                    MaskCombineOp::Replace => l,
+                                };
+                                if on { 255 } else { 0 }
+                            })
+                            .collect();
+                        for native in [false, true] {
+                            let mut actual = vec![9u8; width];
+                            combine_row(op, &lhs, &rhs, &mut actual, native);
+                            assert_eq!(actual, expected, "{op:?} width={width} native={native}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }

@@ -100,23 +100,23 @@ impl AdaptiveGaussianThreshold {
             dst_format,
             full_region(args.src),
             || {
-                let mut args = args;
+                let args = args;
                 let rule = MeanRule {
                     offset: config.offset,
                     polarity: ThresholdPolarity::Binary,
                 };
                 if config.radius == 3
                     && binomial3_threshold_supported(rule)
-                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
+                    && let Some(executor) = try_parallel(args.src, &mut *args.dst, |rows, dst| {
                         parallel.threshold(rule, 3, true, rows, dst)
                     })?
                 {
                     return Ok(executor);
                 }
-                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_mask_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
 
                 let source_rows = source.rows()?;
@@ -219,21 +219,21 @@ impl BradleyRothThreshold {
                         reason: "Bradley-Roth threshold sensitivity must be <= 1000 milli-units",
                     });
                 }
-                let mut args = args;
+                let args = args;
                 let rule = BradleyRothRule {
                     keep_milli: i32::from(1000 - config.sensitivity_milli),
                 };
                 if box_threshold_supported(rule, config.radius)
-                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
+                    && let Some(executor) = try_parallel(args.src, &mut *args.dst, |rows, dst| {
                         parallel.threshold(rule, config.radius, false, rows, dst)
                     })?
                 {
                     return Ok(executor);
                 }
-                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_mask_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
 
                 let source_rows = source.rows()?;
@@ -245,8 +245,8 @@ impl BradleyRothThreshold {
                         reason: "Bradley-Roth threshold source luma shape and destination mask shape differ",
                     });
                 }
-                if bradley_roth_vector_route(rule, config.radius, source_rows) {
-                    column_planes.resize(window_threshold_buffer_len(source_rows), 0);
+                if bradley_roth_vector_route(rule, config.radius, &source_rows) {
+                    column_planes.resize(window_threshold_buffer_len(&source_rows), 0);
                     let rows = 0..source_rows.len();
                     return box_threshold_rows(
                         rule,
@@ -280,160 +280,6 @@ eidos_core::impl_cv_instrumented_op!(
 const BRADLEY_ROTH_THRESHOLD_PATHS: &[CvPathDeclaration] =
     &luma_to_mask_paths(CvOperationId::MaskBradleyRothThreshold);
 
-impl BoxLocalHighPassThreshold {
-    pub fn new(config: BoxLocalHighPassThresholdConfig) -> Self {
-        Self {
-            config,
-            threshold: AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
-                radius: config.radius,
-                offset: config.dark_contrast,
-            }),
-        }
-    }
-
-    pub fn config(&self) -> BoxLocalHighPassThresholdConfig {
-        self.config
-    }
-
-    pub fn diagnostics(&self) -> AdaptiveMeanThresholdDiagnostics {
-        self.threshold.diagnostics()
-    }
-
-    pub fn scratch_diagnostics(&self) -> ScratchDiagnostics {
-        self.threshold.scratch_diagnostics()
-    }
-
-    pub fn apply(&mut self, args: ThresholdArgs<'_>) -> EidosResult<()> {
-        self.threshold
-            .apply_with_polarity(args, ThresholdPolarity::BinaryInv)
-    }
-
-    pub fn apply_runs(&mut self, src: &FrameLease, dst: &mut RunImage) -> EidosResult<()> {
-        self.threshold
-            .apply_runs_with_polarity(src, dst, ThresholdPolarity::BinaryInv)
-    }
-
-    pub fn apply_runs_with_polarity(
-        &mut self,
-        src: &FrameLease,
-        dst: &mut RunImage,
-        polarity: ThresholdPolarity,
-    ) -> EidosResult<()> {
-        self.threshold.apply_runs_with_polarity(src, dst, polarity)
-    }
-
-    pub fn apply_runs_range(
-        &mut self,
-        src: &FrameLease,
-        dst: &mut Vec<BinaryRun>,
-        row_start: usize,
-        row_end: usize,
-    ) -> EidosResult<()> {
-        self.threshold.apply_runs_range_with_polarity(
-            src,
-            dst,
-            ThresholdPolarity::BinaryInv,
-            row_start,
-            row_end,
-        )
-    }
-
-    pub fn apply_runs_range_with_polarity(
-        &mut self,
-        src: &FrameLease,
-        dst: &mut Vec<BinaryRun>,
-        polarity: ThresholdPolarity,
-        row_start: usize,
-        row_end: usize,
-    ) -> EidosResult<()> {
-        self.threshold
-            .apply_runs_range_with_polarity(src, dst, polarity, row_start, row_end)
-    }
-
-    pub fn apply_dark_bright_runs_range(
-        &mut self,
-        src: &FrameLease,
-        dark_dst: &mut Vec<BinaryRun>,
-        bright_dst: &mut Vec<BinaryRun>,
-        bright_offset: i16,
-        row_start: usize,
-        row_end: usize,
-    ) -> EidosResult<()> {
-        self.threshold.apply_dark_bright_runs_range(
-            src,
-            dark_dst,
-            bright_dst,
-            bright_offset,
-            row_start,
-            row_end,
-        )
-    }
-
-    pub fn apply_compact_runs(
-        &mut self,
-        src: &FrameLease,
-        dst: &mut CompactRunImage,
-    ) -> EidosResult<()> {
-        self.threshold
-            .apply_compact_runs_with_polarity(src, dst, ThresholdPolarity::BinaryInv)
-    }
-
-    pub fn apply_compact_runs_range_with_polarity(
-        &mut self,
-        src: &FrameLease,
-        dst: &mut CompactRunImage,
-        polarity: ThresholdPolarity,
-        row_start: usize,
-        row_end: usize,
-    ) -> EidosResult<()> {
-        self.threshold
-            .apply_compact_runs_range_with_polarity(src, dst, polarity, row_start, row_end)
-    }
-
-    pub fn apply_compact_runs_mask_range_with_polarity(
-        &mut self,
-        src: &FrameLease,
-        dst: &mut CompactRunImage,
-        mask_rows: &mut [u8],
-        polarity: ThresholdPolarity,
-        row_start: usize,
-        row_end: usize,
-    ) -> EidosResult<()> {
-        self.threshold.apply_compact_runs_mask_range_with_polarity(
-            src, dst, mask_rows, polarity, row_start, row_end,
-        )
-    }
-
-    pub fn apply_bitmask(&mut self, src: &FrameLease, dst: &mut BitMaskImage) -> EidosResult<()> {
-        self.threshold
-            .apply_bitmask_with_polarity(src, dst, ThresholdPolarity::BinaryInv)
-    }
-
-    pub fn apply_bitmask_range_with_polarity(
-        &mut self,
-        src: &FrameLease,
-        dst: &mut BitMaskImage,
-        polarity: ThresholdPolarity,
-        row_start: usize,
-        row_end: usize,
-    ) -> EidosResult<()> {
-        self.threshold
-            .apply_bitmask_range_with_polarity(src, dst, polarity, row_start, row_end)
-    }
-
-    pub fn apply_roi(&mut self, args: RoiThresholdArgs<'_>) -> EidosResult<()> {
-        self.threshold
-            .apply_roi_with_polarity(args, ThresholdPolarity::BinaryInv)
-    }
-
-    pub fn apply_with_output<'a>(
-        &mut self,
-        args: ThresholdOutputArgs<'a>,
-    ) -> EidosResult<MaskOutputResult<'a>> {
-        apply_threshold_output(args, |src, dst| self.apply(ThresholdArgs { src, dst }))
-    }
-}
-
 /// Whether Bradley-Roth runs on the vector box rows: a vector backend is
 /// selected, the window fits the column planes and 32-bit lanes, and the
 /// scalar route's saturating `u32` integral never saturates, so both
@@ -441,7 +287,7 @@ impl BoxLocalHighPassThreshold {
 fn bradley_roth_vector_route(
     rule: BradleyRothRule,
     radius: usize,
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
 ) -> bool {
     let integral_max = 2 * 255 * (src.width() as u64) * (src.len() as u64);
     crate::luma_vector::vector_hardware_selected()

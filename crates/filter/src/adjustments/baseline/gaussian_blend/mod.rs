@@ -93,20 +93,42 @@ pub(crate) fn gaussian_blur_into_scratch(
     border: crate::BorderMode,
     blurred: &mut Vec<u8>,
     kernel: &mut Vec<u32>,
+    exact: &mut crate::blur::baseline::GaussianExactScratch,
 ) -> EidosResult<usize> {
     let source = luma_source(frame.as_frame(), LumaPolicy::PreferNative)?;
     let rows = source.rows()?;
     let width = rows.width();
     let height = rows.len();
+    // Past radius 6 the window sums outgrow u32: the Gaussian blur's exact
+    // route (u64 or 320-bit sums, exact binomial weights), which refuses a
+    // radius above 63 as `GaussianBlur` does.
+    if radius > crate::blur::baseline::GAUSSIAN_U32_MAX_RADIUS {
+        if radius > crate::blur::baseline::GAUSSIAN_MAX_RADIUS {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-filter::sharpen".to_owned(),
+                reason: "radius is above 63".to_owned(),
+            });
+        }
+        blurred.resize(width.saturating_mul(height), 0);
+        crate::blur::baseline::gaussian_blur_exact_into(
+            crate::BlurConfig { radius, border },
+            &rows,
+            blurred,
+            exact,
+        )?;
+        return Ok(width);
+    }
     blurred.resize(width.saturating_mul(height), 0);
     prepare_gaussian_integer_kernel(radius as usize, kernel);
     if border == crate::BorderMode::Clamp && radius == 1 {
         kernel.resize(width.saturating_mul(3), 0);
-        return gaussian_blur_3x3_separable_clamp(rows, blurred, kernel).map(|()| width);
+        return gaussian_blur_3x3_separable_clamp(&rows, blurred, kernel).map(|()| width);
     }
+    // Radius 6 and below: the weights total 4^r <= 2^12, so a window sums to
+    // at most 255 * 2^24 and its rounding half still fits u32.
     let radius = radius as i32;
     let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
-    let area = kernel_sum.saturating_mul(kernel_sum).max(1);
+    let area = kernel_sum * kernel_sum;
     for y in 0..height {
         for x in 0..width {
             let mut sum = 0u32;
@@ -114,8 +136,8 @@ pub(crate) fn gaussian_blur_into_scratch(
                 let wy = kernel[(yy - (y as i32 - radius)) as usize];
                 for xx in x as i32 - radius..=x as i32 + radius {
                     let wx = kernel[(xx - (x as i32 - radius)) as usize];
-                    let value = sample_luma(border, rows, width, height, xx, yy)?;
-                    sum = sum.saturating_add((value as u32).saturating_mul(wx).saturating_mul(wy));
+                    let value = sample_luma(border, &rows, width, height, xx, yy)?;
+                    sum += u32::from(value) * wx * wy;
                 }
             }
             blurred[y * width + x] = ((sum + area / 2) / area).min(255) as u8;
@@ -134,14 +156,16 @@ pub(crate) fn blend_gaussian_3x3_clamp_in_place(
     let height = shape.height;
     horizontal_sums.resize(width.saturating_mul(3), 0);
     let mut tags = [usize::MAX; 3];
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "luma plane is missing",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "luma plane is missing",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     for y in 0..height {
         let y0 = y.saturating_sub(1);
         let y1 = y;
@@ -202,14 +226,16 @@ pub(crate) fn blend_gaussian_3x3_clamp_linear_in_place(
     let mut backend = CvBackendKind::ScalarSpecialized;
     horizontal_sums.resize(width.saturating_mul(3), 0);
     let mut tags = [usize::MAX; 3];
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "luma plane is missing",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "luma plane is missing",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     for y in 0..height {
         let y0 = y.saturating_sub(1);
         let y1 = y;
@@ -469,7 +495,7 @@ pub(crate) fn horizontal_3tap_native_row_u16(data: &[u8], width: usize, out: &mu
 }
 
 pub(crate) fn gaussian_blur_3x3_separable_clamp(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     blurred: &mut [u8],
     horizontal_sums: &mut [u32],
 ) -> EidosResult<()> {
@@ -495,7 +521,7 @@ pub(crate) fn gaussian_blur_3x3_separable_clamp(
 }
 
 pub(crate) fn ensure_horizontal_3tap_row(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     y: usize,
     horizontal_sums: &mut [u32],

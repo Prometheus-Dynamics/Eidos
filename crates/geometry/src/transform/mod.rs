@@ -3,6 +3,7 @@ use crate::{
     CropArgs, EidosResult, FlipArgs, FlipAxis, FrameCropper, FrameFlipper, FrameRotator, RectI,
     RotateArgs, Rotation,
 };
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
@@ -11,7 +12,7 @@ use eidos_core::{
 };
 use eidos_frame::vector::{U8Kernel, U8x};
 use eidos_frame::{
-    FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
+    FrameFormatClass, validate_no_alias_if_required_ref, validate_readable_ref, validate_writable,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -673,7 +674,7 @@ fn copy_reversed_plane_rows_serial(
 /// Vertical flip is therefore a reversed row copy; horizontal flip reverses
 /// pixels only; flip-both and rotate-180 select both transformations.
 fn transfer_visible_rows_serial(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     width: usize,
     height: usize,
@@ -725,13 +726,22 @@ fn transfer_visible_rows_serial(
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: "reversed source plane is shorter than its visible span".to_owned(),
         })?;
-    let mut dst_planes = dst.planes_mut();
-    let dst_data = dst_planes
-        .first_mut()
-        .and_then(|plane| plane.data().get_mut(..dst_span))
+    let dst_mutability = dst.mutability();
+    let mut dst_write = dst.write().ok_or(EidosError::FrameNotWritable {
+        mutability: dst_mutability,
+    })?;
+    let dst_plane = dst_write
+        .plane(0)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
-            reason: "reversed destination plane is shorter than its visible span".to_owned(),
+            reason: "reversed destination plane is missing".to_owned(),
         })?;
+    let dst_data =
+        dst_plane
+            .data
+            .get_mut(..dst_span)
+            .ok_or_else(|| EidosError::InvalidFrameLayout {
+                reason: "reversed destination plane is shorter than its visible span".to_owned(),
+            })?;
 
     if !reverse_pixels {
         copy_reversed_plane_rows_serial(

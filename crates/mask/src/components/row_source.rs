@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 pub(in crate::components) fn component_roi_rows<'a>(
     mask: &'a eidos_core::MaskFrame,
@@ -83,10 +84,24 @@ impl ComponentRowSource for ComponentRoiRows<'_> {
 }
 
 impl ComponentRowSource for eidos_core::VisibleRows<'_> {
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]> {
         self.row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor { reason })
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor { reason })
+    }
+}
+
+impl ComponentRowSource for eidos_core::RowSlice<'_> {
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
+    fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]> {
+        eidos_core::RowSlice::row(self, y)
+            .map(|row| row.data())
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor { reason })
     }
 }
 

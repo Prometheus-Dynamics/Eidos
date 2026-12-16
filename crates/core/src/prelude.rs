@@ -8,6 +8,7 @@
 //! other float methods `core` lacks; where std is linked its inherent
 //! methods win, so std builds call exactly what they called before.
 
+pub use crate::frame_compat::FrameLeaseCompat as _;
 pub use crate::math::Float as _;
 pub use alloc::borrow::ToOwned;
 pub use alloc::boxed::Box;

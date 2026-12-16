@@ -3,7 +3,7 @@ use super::*;
 use eidos_core::prelude::*;
 pub fn extract_quad_luma_patch(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     quad: SampleQuad,
     patch: SampleSize,
@@ -20,7 +20,7 @@ pub fn extract_quad_luma_patch(
 
 pub fn extract_quad_color_patch(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     source: SampleSize,
     quad: SampleQuad,
     patch: SampleSize,
@@ -37,7 +37,7 @@ pub fn extract_quad_color_patch(
 
 pub fn fill_quad_luma_patch(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     quad: SampleQuad,
     patch: SampleSize,
@@ -63,7 +63,7 @@ pub fn fill_quad_luma_patch(
 
 pub fn fill_quad_color_patch(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     source: SampleSize,
     quad: SampleQuad,
     patch: SampleSize,

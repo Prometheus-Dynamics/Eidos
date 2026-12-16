@@ -90,3 +90,25 @@ caller, a survey, or a person.
   baselines first, then both pushed. Accuracy is measured against ground
   truth (synthetic scenes, then public datasets), and speed per frame on the
   target CPU, one core unless stated.
+
+## Dependencies
+
+Eidos stands alone: no application code, fixtures or domain file formats. An
+application's need is a valid reason for a feature, but the feature is built
+in its general form and named in computer-vision terms; the library crates
+name no product (`scripts/check-standalone-names.sh`). Organisation crates
+enter only at fixed points:
+
+- **Styx:** only the `next` leaf crates for frames and their basics:
+  `styx-frame` (zero-copy frames, buffer pools), `styx-format`,
+  `styx-controls`, `styx-math`, `styx-simd`, and `styx-daedalus` (the
+  `styx:frame` graph value) in `crates/daedalus`. Styx `next` has no
+  umbrella crate, and its frames carry no pyramid companions: levels are
+  Eidos's (`eidos_frame::pyramid`). Eidos does not depend on any other Styx crate.
+- **Daedalus:** only in `crates/daedalus` and `crates/daedalus-plugin`, the
+  graph nodes and the plugin. The other crates never depend on it.
+- **Lemnos:** never directly; it comes in only through Styx's frame crates.
+
+Where a dependency already provides something, Eidos uses it and sends
+improvements upstream rather than keeping its own copy. Where it lacks an API
+Eidos needs, the gap is named to its owners.

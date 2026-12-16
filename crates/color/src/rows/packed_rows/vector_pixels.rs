@@ -245,7 +245,7 @@ pub(crate) fn map_rgb_rows<M: Map3I32>(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     let mut result = Ok(CvBackendKind::ScalarSpecialized);

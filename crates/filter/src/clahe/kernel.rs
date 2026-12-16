@@ -150,11 +150,11 @@ pub(super) fn build_touched_equalize_table_64(
 
     let add_each = excess / 64;
     let remainder = excess % 64;
-    let cdf_min = if add_each > 0 || remainder > 0 {
-        add_each + u32::from(remainder > 0)
-    } else {
-        histogram[touched_bins[0] as usize]
-    };
+    // The redistributed CDF at the darkest occupied bin, so that bin maps
+    // to 0 with or without clipping.
+    let first = usize::from(touched_bins[0]);
+    let cdf_min = redistributed_cdf(add_each, remainder, 0, first + 1)
+        + clipped_count(histogram[first], clip_limit);
     if cdf_min == total {
         for bin in touched_bins.iter().copied() {
             write_clahe_64_table_bin_identity(table, bin);
@@ -215,6 +215,14 @@ pub(super) fn apply_tile_table_64(
                 reason: "CLAHE 64-bin tile destination row is outside frame data",
             },
         )?;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if super::rvv::map_row(row, table, 2) {
+            continue;
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if super::neon::map_row(row, table, 2) {
+            continue;
+        }
         for value in row {
             *value = table[(*value >> 2) as usize];
         }
@@ -239,6 +247,22 @@ pub(super) fn apply_tile_table_64_8x8(
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "CLAHE 64-bin 8x8 tile destination is outside frame data",
         });
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if eidos_frame::rvv::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::rvv::map_row(&mut data[start..start + 8], table, 2);
+        }
+        return Ok(());
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::neon::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::neon::map_row(&mut data[start..start + 8], table, 2);
+        }
+        return Ok(());
     }
     for y in tile.y0..tile.y0 + 8 {
         let start = tile.row_start(y, stride);
@@ -402,17 +426,15 @@ pub(super) fn build_touched_equalize_table(
 
     let add_each = excess / 256;
     let remainder = excess % 256;
-    let cdf_min = if add_each > 0 || remainder > 0 {
-        add_each + u32::from(remainder > 0)
-    } else if scan_histogram {
-        histogram
-            .iter()
-            .copied()
-            .find(|count| *count != 0)
-            .unwrap_or(0)
+    // The redistributed CDF at the darkest occupied bin, so that bin maps
+    // to 0 with or without clipping.
+    let first = if scan_histogram {
+        histogram.iter().position(|count| *count != 0).unwrap_or(0)
     } else {
-        histogram[touched_bins[0] as usize]
+        usize::from(touched_bins[0])
     };
+    let cdf_min = redistributed_cdf(add_each, remainder, 0, first + 1)
+        + clipped_count(histogram[first], clip_limit);
     if let Some(stage) = stage {
         timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
     }
@@ -644,6 +666,15 @@ fn equalized_value(delta: u32, denominator: u32) -> u8 {
 }
 
 #[inline(always)]
+fn clipped_count(count: u32, clip_limit: u32) -> u32 {
+    if clip_limit == 0 {
+        count
+    } else {
+        count.min(clip_limit)
+    }
+}
+
+#[inline(always)]
 fn redistributed_cdf(add_each: u32, remainder: u32, start: usize, end: usize) -> u32 {
     if end <= start {
         return 0;
@@ -674,6 +705,14 @@ pub(super) fn apply_tile_table(
                 reason: "CLAHE tile destination row is outside frame data",
             },
         )?;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if super::rvv::map_row(row, table, 0) {
+            continue;
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if super::neon::map_row(row, table, 0) {
+            continue;
+        }
         for value in row {
             *value = table[*value as usize];
         }
@@ -698,6 +737,22 @@ pub(super) fn apply_tile_table_8x8(
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "CLAHE 8x8 tile destination is outside frame data",
         });
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if eidos_frame::rvv::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::rvv::map_row(&mut data[start..start + 8], table, 0);
+        }
+        return Ok(());
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::neon::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::neon::map_row(&mut data[start..start + 8], table, 0);
+        }
+        return Ok(());
     }
     for y in tile.y0..tile.y0 + 8 {
         let start = tile.row_start(y, stride);

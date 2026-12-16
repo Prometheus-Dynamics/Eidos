@@ -26,19 +26,22 @@
 //!   to a rounding boundary can differ by one and flip a test.
 //! - Only `WTA_K = 2` and `first_level = 0`, and no detection mask.
 
+use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_core::FrameRef;
+use eidos_frame::BorrowedLuma;
 
 use crate::fast::{FastScratch, detect_fast};
 use crate::image::round_even;
 use crate::pattern::ORB_PATTERN_31;
 use crate::pyramid::{PaddedView, Pyramid, level_centre};
 use crate::route::Route;
-use crate::{BinaryDescriptors, EidosResult, FastConfig, FastType, GreyImage, KeyPoint};
+use crate::{BinaryDescriptors, EidosResult, FastConfig, FastType, KeyPoint};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, EidosError,
-    FourCc, FrameLease,
+    FourCc,
 };
 
 /// Bytes of an ORB (or BRIEF) descriptor: 256 tests.
@@ -137,8 +140,12 @@ pub(crate) const ORB_PATHS: &[CvPathDeclaration] = &[
     ),
 ];
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -168,7 +175,7 @@ impl Orb {
     /// `detectAndCompute` without a mask), replacing both outputs.
     pub fn detect_and_compute(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
@@ -183,16 +190,17 @@ impl Orb {
 
     /// [`detect_and_compute`](Self::detect_and_compute) on the luma plane
     /// of `frame`.
-    pub fn detect_and_compute_frame(
+    pub fn detect_and_compute_frame<'f>(
         &mut self,
-        frame: &FrameLease,
+        frame: impl Into<FrameRef<'f>>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
-        let image = GreyImage::from_frame(frame)?;
+        let frame = frame.into();
+        let image = BorrowedLuma::from_frame_ref(frame)?;
         self.run(
             image,
-            frame.meta().format.code,
+            frame.format().code,
             keypoints,
             Some(descriptors),
             Route::best(),
@@ -202,7 +210,7 @@ impl Orb {
     /// Detects keypoints only.
     pub fn detect(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         keypoints: &mut Vec<KeyPoint>,
     ) -> EidosResult<()> {
         self.run(image, FourCc::R8, keypoints, None, Route::best())
@@ -216,14 +224,14 @@ impl Orb {
     /// needs.
     pub fn compute(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
         let config = self.config;
         validate(config)?;
         self.metrics
-            .measure(FourCc::R8, FourCc::R8, image.dimensions(), || {
+            .measure(FourCc::R8, FourCc::R8, grey_dimensions(&image), || {
                 if keypoints.iter().any(|k| k.octave < 0) {
                     return Err(EidosError::InvalidFrameDescriptor {
                         reason: "ORB keypoint octaves must not be negative",
@@ -254,7 +262,7 @@ impl Orb {
                 keypoints.clear();
                 keypoints.extend_from_slice(&self.grouped);
                 self.pyramid.build(
-                    image,
+                    &image,
                     levels,
                     config.scale_factor,
                     pyramid_border(config),
@@ -282,7 +290,7 @@ impl Orb {
 
     pub(crate) fn run(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         format: FourCc,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: Option<&mut BinaryDescriptors>,
@@ -301,9 +309,9 @@ impl Orb {
             umax,
             ..
         } = self;
-        metrics.measure(format, FourCc::R8, image.dimensions(), || {
+        metrics.measure(format, FourCc::R8, grey_dimensions(&image), || {
             pyramid.build(
-                image,
+                &image,
                 config.n_levels as usize,
                 config.scale_factor,
                 pyramid_border(config),
@@ -365,6 +373,31 @@ fn pyramid_border(config: OrbConfig) -> usize {
     let half_patch = config.patch_size as usize / 2;
     let desc_patch = (half_patch as f64 * core::f64::consts::SQRT_2).ceil() as usize;
     (config.edge_threshold as usize).max(desc_patch.max(HARRIS_BLOCK_SIZE / 2)) + 1
+}
+
+/// ORB's test pattern for `patch_size` (OpenCV's learned pattern at 31,
+/// its seeded random one otherwise): test `t` compares `(x0, y0)` with
+/// `(x1, y1)`. With [`orb_pyramid_border`] and [`orb_validate`], what a GPU
+/// form of [`Orb::compute`] and [`crate::Brief`] needs (eidos-daedalus).
+#[doc(hidden)]
+pub fn orb_test_pattern(patch_size: u32) -> Vec<[i8; 4]> {
+    if patch_size == 31 {
+        ORB_PATTERN_31.to_vec()
+    } else {
+        random_pattern(patch_size as i32)
+    }
+}
+
+/// The padding of [`Orb`]'s pyramid for `config`.
+#[doc(hidden)]
+pub fn orb_pyramid_border(config: OrbConfig) -> usize {
+    pyramid_border(config)
+}
+
+/// [`Orb`]'s check of `config`.
+#[doc(hidden)]
+pub fn orb_validate(config: OrbConfig) -> EidosResult<()> {
+    validate(config)
 }
 
 /// `KeyPointsFilter::runByImageBorder`.
@@ -446,7 +479,7 @@ fn detect_keypoints(
         let wanted = per_level[level];
         let image = pyramid.level(level);
         let view = pyramid.padded(level);
-        let kind = detect_fast(image, fast_config, fast, route, level_points);
+        let kind = detect_fast(&image, fast_config, fast, route, level_points);
         if level == 0 {
             backend = kind;
         }
@@ -457,6 +490,27 @@ fn detect_keypoints(
         };
         retain_best(level_points, keep, responses);
         if config.score == OrbScore::Harris {
+            #[cfg(feature = "rayon")]
+            if level_points.len() >= 128
+                && info.width * info.height >= 100_000
+                && rayon::current_num_threads() > 1
+            {
+                use rayon::prelude::*;
+                let chunk =
+                    (level_points.len() / (rayon::current_num_threads() * 4)).clamp(16, 128);
+                level_points.par_chunks_mut(chunk).for_each(|pts| {
+                    for point in pts {
+                        point.response =
+                            harris_response(view, point.x as isize, point.y as isize, route);
+                    }
+                });
+            } else {
+                for point in level_points.iter_mut() {
+                    point.response =
+                        harris_response(view, point.x as isize, point.y as isize, route);
+                }
+            }
+            #[cfg(not(feature = "rayon"))]
             for point in level_points.iter_mut() {
                 point.response = harris_response(view, point.x as isize, point.y as isize, route);
             }
@@ -469,6 +523,48 @@ fn detect_keypoints(
                 .then(a.y.total_cmp(&b.y))
                 .then(a.x.total_cmp(&b.x))
         });
+        let patch_scale = config.patch_size as f32 * info.scale;
+        let octave = level as i32;
+        #[cfg(feature = "rayon")]
+        if level_points.len() >= 128
+            && info.width * info.height >= 100_000
+            && rayon::current_num_threads() > 1
+        {
+            use rayon::prelude::*;
+            let chunk = (level_points.len() / (rayon::current_num_threads() * 4)).clamp(16, 128);
+            level_points.par_chunks_mut(chunk).for_each(|pts| {
+                for point in pts {
+                    point.angle = ic_angle(
+                        view,
+                        point.x as isize,
+                        point.y as isize,
+                        umax,
+                        half_patch,
+                        route,
+                    );
+                    point.octave = octave;
+                    point.size = patch_scale;
+                    point.x *= info.scale;
+                    point.y *= info.scale;
+                }
+            });
+        } else {
+            for point in level_points.iter_mut() {
+                point.angle = ic_angle(
+                    view,
+                    point.x as isize,
+                    point.y as isize,
+                    umax,
+                    half_patch,
+                    route,
+                );
+                point.octave = octave;
+                point.size = patch_scale;
+                point.x *= info.scale;
+                point.y *= info.scale;
+            }
+        }
+        #[cfg(not(feature = "rayon"))]
         for point in level_points.iter_mut() {
             point.angle = ic_angle(
                 view,
@@ -478,8 +574,8 @@ fn detect_keypoints(
                 half_patch,
                 route,
             );
-            point.octave = level as i32;
-            point.size = config.patch_size as f32 * info.scale;
+            point.octave = octave;
+            point.size = patch_scale;
             point.x *= info.scale;
             point.y *= info.scale;
         }
@@ -497,6 +593,10 @@ fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize, route: Route) ->
         Route::X86 => x86::harris_sums(image, x0, y0),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => neon::harris_sums(image, x0, y0),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::harris_sums(image, x0, y0),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => armv7::harris_sums(image, x0, y0),
         _ => None,
     };
     let (a, b, c) = sums.unwrap_or_else(|| harris_sums(image, x0, y0));
@@ -584,6 +684,10 @@ fn ic_angle(
         Route::X86 => x86::ic_moments(image, x, y, umax, half_patch),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => neon::ic_moments(image, x, y, umax, half_patch),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::ic_moments(image, x, y, umax, half_patch),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => armv7::ic_moments(image, x, y, umax, half_patch),
         _ => None,
     };
     let (m01, m10) = moments.unwrap_or_else(|| ic_moments(image, x, y, umax, half_patch));
@@ -673,6 +777,8 @@ pub(crate) struct Sampler {
     sides: [Vec<f32>; 4],
     /// Rotated, rounded offsets of the points from the keypoint's pixel.
     offsets: Vec<i32>,
+    reach_steered: usize,
+    reach_upright: usize,
 }
 
 impl Sampler {
@@ -682,6 +788,20 @@ impl Sampler {
         } else {
             random_pattern(patch_size as i32)
         };
+        let mut max_sq = 0u32;
+        let mut max_coord = 0u32;
+        for &[x0, y0, x1, y1] in &pattern {
+            for (x, y) in [(x0, y0), (x1, y1)] {
+                let ax = x.unsigned_abs() as u32;
+                let ay = y.unsigned_abs() as u32;
+                max_coord = max_coord.max(ax.max(ay));
+                max_sq = max_sq.max(ax * ax + ay * ay);
+            }
+        }
+        let r = max_sq.isqrt();
+        let ceil_r = if r * r < max_sq { r + 1 } else { r };
+        let reach_steered = (ceil_r + 1) as usize;
+        let reach_upright = max_coord as usize;
         let points = pattern
             .iter()
             .flat_map(|&[x0, y0, x1, y1]| [(x0, y0), (x1, y1)]);
@@ -696,6 +816,8 @@ impl Sampler {
             ys,
             sides,
             offsets: alloc::vec![0; TEST_POINTS],
+            reach_steered,
+            reach_upright,
         }
     }
 
@@ -703,16 +825,13 @@ impl Sampler {
     /// the described pixel: the point's distance from the keypoint, rounded
     /// up, plus one for the rotation's rounding (`steered`); otherwise the
     /// largest coordinate.
+    #[inline]
     pub(crate) fn reach(&self, steered: bool) -> usize {
-        let points = self.xs.iter().zip(&self.ys);
-        let reach = points.map(|(&x, &y)| {
-            if steered {
-                (f64::from(x).hypot(f64::from(y))).ceil() + 1.0
-            } else {
-                f64::from(x.abs().max(y.abs()))
-            }
-        });
-        reach.fold(0.0, f64::max) as usize
+        if steered {
+            self.reach_steered
+        } else {
+            self.reach_upright
+        }
     }
 
     /// Descriptors of `keypoints` (full-size coordinates) on the smoothed
@@ -728,71 +847,229 @@ impl Sampler {
         route: Route,
     ) {
         descriptors.reset(ORB_DESCRIPTOR_BYTES);
+        if keypoints.is_empty() {
+            return;
+        }
         let reach = self.reach(steered);
         let Self {
             xs,
             ys,
             sides,
             offsets,
+            ..
         } = self;
         let _ = (&sides, reach);
-        for keypoint in keypoints {
-            let level = if steered { keypoint.octave as usize } else { 0 };
-            let info = pyramid.levels[level];
-            let image = pyramid.smoothed_padded(level);
-            let (cx, cy) = level_centre(keypoint, info);
-            let (a, b) = if steered {
-                let angle = keypoint.angle * (core::f64::consts::PI / 180.0) as f32;
-                (f64::from(angle).cos() as f32, f64::from(angle).sin() as f32)
-            } else {
-                (1.0, 0.0)
-            };
-            let words = descriptors.push_zeroed();
-            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-            if route == Route::X86 && x86::describe(image, cx, cy, a, b, sides, reach, words) {
-                continue;
-            }
+        if !steered {
+            // Unrotated BRIEF: every keypoint is on level 0 with (a, b) = (1, 0),
+            // so the 256 (first, second) byte offset pairs are constant across
+            // all keypoints.
+            let info = pyramid.levels[0];
+            let image = pyramid.smoothed_padded(0);
             let stride = image.stride();
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-            if route == Route::Neon {
-                // The rotated offsets in vector lanes, the tests as below.
-                let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
-                neon::rotated_offsets(sides, a, b, stride as i32, first, second);
-                let centre = cy * stride + cx;
-                for (word, (first, second)) in words
-                    .iter_mut()
-                    .zip(first.chunks_exact(64).zip(second.chunks_exact(64)))
-                {
-                    let mut bits = 0u64;
-                    for (bit, (&f, &s)) in first.iter().zip(second).enumerate() {
-                        let less = image.at_offset(centre + f as isize)
-                            < image.at_offset(centre + s as isize);
-                        bits |= u64::from(less) << bit;
-                    }
-                    *word = bits;
-                }
-                continue;
-            }
-            let _ = route;
-            // OpenCV's `GET_VALUE`: `x = px a - py b`, `y = px b + py a`,
-            // each rounded half to even; one pass over all points.
             let row = stride as i32;
-            for ((offset, &px), &py) in offsets.iter_mut().zip(xs.iter()).zip(ys.iter()) {
-                let x = px * a - py * b;
-                let y = px * b + py * a;
-                *offset = round_even(y) as i32 * row + round_even(x) as i32;
+            let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
+            for t in 0..TEST_POINTS / 2 {
+                first[t] = sides[1][t] as i32 * row + sides[0][t] as i32;
+                second[t] = sides[3][t] as i32 * row + sides[2][t] as i32;
             }
+            let first_ro: &[i32] = first;
+            let second_ro: &[i32] = second;
+            #[cfg(feature = "rayon")]
+            if keypoints.len() >= 128
+                && info.width * info.height >= 100_000
+                && rayon::current_num_threads() > 1
+            {
+                use rayon::prelude::*;
+                let wpr = descriptors.words_per_row();
+                let all_words = descriptors.resize_zeroed(keypoints.len());
+                let chunk = (keypoints.len() / (rayon::current_num_threads() * 4)).clamp(32, 256);
+                keypoints
+                    .par_chunks(chunk)
+                    .zip(all_words.par_chunks_mut(chunk * wpr))
+                    .for_each(|(kps, out_words)| {
+                        for (keypoint, words) in kps.iter().zip(out_words.chunks_exact_mut(wpr)) {
+                            describe_one_upright(
+                                image, info, stride, reach, first_ro, second_ro, route, keypoint,
+                                words,
+                            );
+                        }
+                    });
+                return;
+            }
+            for keypoint in keypoints {
+                let words = descriptors.push_zeroed();
+                describe_one_upright(
+                    image, info, stride, reach, first_ro, second_ro, route, keypoint, words,
+                );
+            }
+            return;
+        }
+        #[cfg(feature = "rayon")]
+        if keypoints.len() >= 128
+            && pyramid.levels[0].width * pyramid.levels[0].height >= 100_000
+            && rayon::current_num_threads() > 1
+        {
+            use rayon::prelude::*;
+            let wpr = descriptors.words_per_row();
+            let all_words = descriptors.resize_zeroed(keypoints.len());
+            let chunk = (keypoints.len() / (rayon::current_num_threads() * 4)).clamp(16, 128);
+            let xs_s: &[f32] = xs;
+            let ys_s: &[f32] = ys;
+            keypoints
+                .par_chunks(chunk)
+                .zip(all_words.par_chunks_mut(chunk * wpr))
+                .for_each(|(kps, out_words)| {
+                    let mut local_offsets = [0i32; TEST_POINTS];
+                    for (keypoint, words) in kps.iter().zip(out_words.chunks_exact_mut(wpr)) {
+                        describe_one_steered(
+                            pyramid,
+                            xs_s,
+                            ys_s,
+                            sides,
+                            reach,
+                            route,
+                            keypoint,
+                            &mut local_offsets,
+                            words,
+                        );
+                    }
+                });
+            return;
+        }
+        for keypoint in keypoints {
+            let words = descriptors.push_zeroed();
+            describe_one_steered(
+                pyramid, xs, ys, sides, reach, route, keypoint, offsets, words,
+            );
+        }
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn describe_one_upright(
+    image: PaddedView<'_>,
+    info: crate::pyramid::Level,
+    stride: isize,
+    reach: usize,
+    first: &[i32],
+    second: &[i32],
+    route: Route,
+    keypoint: &KeyPoint,
+    words: &mut [u64],
+) {
+    let _ = (reach, route);
+    let (cx, cy) = level_centre(keypoint, info);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if route == Route::X86 && x86::describe_offsets(image, cx, cy, reach, first, second, words) {
+        return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if route == Route::Neon && neon::describe_offsets(image, cx, cy, reach, first, second, words) {
+        return;
+    }
+    let centre = cy * stride + cx;
+    for (word, (f, s)) in words
+        .iter_mut()
+        .zip(first.chunks_exact(64).zip(second.chunks_exact(64)))
+    {
+        let mut bits = 0u64;
+        for (bit, (&fo, &so)) in f.iter().zip(s).enumerate() {
+            let less =
+                image.at_offset(centre + fo as isize) < image.at_offset(centre + so as isize);
+            bits |= u64::from(less) << bit;
+        }
+        *word = bits;
+    }
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn describe_one_steered(
+    pyramid: &Pyramid,
+    xs: &[f32],
+    ys: &[f32],
+    sides: &[Vec<f32>; 4],
+    reach: usize,
+    route: Route,
+    keypoint: &KeyPoint,
+    offsets: &mut [i32],
+    words: &mut [u64],
+) {
+    let _ = (sides, reach);
+    let level = keypoint.octave as usize;
+    let info = pyramid.levels[level];
+    let image = pyramid.smoothed_padded(level);
+    let (cx, cy) = level_centre(keypoint, info);
+    let angle = keypoint.angle * (core::f64::consts::PI / 180.0) as f32;
+    let (a, b) = (f64::from(angle).cos() as f32, f64::from(angle).sin() as f32);
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if route == Route::X86 && x86::describe(image, cx, cy, a, b, sides, reach, words) {
+        return;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if route == Route::Rvv && rvv::describe(image, cx, cy, a, b, sides, reach, words) {
+        return;
+    }
+    let stride = image.stride();
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if route == Route::Neon {
+        let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
+        neon::rotated_offsets(sides, a, b, stride as i32, first, second);
+        if neon::describe_offsets(image, cx, cy, reach, first, second, words) {
+            return;
+        }
+        let centre = cy * stride + cx;
+        for (word, (first, second)) in words
+            .iter_mut()
+            .zip(first.chunks_exact(64).zip(second.chunks_exact(64)))
+        {
+            let mut bits = 0u64;
+            for (bit, (&f, &s)) in first.iter().zip(second).enumerate() {
+                let less =
+                    image.at_offset(centre + f as isize) < image.at_offset(centre + s as isize);
+                bits |= u64::from(less) << bit;
+            }
+            *word = bits;
+        }
+        return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if route == Route::Armv7 {
+        let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
+        if armv7::rotated_offsets(sides, a, b, stride as i32, first, second) {
             let centre = cy * stride + cx;
-            for (word, pairs) in words.iter_mut().zip(offsets.chunks_exact(128)) {
+            for (word, (first, second)) in words
+                .iter_mut()
+                .zip(first.chunks_exact(64).zip(second.chunks_exact(64)))
+            {
                 let mut bits = 0u64;
-                for (bit, pair) in pairs.chunks_exact(2).enumerate() {
-                    let first = image.at_offset(centre + pair[0] as isize);
-                    let second = image.at_offset(centre + pair[1] as isize);
-                    bits |= u64::from(first < second) << bit;
+                for (bit, (&f, &s)) in first.iter().zip(second).enumerate() {
+                    let less =
+                        image.at_offset(centre + f as isize) < image.at_offset(centre + s as isize);
+                    bits |= u64::from(less) << bit;
                 }
                 *word = bits;
             }
+            return;
         }
+    }
+    let _ = route;
+    let row = stride as i32;
+    for ((offset, &px), &py) in offsets.iter_mut().zip(xs.iter()).zip(ys.iter()) {
+        let x = px * a - py * b;
+        let y = px * b + py * a;
+        *offset = round_even(y) as i32 * row + round_even(x) as i32;
+    }
+    let centre = cy * stride + cx;
+    for (word, pairs) in words.iter_mut().zip(offsets.chunks_exact(128)) {
+        let mut bits = 0u64;
+        for (bit, pair) in pairs.chunks_exact(2).enumerate() {
+            let first = image.at_offset(centre + pair[0] as isize);
+            let second = image.at_offset(centre + pair[1] as isize);
+            bits |= u64::from(first < second) << bit;
+        }
+        *word = bits;
     }
 }
 

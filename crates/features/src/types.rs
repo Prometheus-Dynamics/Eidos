@@ -78,11 +78,17 @@ pub struct BinaryDescriptors {
 impl BinaryDescriptors {
     /// An empty set of `bytes_per_row`-byte descriptors (32 for ORB).
     pub fn new(bytes_per_row: usize) -> Self {
+        Self::with_capacity(bytes_per_row, 0)
+    }
+
+    /// An empty set pre-allocated for `rows` descriptors of `bytes_per_row` bytes.
+    pub fn with_capacity(bytes_per_row: usize, rows: usize) -> Self {
+        let words_per_row = bytes_per_row.div_ceil(8);
         Self {
             bytes_per_row,
-            words_per_row: bytes_per_row.div_ceil(8),
+            words_per_row,
             rows: 0,
-            words: Vec::new(),
+            words: Vec::with_capacity(rows.saturating_mul(words_per_row)),
         }
     }
 
@@ -148,12 +154,39 @@ impl BinaryDescriptors {
         Ok(())
     }
 
+    /// Keeps the rows for which `keep(index)` is true, in order, in place
+    /// (the allocation is kept).
+    pub fn retain_rows(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        let w = self.words_per_row;
+        let mut kept = 0;
+        for r in 0..self.rows {
+            if keep(r) {
+                if kept != r {
+                    self.words.copy_within(r * w..(r + 1) * w, kept * w);
+                }
+                kept += 1;
+            }
+        }
+        self.rows = kept;
+        self.words.truncate(kept * w);
+    }
+
     /// Appends a zeroed row and returns it for the caller to fill.
     pub(crate) fn push_zeroed(&mut self) -> &mut [u64] {
         let start = self.words.len();
         self.words.resize(start + self.words_per_row, 0);
         self.rows += 1;
         &mut self.words[start..]
+    }
+
+    /// Resizes to `rows` zeroed descriptors, reusing capacity, and returns the
+    /// backing words slice (`rows * words_per_row`).
+    #[cfg(feature = "rayon")]
+    pub(crate) fn resize_zeroed(&mut self, rows: usize) -> &mut [u64] {
+        self.words.clear();
+        self.words.resize(rows * self.words_per_row, 0);
+        self.rows = rows;
+        &mut self.words
     }
 }
 

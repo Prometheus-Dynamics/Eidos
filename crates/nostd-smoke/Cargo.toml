@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "A no_std library over the Eidos operation crates: built for bare-metal targets, its op set run as a host test with every Eidos crate built without std."
 publish = false
@@ -20,13 +19,18 @@ eidos-mask.workspace = true
 eidos-sampling.workspace = true
 eidos-scratch.workspace = true
 eidos-filter.workspace = true
+eidos-features.workspace = true
 eidos-calibration.workspace = true
 eidos-geometry.workspace = true
 eidos-contour.workspace = true
 eidos-draw.workspace = true
 eidos-color.workspace = true
 eidos-motion.workspace = true
-styx-core = { workspace = true, features = ["neon", "x86"] }
+eidos-aruco.workspace = true
+eidos-temporal.workspace = true
+eidos-detectors.workspace = true
+styx-format.workspace = true
+styx-frame.workspace = true
 
 [features]
 default = []
@@ -39,24 +43,53 @@ std = [
     "eidos-sampling/std",
     "eidos-scratch/std",
     "eidos-filter/std",
+    "eidos-features/std",
     "eidos-calibration/std",
     "eidos-geometry/std",
     "eidos-contour/std",
     "eidos-draw/std",
     "eidos-color/std",
     "eidos-motion/std",
+    "eidos-aruco/std",
+    "eidos-temporal/std",
+    "eidos-detectors/std",
 ]
-simd = ["eidos-frame/simd", "eidos-mask/simd", "eidos-sampling/simd", "eidos-filter/simd", "eidos-geometry/simd", "eidos-contour/simd", "eidos-draw/simd", "eidos-color/simd", "eidos-motion/simd"]
-neon = ["eidos-frame/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-filter/neon", "eidos-geometry/neon", "eidos-contour/neon", "eidos-draw/neon", "eidos-color/neon", "eidos-motion/neon"]
-x86 = ["eidos-frame/x86", "eidos-mask/x86", "eidos-sampling/x86", "eidos-scratch/x86", "eidos-filter/x86", "eidos-geometry/x86", "eidos-contour/x86", "eidos-draw/x86", "eidos-color/x86", "eidos-motion/x86"]
+simd = ["eidos-frame/simd", "eidos-mask/simd", "eidos-sampling/simd", "eidos-filter/simd", "eidos-features/simd", "eidos-geometry/simd", "eidos-contour/simd", "eidos-draw/simd", "eidos-color/simd", "eidos-motion/simd"]
+neon = ["eidos-frame/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-filter/neon", "eidos-features/neon", "eidos-geometry/neon", "eidos-contour/neon", "eidos-draw/neon", "eidos-color/neon", "eidos-motion/neon"]
+x86 = ["eidos-frame/x86", "eidos-mask/x86", "eidos-sampling/x86", "eidos-scratch/x86", "eidos-filter/x86", "eidos-features/x86", "eidos-geometry/x86", "eidos-contour/x86", "eidos-draw/x86", "eidos-color/x86", "eidos-motion/x86"]
+portable-atomic = ["eidos-core/portable-atomic"]
 critical-section = ["eidos-core/critical-section"]
 # The linked bare-metal image (`src/bin/firmware.rs`): its own allocator and
 # panic handler, so it is built for bare-metal targets only.
 firmware = []
+# Optional stages for `eidos-nostd-minimal` flash/RAM delta measurement.
+minimal-adaptive = []
+minimal-canny = []
+minimal-ccl = []
+minimal-contours = []
+minimal-motion = []
+# Optional 6-DOF tag pose estimation stage for `eidos-nostd-aruco` flash/RAM delta measurement.
+aruco-pose = []
+aruco-pose-f32 = []
+backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [[bin]]
 name = "eidos-nostd-firmware"
 path = "src/bin/firmware.rs"
+required-features = ["firmware"]
+test = false
+bench = false
+
+[[bin]]
+name = "eidos-nostd-minimal"
+path = "src/bin/minimal.rs"
+required-features = ["firmware"]
+test = false
+bench = false
+
+[[bin]]
+name = "eidos-nostd-aruco"
+path = "src/bin/aruco.rs"
 required-features = ["firmware"]
 test = false
 bench = false

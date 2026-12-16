@@ -346,13 +346,13 @@ impl WindowStatsBuffers {
 
 /// Luma rows read in order: native planes borrowed, other layouts
 /// materialized into a ring of `slots` rows.
-struct LumaRing<'a> {
-    src: LumaRows<'a>,
+struct LumaRing<'a, 'r> {
+    src: &'a LumaRows<'r>,
     ring: &'a mut [u8],
     tags: &'a mut [usize],
 }
 
-impl LumaRing<'_> {
+impl LumaRing<'_, '_> {
     fn native(&self) -> bool {
         matches!(
             self.src.kind(),
@@ -377,14 +377,17 @@ impl LumaRing<'_> {
     }
 
     /// Row `y`, which [`LumaRing::load`] made current.
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     fn row(&self, y: usize) -> EidosResult<&[u8]> {
         let width = self.src.width();
         if self.native() {
-            return self.src.row(y)?.data().get(..width).ok_or(
+            return self.src.row(y)?.data().get(..width).ok_or_else(|| {
                 eidos_core::EidosError::InvalidFrameDescriptor {
                     reason: "window statistics luma row is shorter than its width",
-                },
-            );
+                }
+            });
         }
         let slot = y % self.tags.len();
         Ok(&self.ring[slot * width..(slot + 1) * width])
@@ -396,7 +399,7 @@ impl LumaRing<'_> {
 pub fn box_window_rows<R: WindowRule>(
     rule: R,
     radius: usize,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut VisibleRowsMut<'_>,
     buffers: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
@@ -505,15 +508,26 @@ impl<'a> IntegralRows<'a> {
         let stride = self.width + 1;
         let (above, below) = self.sums.split_at_mut((y + 1) * stride);
         let (above_squares, below_squares) = self.squares.split_at_mut((y + 1) * stride);
-        let above = &above[y * stride..];
-        let above_squares = &above_squares[y * stride..];
+        // Column 0 of every integral row stays zero; columns 1..=width
+        // take the row's running sums. One slice of each length up front,
+        // so the loop runs without per-pixel index checks.
+        let above = &above[y * stride + 1..];
+        let above_squares = &above_squares[y * stride + 1..];
+        let below = &mut below[1..stride];
+        let below_squares = &mut below_squares[1..stride];
         let (mut sum, mut squares) = (0i32, 0i32);
-        for x in 0..self.width {
-            let value = i32::from(luma[x]);
+        for ((((&value, below), &above), below_squares), &above_squares) in luma[..self.width]
+            .iter()
+            .zip(below.iter_mut())
+            .zip(above)
+            .zip(below_squares.iter_mut())
+            .zip(above_squares)
+        {
+            let value = i32::from(value);
             sum = sum.wrapping_add(value);
             squares = squares.wrapping_add(value * value);
-            below[x + 1] = above[x + 1].wrapping_add(sum);
-            below_squares[x + 1] = above_squares[x + 1].wrapping_add(squares);
+            *below = above.wrapping_add(sum);
+            *below_squares = above_squares.wrapping_add(squares);
         }
     }
 
@@ -552,7 +566,7 @@ impl<'a> IntegralRows<'a> {
 pub fn integral_window_rows<R: WindowRule>(
     rule: R,
     radius: usize,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut VisibleRowsMut<'_>,
     buffers: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
@@ -598,7 +612,7 @@ pub fn integral_window_rows<R: WindowRule>(
 pub fn box_window_rows_parallel<R: WindowRule + Sync>(
     rule: R,
     radius: usize,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut crate::FrameLease,
     pool: &WorkerScratchPool<Vec<i32>>,
 ) -> EidosResult<crate::row_execution::RowExecutionReport> {
@@ -705,7 +719,7 @@ impl ParallelWindowStats {
         &mut self,
         rule: R,
         radius: usize,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         dst: &mut crate::FrameLease,
     ) -> EidosResult<Option<crate::row_execution::ExecutionSummary>> {
         let (width, height) = (src.width(), src.len());
@@ -720,14 +734,23 @@ impl ParallelWindowStats {
         let mut executor = self
             .luma
             .decode(src, crate::row_execution::RowExecutionWorkHint::Balanced)?;
-        let rows = self.luma.rows_or(src)?;
-        executor.merge(box_window_rows_parallel(
-            rule,
-            radius,
-            rows,
-            dst,
-            &self.words,
-        )?);
+        if let Some(decoded) = self.luma.rows()? {
+            executor.merge(box_window_rows_parallel(
+                rule,
+                radius,
+                &decoded,
+                dst,
+                &self.words,
+            )?);
+        } else {
+            executor.merge(box_window_rows_parallel(
+                rule,
+                radius,
+                src,
+                dst,
+                &self.words,
+            )?);
+        }
         Ok(Some(executor))
     }
     /// [`Self::run`] for an in-place luma frame: its rows are first copied
@@ -745,14 +768,15 @@ impl ParallelWindowStats {
         {
             return Ok(None);
         }
-        let mut executor = self.luma.copy(src)?;
+        let mut executor = self.luma.copy(&src)?;
+        drop(src);
         let Some(rows) = self.luma.rows()? else {
             return Ok(None);
         };
         executor.merge(box_window_rows_parallel(
             rule,
             radius,
-            rows,
+            &rows,
             frame,
             &self.words,
         )?);
@@ -832,71 +856,104 @@ mod tests {
 
     #[test]
     fn window_interiors_match_the_scalar_rule_on_every_backend() {
-        for width in (1..70).chain([257]) {
-            for radius in [0, 1, 3, 8] {
-                if width <= radius * 2 {
-                    continue;
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in (1..70).chain([257]) {
+                    for radius in [0, 1, 3, 8] {
+                        if width <= radius * 2 {
+                            continue;
+                        }
+                        let values = row(width, radius);
+                        let entering = row(width, radius + 3);
+                        let columns: Vec<i32> =
+                            entering.iter().map(|&v| i32::from(v) * 5).collect();
+                        let squares: Vec<i32> =
+                            entering.iter().map(|&v| i32::from(v).pow(2) * 5).collect();
+                        let (mut sum_prefix, mut square_prefix) =
+                            (vec![0; width + 1], vec![0; width + 1]);
+                        prefix_rows(&columns, &squares, &mut sum_prefix, &mut square_prefix);
+                        let window = WindowRow {
+                            values: &values,
+                            sums: Band {
+                                upper: &sum_prefix,
+                                lower: None,
+                            },
+                            squares: Band {
+                                upper: &square_prefix,
+                                lower: None,
+                            },
+                            radius,
+                            rows: 5,
+                        };
+                        let expected: Vec<u8> = (radius..width - radius)
+                            .map(|x| {
+                                let span = x - radius..x + radius + 1;
+                                let sum: i32 = columns[span.clone()].iter().sum();
+                                let total: i32 = squares[span].iter().sum();
+                                let count = (radius * 2 + 1) as u32 * 5;
+                                Deviation.scalar(values[x], sum as u32, total as u64, count)
+                            })
+                            .collect();
+                        for (backend, actual) in
+                            for_each_backend(|| OwnedInterior { row: window, width })
+                        {
+                            assert_eq!(actual, expected, "{backend:?} {width} r{radius}");
+                        }
+                        // The same windows as the difference of two integral rows.
+                        let offset = |prefix: &[i32]| -> (Vec<i32>, Vec<i32>) {
+                            let lower: Vec<i32> = (0..prefix.len())
+                                .map(|x| (x as i32).wrapping_mul(0x3f1f_2e5d))
+                                .collect();
+                            let upper = prefix
+                                .iter()
+                                .zip(&lower)
+                                .map(|(value, lower)| value.wrapping_add(*lower))
+                                .collect();
+                            (upper, lower)
+                        };
+                        let (sum_upper, sum_lower) = offset(&sum_prefix);
+                        let (square_upper, square_lower) = offset(&square_prefix);
+                        let banded = WindowRow {
+                            sums: Band {
+                                upper: &sum_upper,
+                                lower: Some(&sum_lower),
+                            },
+                            squares: Band {
+                                upper: &square_upper,
+                                lower: Some(&square_lower),
+                            },
+                            ..window
+                        };
+                        for (backend, actual) in
+                            for_each_backend(|| OwnedInterior { row: banded, width })
+                        {
+                            assert_eq!(actual, expected, "{backend:?} {width} r{radius} banded");
+                        }
+                    }
                 }
-                let values = row(width, radius);
-                let entering = row(width, radius + 3);
-                let columns: Vec<i32> = entering.iter().map(|&v| i32::from(v) * 5).collect();
-                let squares: Vec<i32> = entering.iter().map(|&v| i32::from(v).pow(2) * 5).collect();
-                let (mut sum_prefix, mut square_prefix) = (vec![0; width + 1], vec![0; width + 1]);
-                prefix_rows(&columns, &squares, &mut sum_prefix, &mut square_prefix);
-                let window = WindowRow {
-                    values: &values,
-                    sums: Band {
-                        upper: &sum_prefix,
-                        lower: None,
-                    },
-                    squares: Band {
-                        upper: &square_prefix,
-                        lower: None,
-                    },
-                    radius,
-                    rows: 5,
-                };
-                let expected: Vec<u8> = (radius..width - radius)
-                    .map(|x| {
-                        let span = x - radius..x + radius + 1;
-                        let sum: i32 = columns[span.clone()].iter().sum();
-                        let total: i32 = squares[span].iter().sum();
-                        let count = (radius * 2 + 1) as u32 * 5;
-                        Deviation.scalar(values[x], sum as u32, total as u64, count)
-                    })
-                    .collect();
-                for (backend, actual) in for_each_backend(|| OwnedInterior { row: window, width }) {
-                    assert_eq!(actual, expected, "{backend:?} {width} r{radius}");
-                }
-                // The same windows as the difference of two integral rows.
-                let offset = |prefix: &[i32]| -> (Vec<i32>, Vec<i32>) {
-                    let lower: Vec<i32> = (0..prefix.len())
-                        .map(|x| (x as i32).wrapping_mul(0x3f1f_2e5d))
-                        .collect();
-                    let upper = prefix
-                        .iter()
-                        .zip(&lower)
-                        .map(|(value, lower)| value.wrapping_add(*lower))
-                        .collect();
-                    (upper, lower)
-                };
-                let (sum_upper, sum_lower) = offset(&sum_prefix);
-                let (square_upper, square_lower) = offset(&square_prefix);
-                let banded = WindowRow {
-                    sums: Band {
-                        upper: &sum_upper,
-                        lower: Some(&sum_lower),
-                    },
-                    squares: Band {
-                        upper: &square_upper,
-                        lower: Some(&square_lower),
-                    },
-                    ..window
-                };
-                for (backend, actual) in for_each_backend(|| OwnedInterior { row: banded, width }) {
-                    assert_eq!(actual, expected, "{backend:?} {width} r{radius} banded");
-                }
-            }
-        }
+            },
+        );
     }
 }

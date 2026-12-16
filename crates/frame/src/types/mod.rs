@@ -1,6 +1,6 @@
 use crate::{
-    BitDepth, ColorSpace, FourCc, FrameLayoutInfo, FrameLease, FrameLeaseDescriptor,
-    FrameMutability, FrameResidency, FrameStorageKind, PackedChannelOrder, RasterRole,
+    BitDepth, ColorSpace, FormatInfo, FourCc, FrameLease, FrameLeaseDescriptor, FrameMutability,
+    FrameRef, FrameResidency, PackedChannelOrder, RasterRole, Storage,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -106,7 +106,7 @@ impl BayerPattern {
     pub fn from_fourcc(fourcc: FourCc) -> Option<Self> {
         match fourcc {
             FourCc::RGGB => Some(Self::Rggb),
-            FourCc::BGGR => Some(Self::Bggr),
+            FourCc::BGGR | FourCc::BA81 => Some(Self::Bggr),
             FourCc::GBRG => Some(Self::Gbrg),
             FourCc::GRBG => Some(Self::Grbg),
             _ => None,
@@ -248,24 +248,23 @@ pub struct MultiPlaneRoi {
 
 impl FrameFormatClass {
     pub fn from_fourcc(fourcc: FourCc) -> Self {
-        Self::from_layout_info(fourcc.layout_info())
+        match fourcc.info() {
+            Some(info) => Self::from_format_info(*info),
+            None => Self::Unsupported,
+        }
     }
 
-    pub fn from_layout_info(info: FrameLayoutInfo) -> Self {
-        if info.compressed {
-            return Self::Compressed;
-        }
+    pub fn from_format_info(info: FormatInfo) -> Self {
         match info.storage {
-            FrameStorageKind::RawBayer => BayerPattern::from_fourcc(info.fourcc)
+            Storage::Compressed => Self::Compressed,
+            Storage::RawBayer => BayerPattern::from_fourcc(info.fourcc)
                 .map(Self::Bayer)
                 .unwrap_or(Self::Unsupported),
-            FrameStorageKind::SemiPlanar if info.fourcc == FourCc::NV12 => Self::Nv12,
-            FrameStorageKind::SemiPlanar if info.fourcc == FourCc::NV21 => Self::Nv21,
-            FrameStorageKind::Planar if matches!(info.fourcc, FourCc::I420 | FourCc::YU12) => {
-                Self::I420
-            }
-            FrameStorageKind::Planar if info.fourcc == FourCc::YV12 => Self::Yv12,
-            FrameStorageKind::Packed => match info.packed.map(|packed| packed.order) {
+            Storage::SemiPlanar if info.fourcc == FourCc::NV12 => Self::Nv12,
+            Storage::SemiPlanar if info.fourcc == FourCc::NV21 => Self::Nv21,
+            Storage::Planar if matches!(info.fourcc, FourCc::I420 | FourCc::YU12) => Self::I420,
+            Storage::Planar if info.fourcc == FourCc::YV12 => Self::Yv12,
+            Storage::Packed => match info.packed.map(|packed| packed.order) {
                 Some(PackedChannelOrder::Luma) if info.bit_depth == BitDepth::U8 => Self::Luma8,
                 Some(PackedChannelOrder::Rgb) if info.bit_depth == BitDepth::U8x3 => {
                     Self::PackedColor(PackedChannels::Rgb)
@@ -387,13 +386,13 @@ pub struct YuvChroma {
 
 #[derive(Clone, Copy)]
 pub struct LumaSource<'a> {
-    pub(crate) frame: &'a FrameLease,
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) kind: LumaSourceKind,
 }
 
 #[derive(Clone, Copy)]
 pub struct PackedColorSource<'a> {
-    pub(crate) frame: &'a FrameLease,
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) channels: PackedChannels,
 }
 
@@ -408,7 +407,6 @@ pub struct PackedColorSink<'a> {
     pub(crate) channels: PackedChannels,
 }
 
-#[derive(Clone, Copy)]
 pub struct PackedColorRows<'a> {
     pub(crate) visible: eidos_core::VisibleRows<'a>,
     pub(crate) width: usize,
@@ -422,7 +420,6 @@ pub struct PackedColorRow<'a> {
     pub(crate) channels: PackedChannels,
 }
 
-#[derive(Clone, Copy)]
 pub struct BayerRows<'a> {
     pub(crate) visible: eidos_core::VisibleRows<'a>,
     pub(crate) width: usize,
@@ -437,7 +434,6 @@ pub struct BayerRow<'a> {
     pub(crate) info: BayerInfo,
 }
 
-#[derive(Clone, Copy)]
 pub struct PlaneRows<'a> {
     pub(crate) visible: eidos_core::VisibleRows<'a>,
     pub(crate) plane_index: usize,
@@ -485,12 +481,11 @@ pub struct FrameRoi {
 
 #[derive(Clone, Copy)]
 pub struct FrameRoiView<'a> {
-    pub(crate) frame: &'a FrameLease,
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) roi: FrameRoi,
     pub(crate) format_class: FrameFormatClass,
 }
 
-#[derive(Clone, Copy)]
 pub struct RoiLumaRows<'a> {
     pub(crate) rows: LumaRows<'a>,
     pub(crate) roi: FrameRoi,
@@ -503,7 +498,6 @@ pub struct RoiLumaRow<'a> {
     pub(crate) width: usize,
 }
 
-#[derive(Clone, Copy)]
 pub struct RoiPackedColorRows<'a> {
     pub(crate) rows: PackedColorRows<'a>,
     pub(crate) roi: FrameRoi,
@@ -516,8 +510,8 @@ pub struct RoiPackedColorRow<'a> {
     pub(crate) width: usize,
 }
 
-#[derive(Clone, Copy)]
 pub struct LumaRows<'a> {
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) visible: eidos_core::VisibleRows<'a>,
     pub(crate) width: usize,
     pub(crate) kind: LumaSourceKind,
@@ -532,6 +526,17 @@ pub struct LumaRows<'a> {
 #[derive(Clone, Copy)]
 pub struct LumaRow<'a> {
     pub(crate) data: &'a [u8],
+    pub(crate) width: usize,
+    pub(crate) kind: LumaSourceKind,
+}
+
+/// Luma rows over one strided plane ([`LumaRows::plane_rows`]).
+#[derive(Clone, Copy, Debug)]
+pub struct LumaPlaneRows<'a> {
+    pub(crate) data: &'a [u8],
+    pub(crate) stride: usize,
+    pub(crate) row_bytes: usize,
+    pub(crate) rows: usize,
     pub(crate) width: usize,
     pub(crate) kind: LumaSourceKind,
 }

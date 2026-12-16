@@ -22,7 +22,7 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::depth_map::{DepthMap, Rays};
-use crate::sweep::transform;
+use crate::sweep::transform_lanes as transform;
 
 /// Settings of [`DepthFilter`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -256,6 +256,11 @@ impl DepthFilter {
         self.scratch.clear();
         self.scratch.resize(width * height, Seed::default());
         let (max_x, max_y) = ((width - 1) as f64, (height - 1) as f64);
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if self.carry_lanes(calibration, &next_from_previous) {
+            core::mem::swap(&mut self.seeds, &mut self.scratch);
+            return;
+        }
         for (i, seed) in self.seeds.iter().enumerate() {
             if seed.mu <= 0.0 {
                 continue;
@@ -296,6 +301,9 @@ impl DepthFilter {
         core::mem::swap(&mut self.seeds, &mut self.scratch);
     }
 }
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 
 #[cfg(test)]
 mod tests {
@@ -347,33 +355,35 @@ mod tests {
 
     #[test]
     fn converges_on_a_steady_depth_and_ignores_one_outlier() {
-        let (calibration, width, height) = pinhole();
-        let mut filter = DepthFilter::new(DepthFilterConfig::default());
-        let mut out = DepthMap::new();
-        let pose = identity();
-        // Seeds start at an inlier ratio of one half and need about 15
-        // consistent keyframes to pass 0.7.
-        for _ in 0..16 {
-            filter
-                .update(&calibration, pose, &flat(width, height, 2.0))
-                .unwrap();
-        }
-        // One wild measurement at the centre pixel must not break it.
-        let mut outlier = flat(width, height, 2.0);
-        let centre = (height / 2) * width + width / 2;
-        outlier.depth[centre] = 5.0;
-        filter.update(&calibration, pose, &outlier).unwrap();
-        filter.converged(&mut out);
-        assert!(
-            out.depth
-                .iter()
-                .all(|&d| d == 0.0 || (d - 2.0).abs() < 0.02)
-        );
-        assert!(out.coverage() > 0.99, "coverage {}", out.coverage());
-        assert_eq!(
-            out.depth[centre], 0.0,
-            "the outlier pixel stays unconverged"
-        );
+        crate::accel::conform_scalar(&["eidos.depth.depth_temporal_filter"], || {
+            let (calibration, width, height) = pinhole();
+            let mut filter = DepthFilter::new(DepthFilterConfig::default());
+            let mut out = DepthMap::new();
+            let pose = identity();
+            // Seeds start at an inlier ratio of one half and need about 15
+            // consistent keyframes to pass 0.7.
+            for _ in 0..16 {
+                filter
+                    .update(&calibration, pose, &flat(width, height, 2.0))
+                    .unwrap();
+            }
+            // One wild measurement at the centre pixel must not break it.
+            let mut outlier = flat(width, height, 2.0);
+            let centre = (height / 2) * width + width / 2;
+            outlier.depth[centre] = 5.0;
+            filter.update(&calibration, pose, &outlier).unwrap();
+            filter.converged(&mut out);
+            assert!(
+                out.depth
+                    .iter()
+                    .all(|&d| d == 0.0 || (d - 2.0).abs() < 0.02)
+            );
+            assert!(out.coverage() > 0.99, "coverage {}", out.coverage());
+            assert_eq!(
+                out.depth[centre], 0.0,
+                "the outlier pixel stays unconverged"
+            );
+        });
     }
 
     #[test]

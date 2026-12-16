@@ -9,7 +9,7 @@ mod common;
 
 use std::any::Any;
 
-use common::alloc::{CountingAllocator, allocations_during};
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use common::samples::{self, Sample};
 use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs};
 use eidos_daedalus::catalog::{MAX_PORTS, descriptors};
@@ -87,6 +87,7 @@ fn warm_case(descriptor: &OpDescriptor, candidate: usize) -> Result<Case, String
 
 #[test]
 fn every_catalog_op_runs_and_allocates_nothing_once_warm() {
+    let _exclusive = exclusive();
     let mut failures = Vec::new();
     let mut allocating = Vec::new();
     let mut ran = 0;

@@ -6,6 +6,7 @@ use crate::ops::baseline::{
     morphology_rect_fused, morphology_rect_packed_gradient, morphology_rect_packed_pass,
     morphology_rect_van_herk_gil_werman_single, morphology_single, subtract_packed_masks,
 };
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -556,10 +557,10 @@ fn validate_morphology_args(src: &MaskFrame, dst: &mut MaskFrame) -> EidosResult
 }
 
 fn validate_grayscale_morphology_args(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<()> {
-    validate_readable(src)?;
+    validate_readable_ref(src)?;
     if !matches!(
         FrameFormatClass::from_fourcc(src.descriptor().fourcc),
         FrameFormatClass::Luma8
@@ -576,8 +577,8 @@ fn validate_grayscale_morphology_args(
             fourcc: dst.descriptor().fourcc,
         });
     }
-    validate_same_dimensions(src, dst)?;
-    validate_no_alias_if_required(src, dst)?;
+    validate_same_dimensions_ref(src, &*dst)?;
+    validate_no_alias_if_required_ref(src, dst)?;
     validate_writable(dst)?;
     Ok(())
 }

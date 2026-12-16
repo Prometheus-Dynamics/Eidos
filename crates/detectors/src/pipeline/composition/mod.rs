@@ -1,4 +1,6 @@
-pub(crate) use std::time::{Duration, Instant};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+pub(crate) use eidos_core::time::{Duration, Instant};
 
 pub(crate) use crate::EidosResult;
 

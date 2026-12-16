@@ -1,11 +1,105 @@
 use super::*;
+
+/// Buffers a cached fixture's copy pool holds: the most frames of one key a
+/// runner keeps alive at once (source and destination of one format, a pair
+/// of motion frames, ...). Past it, a copy gets a pool of its own.
+const FIXTURE_COPY_BUFFERS: usize = 4;
+
+/// A cached fixture and the pool its copies are taken from.
+struct CachedFixture {
+    frame: eidos_core::FrameLease,
+    copies: eidos_core::FramePool<()>,
+}
+
+impl CachedFixture {
+    fn new(frame: eidos_core::FrameLease) -> Result<Self, EidosError> {
+        let copies =
+            eidos_core::FramePool::with_capacity(copy_buffer_size(&frame)?, FIXTURE_COPY_BUFFERS)?;
+        Ok(Self { frame, copies })
+    }
+
+    /// A copy of the fixture in a buffer of the cached pool: once every buffer
+    /// a runner holds at once is registered, a copy allocates nothing, so the
+    /// setup of a marked region is the same work on every call and cancels
+    /// between region A and region B (docs/op-metrics.md#harness).
+    fn copy(&self) -> Result<eidos_core::FrameLease, EidosError> {
+        let entry = eidos_core::FrameEntry::new(
+            self.frame.id(),
+            self.frame.timestamp_ns(),
+            *self.frame.format(),
+            *self.frame.layouts(),
+        );
+        let mut dst = match self.copies.acquire(entry) {
+            Ok(lease) => lease,
+            // Every registered buffer is held (or none is yet): register the
+            // next one, or past the cap give this copy a pool of its own.
+            Err(_) if self.copies.buffers() < FIXTURE_COPY_BUFFERS => {
+                let len = self
+                    .copies
+                    .buffer_size()
+                    .allocation()
+                    .ok_or_else(fixture_span_overflow)?;
+                self.copies
+                    .register(Box::new(eidos_core::HostMemory::new(len)))?;
+                self.copies.acquire(entry)?
+            }
+            Err(_) => eidos_core::FramePool::host(1, self.copies.buffer_size())?.acquire(entry)?,
+        };
+        self.frame
+            .copy_into(&mut dst)
+            .map_err(|_| EidosError::IncompatibleFrames {
+                reason: "failed to copy cached fixture frame",
+            })?;
+        Ok(dst)
+    }
+}
+
+fn fixture_span_overflow() -> EidosError {
+    EidosError::InvalidFrameDescriptor {
+        reason: "cached fixture layout span overflowed",
+    }
+}
+
+fn copy_buffer_size(frame: &eidos_core::FrameLease) -> Result<eidos_core::BufferSize, EidosError> {
+    let span = frame.layouts().span().ok_or_else(fixture_span_overflow)?;
+    Ok(eidos_core::BufferSize::new(span.max(1), 0))
+}
+
 pub(crate) fn build_frame(
     size: BenchFrameSize,
     fourcc: FourCc,
 ) -> Result<eidos_core::FrameLease, EidosError> {
     let format =
         fixture_format_for_fourcc(fourcc).ok_or(EidosError::UnsupportedFormat { fourcc })?;
-    deterministic_frame_fixture(size, format, 0).build()
+    if !crate::fixture_cache_enabled() {
+        return deterministic_frame_fixture(size, format, 0).build();
+    }
+    // `op_metrics` only: the patterns are generated once per key and every
+    // later frame is a copy of the bytes (the same frame, at memcpy cost),
+    // so the setup a qemu trace logs stays small next to the op.
+    let key = (
+        size.width,
+        size.height,
+        fourcc.to_u32(),
+        crate::current_input_fixture(),
+    );
+    FIXTURE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((_, cached)) = cache.iter().find(|(k, _)| *k == key) {
+            return cached.copy();
+        }
+        let cached = CachedFixture::new(deterministic_frame_fixture(size, format, 0).build()?)?;
+        let copy = cached.copy()?;
+        cache.push((key, cached));
+        Ok(copy)
+    })
+}
+
+type FixtureKey = (u32, u32, u32, BenchInputFixture);
+
+thread_local! {
+    static FIXTURE_CACHE: std::cell::RefCell<Vec<(FixtureKey, CachedFixture)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn build_inverted_frame(
@@ -14,11 +108,7 @@ pub(crate) fn build_inverted_frame(
 ) -> Result<eidos_core::FrameLease, EidosError> {
     let mut frame = build_frame(size, fourcc)?;
     let mut rows = frame.visible_rows_mut(0)?;
-    rows.for_each_row_mut(|_, mut row| {
-        for byte in row.data().iter_mut() {
-            *byte = 255u8.saturating_sub(*byte);
-        }
-    });
+    rows.for_each_row_mut(|_, mut row| eidos_frame::invert_mask_row(row.data()));
     Ok(frame)
 }
 

@@ -18,6 +18,9 @@ pub struct LumaRowPairDeltaHistogramStats {
     pub histogram: [usize; 16],
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosResult<u64> {
     if prev.width() != current.width() {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -30,17 +33,17 @@ pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosR
             LumaSourceKind::Native | LumaSourceKind::Nv12,
             LumaSourceKind::Native | LumaSourceKind::Nv12,
         ) => {
-            let prev = prev
-                .data()
-                .get(..width)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "previous native luma row is shorter than visible width",
-                })?;
+            let prev =
+                prev.data()
+                    .get(..width)
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                        reason: "previous native luma row is shorter than visible width",
+                    })?;
             let current =
                 current
                     .data()
                     .get(..width)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "current native luma row is shorter than visible width",
                     })?;
             Ok(sum_abs_diff_native_row(prev, current))
@@ -134,9 +137,16 @@ pub fn sum_abs_diff_luma_rows_backend(
     {
         return CvBackendKind::ScalarSpecialized;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        CvBackendKind::Neon
+        if crate::neon_ready() {
+            crate::NEON_BACKEND
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -164,7 +174,10 @@ pub fn sum_abs_diff_luma_rows_backend(
         }
     }
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     {
@@ -230,7 +243,7 @@ pub fn luma_row_pair_delta_histogram_stats(
 }
 
 pub fn build_luma_histogram_rows(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     histogram: &mut [u32; 256],
 ) -> EidosResult<()> {
     histogram.fill(0);
@@ -310,7 +323,7 @@ pub fn build_luma_histogram_rows(
     Ok(())
 }
 
-pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
+pub fn min_max_luma_rows(rows: &LumaRows<'_>) -> EidosResult<(u8, u8)> {
     let width = rows.width();
     let mut min_value = u8::MAX;
     let mut max_value = u8::MIN;
@@ -383,7 +396,7 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
 }
 
 pub fn ensure_luma_row_ring_row<'a>(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     y: usize,
     ring: &'a mut [u8],
     tags: &mut [usize],

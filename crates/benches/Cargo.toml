@@ -4,11 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Benchmark harnesses and shared benchmark helpers for Eidos."
 publish = false
 autobins = false
+
+[[bin]]
+name = "calibrate_camera_cli"
+path = "src/bin/calibrate_camera_cli.rs"
+required-features = ["graph"]
 
 [[bin]]
 name = "depth_replay"
@@ -31,12 +35,25 @@ name = "aruco_quads_replay"
 path = "src/bin/aruco_quads_replay.rs"
 
 [[bin]]
+name = "aruco_slice_graph"
+path = "src/bin/aruco_slice_graph.rs"
+required-features = ["graph"]
+
+[[bin]]
 name = "aruco_slice_check"
 path = "src/bin/aruco_slice_check.rs"
 
 [[bin]]
 name = "aruco_slice_replay"
 path = "src/bin/aruco_slice_replay.rs"
+
+[[bin]]
+name = "pose_nees"
+path = "src/bin/pose_nees.rs"
+
+[[bin]]
+name = "yaw_given_replay"
+path = "src/bin/yaw_given_replay.rs"
 
 [[bin]]
 name = "tag_map_replay"
@@ -51,13 +68,55 @@ name = "dense_map_replay"
 path = "src/bin/dense_map_replay.rs"
 
 [[bin]]
+name = "dense_map_rig_replay"
+path = "src/bin/dense_map_rig_replay.rs"
+
+[[bin]]
+name = "semidense_replay"
+path = "src/bin/semidense_replay.rs"
+
+[[bin]]
 name = "synth_scene"
 path = "src/bin/synth_scene.rs"
+
+[[bin]]
+name = "tag_still_corpus"
+path = "src/bin/tag_still_corpus.rs"
 
 [[bin]]
 name = "aruco_graph_overhead"
 path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
+
+[[bin]]
+name = "apriltag_pose_bench"
+path = "src/bin/apriltag_pose_bench.rs"
+required-features = ["dylib"]
+
+[[bin]]
+name = "dense_map_node_bench"
+path = "src/bin/dense_map_node_bench.rs"
+required-features = ["graph"]
+
+[[bin]]
+name = "live_map_node_bench"
+path = "src/bin/live_map_node_bench.rs"
+required-features = ["graph"]
+
+[[bin]]
+name = "whole_graph_bench"
+path = "src/bin/whole_graph_bench.rs"
+required-features = ["graph"]
+
+[[bin]]
+name = "tag_compare_bench"
+path = "src/bin/tag_compare_bench.rs"
+required-features = ["graph"]
+
+[[bin]]
+name = "dataflow_audit"
+path = "src/bin/dataflow_audit.rs"
+required-features = ["graph", "dataflow-counters"]
 
 [[bin]]
 name = "aruco_quad_stage"
@@ -92,16 +151,17 @@ name = "myra_ops_matrix"
 path = "src/bin/myra_ops_matrix.rs"
 
 [dependencies]
-eidos-core = { workspace = true, features = ["std"] }
+eidos-core = { workspace = true, features = ["std", "labels"] }
 eidos-aruco.workspace = true
 eidos-calibration = { workspace = true, features = ["std"] }
 eidos-frame = { workspace = true, features = ["std"] }
 eidos-color = { workspace = true, features = ["std", "metrics"] }
 eidos-contour = { workspace = true, features = ["std", "metrics"] }
 eidos-depth = { workspace = true, features = ["std"] }
-eidos-detectors.workspace = true
+eidos-detectors = { workspace = true, features = ["bench-hooks"] }
 eidos-estimation = { workspace = true, features = ["std"] }
 eidos-io = { workspace = true, features = ["png"] }
+eidos-mapping.workspace = true
 eidos-draw = { workspace = true, features = ["std", "aruco"] }
 eidos-features = { workspace = true, features = ["std"] }
 eidos-filter = { workspace = true, features = ["std", "metrics"] }
@@ -118,35 +178,84 @@ image = { workspace = true, features = ["jpeg", "png", "pnm"] }
 rayon = { workspace = true, optional = true }
 serde_json.workspace = true
 sha2.workspace = true
-styx-core = { workspace = true, features = ["std"] }
-# `graph` only: the Daedalus host graph of `aruco_graph_overhead`, with
-# executor metrics (`MetricsLevel::Detailed`).
-daedalus = { workspace = true, features = ["engine", "plugins", "metrics"], optional = true }
+styx-daedalus = { workspace = true, features = ["daedalus"], optional = true }
+styx-format = { workspace = true, features = ["std"] }
+styx-frame = { workspace = true, features = ["std", "linux"] }
+# `graph` only: the Daedalus host graph of `aruco_graph_overhead`.
+daedalus = { workspace = true, features = ["std", "runner"], optional = true }
+daedalus-cpu = { workspace = true, features = ["std"], optional = true }
+daedalus-loader = { workspace = true, optional = true }
+daedalus-registry = { workspace = true, optional = true }
+daedalus-types = { workspace = true, optional = true }
+# `alloc-probe` only: Daedalus's counting global allocator.
+daedalus-abi = { workspace = true, optional = true }
 eidos-daedalus = { workspace = true, optional = true }
+# `graph` and `stage-metrics` only, bench tooling (no library crate
+# depends on it; already in the lockfile). `graph`: `aruco_slice_graph` pins
+# its threads. `stage-metrics`: the perf_event_open calls of
+# `stage_metrics::perf_counters`.
+libc = { version = "0.2", optional = true }
 
 [features]
 default = []
+# `dataflow_audit`: the tag path's byte and pass counters (`eidos-core`'s
+# `dataflow` module), off in every other build.
+dataflow-counters = ["eidos-core/dataflow-counters"]
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
-graph = ["dep:daedalus", "dep:eidos-daedalus"]
+graph = [
+    "dep:daedalus",
+    "dep:daedalus-cpu",
+    "dep:daedalus-registry",
+    "dep:eidos-daedalus",
+    "dep:styx-daedalus",
+    "dep:libc",
+]
+dylib = [
+    "graph",
+    "dep:daedalus-loader",
+    "dep:daedalus-types",
+    "eidos-daedalus?/dylib",
+]
+# The live path's finer stages (see eidos-mapping's `stage-trace`).
+stage-trace = ["eidos-mapping/stage-trace"]
+# Per-stage hardware counters (perf_event_open, Linux), heap allocations
+# and analytic bytes at the pipelines' stage boundaries
+# (`eidos_core::stage_probe`): `--stage-metrics OUT.csv` of tag_compare_bench,
+# live_map_replay and dense_map_replay (docs/stage-metrics.md). Bench-only.
+stage-metrics = ["dep:libc", "eidos-core/stage-probe"]
+# Per-op work metrics (docs/op-metrics.md): `op_metrics` (hardware counters,
+# allocations and the region markers callgrind and `qemu_icount` count
+# between) and `qemu_icount` (deterministic guest instruction counts under
+# qemu-user). Bench-only.
+#
+# Without `graph`: linking the Daedalus graph into the binary moves library
+# ops' counts (LTO inlining), so only the `daedalus.*` rows are counted in a
+# build that has it (scripts/op-icount-check.sh).
+op-metrics = ["stage-metrics"]
 # `aruco_graph_overhead` with Daedalus's counting allocator installed: per
-# tick runtime, node and host allocations.
-alloc-probe = ["graph", "daedalus?/alloc-probe"]
+# tick allocations (runner and nodes together) and host-call allocations.
+alloc-probe = ["graph", "daedalus?/alloc-probe", "daedalus-abi/count-alloc"]
 rayon = [
     "eidos-daedalus?/rayon",
     "eidos-color/rayon",
     "eidos-contour/rayon",
     "eidos-aruco/rayon",
+    "eidos-depth/rayon",
     "eidos-detectors/rayon",
     "eidos-draw/rayon",
+    "eidos-features/rayon",
     "eidos-filter/rayon",
     "eidos-frame/rayon",
     "eidos-geometry/rayon",
     "eidos-mask/rayon",
     "eidos-motion/rayon",
+    "eidos-reconstruction/rayon",
     "eidos-sampling/rayon",
     "dep:rayon",
 ]
 simd = [
+    "eidos-reconstruction/simd",
+    "eidos-depth/simd",
     "eidos-daedalus?/simd",
     "eidos-color/simd",
     "eidos-contour/simd",
@@ -156,26 +265,56 @@ simd = [
     "eidos-features/simd",
     "eidos-filter/simd",
     "eidos-geometry/simd",
+    "eidos-mapping/simd",
     "eidos-mask/simd",
     "eidos-motion/simd",
     "eidos-sampling/simd",
 ]
 neon = [
+    "eidos-reconstruction/neon",
+    "eidos-depth/neon",
     "eidos-daedalus?/neon",
+    "eidos-calibration/neon",
     "eidos-color/neon",
     "eidos-contour/neon",
     "eidos-aruco/neon",
     "eidos-detectors/neon",
     "eidos-draw/neon",
+    "eidos-estimation/neon",
     "eidos-features/neon",
     "eidos-filter/neon",
     "eidos-geometry/neon",
+    "eidos-mapping/neon",
     "eidos-mask/neon",
     "eidos-motion/neon",
     "eidos-sampling/neon",
 ]
+rvv = [
+    "simd",
+    "eidos-reconstruction/rvv",
+    "eidos-depth/rvv",
+    "eidos-daedalus?/rvv",
+    "eidos-calibration/rvv",
+    "eidos-color/rvv",
+    "eidos-contour/rvv",
+    "eidos-aruco/rvv",
+    "eidos-detectors/rvv",
+    "eidos-draw/rvv",
+    "eidos-estimation/rvv",
+    "eidos-features/rvv",
+    "eidos-filter/rvv",
+    "eidos-frame/rvv",
+    "eidos-geometry/rvv",
+    "eidos-mapping/rvv",
+    "eidos-mask/rvv",
+    "eidos-motion/rvv",
+    "eidos-sampling/rvv",
+]
 x86 = [
+    "eidos-reconstruction/x86",
+    "eidos-depth/x86",
     "eidos-daedalus?/x86",
+    "eidos-calibration/x86",
     "eidos-color/x86",
     "eidos-contour/x86",
     "eidos-aruco/x86",
@@ -184,6 +323,7 @@ x86 = [
     "eidos-features/x86",
     "eidos-filter/x86",
     "eidos-geometry/x86",
+    "eidos-mapping/x86",
     "eidos-mask/x86",
     "eidos-motion/x86",
     "eidos-sampling/x86",
@@ -198,7 +338,6 @@ run-quads-substage-timing = ["eidos-contour/run-quads-substage-timing"]
 # `aruco_video_staged --stage-detail` reports them.
 stage-timing = [
     "eidos-aruco/stage-timing",
-    "eidos-daedalus?/stage-timing",
     "eidos-detectors/stage-timing",
     "threshold-substage-timing",
     "run-quads-substage-timing",
@@ -206,6 +345,7 @@ stage-timing = [
 
 # `lk_track_bench --stages`: the sparse Lucas-Kanade stage clocks.
 lk-stage-timing = ["eidos-motion/stage-timing"]
+backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [lints.rust]
 # `deny`, not `forbid`: support/heap_counter.rs is the one module allowed to
@@ -227,3 +367,43 @@ print_stderr = "allow"
 print_stdout = "allow"
 todo = "deny"
 unimplemented = "deny"
+
+[[bin]]
+name = "feature_track_bench"
+path = "src/bin/feature_track_bench.rs"
+required-features = ["graph"]
+
+[[bin]]
+name = "feature_track_quality"
+path = "src/bin/feature_track_quality.rs"
+required-features = ["graph"]
+
+[[bin]]
+name = "lk_known_shift"
+path = "src/bin/lk_known_shift.rs"
+
+[[bin]]
+name = "stream_bandwidth"
+path = "src/bin/stream_bandwidth.rs"
+
+[[bin]]
+name = "op_metrics"
+path = "src/bin/op_metrics.rs"
+required-features = ["op-metrics"]
+
+[[bin]]
+name = "qemu_icount"
+path = "src/bin/qemu_icount.rs"
+required-features = ["op-metrics"]
+
+[[bin]]
+name = "mesh_post"
+path = "src/bin/mesh_post.rs"
+
+[[bin]]
+name = "vision_benchmark_catalog"
+path = "src/bin/vision_benchmark_catalog.rs"
+
+[[bin]]
+name = "napa_corpus_eval"
+path = "src/bin/napa_corpus_eval.rs"

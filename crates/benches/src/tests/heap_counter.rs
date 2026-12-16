@@ -178,6 +178,10 @@ fn shim_matches_this_target(path: &Path) -> bool {
         62
     } else if cfg!(target_arch = "aarch64") {
         183
+    } else if cfg!(target_arch = "riscv64") {
+        243
+    } else if cfg!(target_arch = "arm") {
+        40
     } else {
         return true;
     };

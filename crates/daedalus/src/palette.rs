@@ -1,18 +1,9 @@
-//! What a node palette shows of each Eidos node: a short title (the node
-//! declaration's `label`; the sentence stays in the `summary` metadata),
-//! a `category` metadata key, and for the stages of the tracked detector
-//! groups a `stage_of` key listing the groups they make up, so a palette
-//! can show them under their group rather than as nodes of their own. Float
-//! config inputs also get an `inputs.<name>.step` beside their range.
+//! What a node palette shows of each Eidos node: a short title, a `category`,
+//! and for the stages of the tracked detector groups the `stage_of` groups
+//! they make up, so a palette can show them under their group rather than as
+//! nodes of their own.
 //!
-//! The table is applied at the end of [`crate::EidosPlugin`]'s install,
-//! over every node the plugin registered; a test checks that every one is
-//! listed here.
-
-use daedalus::data::model::Value;
-use daedalus::registry::capability::NodeDecl;
-use daedalus::runtime::plugins::PluginRegistry;
-use std::borrow::Cow;
+//! A test checks that every registered Eidos node is listed here.
 
 /// Palette categories, by `category` value.
 pub const CATEGORIES: &[&str] = &[
@@ -21,11 +12,14 @@ pub const CATEGORIES: &[&str] = &[
     "color",
     "contour",
     "draw",
+    "estimation",
     "features",
     "filter",
     "geometry",
     "io",
+    "mapping",
     "mask",
+    "ml",
     "motion",
     "sampling",
 ];
@@ -78,8 +72,8 @@ const ENTRIES: &[Entry] = &[
         "fiducials",
     ),
     node(
-        "detectors.tracked_detect",
-        "Tracked tag detector",
+        "detectors.apriltag_pose",
+        "AprilTag 6-DOF pose & overlay",
         "fiducials",
     ),
     node("aruco.mask_prep", "Mask prep", "fiducials"),
@@ -97,9 +91,12 @@ const ENTRIES: &[Entry] = &[
     node("aruco.refine", "Refine corners", "fiducials"),
     node("aruco.pose", "Tag pose", "fiducials"),
     node("aruco.multi_tag_pose", "Multi-tag pose", "fiducials"),
+    node("aruco.tag_map", "Tag map", "fiducials"),
+    node("led.play", "LED animation", "io"),
     stage("detectors.track_plan", "Track plan"),
     stage("detectors.track_windows", "Track windows"),
     stage("detectors.track_loss", "Track loss"),
+    stage("detectors.track_probation", "Probation windows"),
     stage("detectors.track_coarse", "Coarse pass"),
     stage("detectors.track_fine_windows", "Full-resolution windows"),
     stage("detectors.track_fine_band", "Full-resolution band"),
@@ -109,6 +106,32 @@ const ENTRIES: &[Entry] = &[
         "calibration.reprojection_residuals",
         "Reprojection residuals",
         "calibration",
+    ),
+    node("calibration.pnp_square", "Square pose", "calibration"),
+    node("calibration.pnp", "Pose from points", "calibration"),
+    node(
+        "calibration.pnp_ransac",
+        "Pose from points (RANSAC)",
+        "calibration",
+    ),
+    node("calibration.pnp_refine", "Refine pose", "calibration"),
+    node("calibration.camera", "Camera from target", "calibration"),
+    // Estimation.
+    node(
+        "estimation.sim3_pose_graph",
+        "Sim(3) pose graph",
+        "estimation",
+    ),
+    node("localization.imu_fuse", "IMU pose fusion", "estimation"),
+    node(
+        "localization.multi_pose_fuse",
+        "Multi-camera pose fusion",
+        "estimation",
+    ),
+    node(
+        "localization.imu_attitude",
+        "IMU up and heading",
+        "estimation",
     ),
     // Colour.
     node("color.adjust", "Colour adjust", "color"),
@@ -161,6 +184,12 @@ const ENTRIES: &[Entry] = &[
     node("draw.component_bounds", "Draw component bounds", "draw"),
     node("draw.contours", "Draw contours", "draw"),
     node("draw.detections", "Draw detections", "draw"),
+    node(
+        "draw.tag_overlay",
+        "Draw tag overlay (quads, IDs, 3D axes)",
+        "draw",
+    ),
+    node("export.apriltag_json", "Export AprilTag JSON", "fiducials"),
     node("draw.flow_vectors", "Draw flow vectors", "draw"),
     node(
         "draw.frame_overlay.additive",
@@ -207,6 +236,25 @@ const ENTRIES: &[Entry] = &[
     node("features.orb", "ORB features", "features"),
     node("features.brief", "BRIEF descriptors", "features"),
     node("features.match", "Descriptor matching", "features"),
+    node("features.detect_points", "Detect points", "features"),
+    node("features.detect", "Detect keypoints", "features"),
+    node("features.track", "Feature tracks", "features"),
+    // Mapping.
+    node("mapping.live_map", "Live mapper", "mapping"),
+    node("mapping.vo_pose", "Visual odometry pose", "mapping"),
+    node("mapping.tag_fuse", "Tag pose fusion", "mapping"),
+    node("mapping.map_update", "Map update", "mapping"),
+    node("dense.map", "Dense map", "mapping"),
+    node("depth.stereo", "Stereo depth", "mapping"),
+    node("depth.rectify", "Stereo rectify", "mapping"),
+    node("depth.stereo_match", "Stereo matching", "mapping"),
+    node("depth.mono_sweep", "Mono plane sweep", "mapping"),
+    node("depth.filter", "Depth filter", "mapping"),
+    node("depth.to_points", "Depth to point cloud", "mapping"),
+    node("stereo.split_sbs", "Split side-by-side stereo", "mapping"),
+    node("export.map_json", "Export map JSON", "mapping"),
+    node("export.depth_json", "Export depth JSON", "mapping"),
+    node("export.mesh_json", "Export mesh JSON", "mapping"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),
@@ -249,6 +297,8 @@ const ENTRIES: &[Entry] = &[
         "filter",
     ),
     node("filter.pyramid", "Gaussian pyramid", "filter"),
+    node("pyramid.build", "Frame pyramid", "filter"),
+    node("pyramid.from_hardware", "Hardware pyramid", "filter"),
     node("filter.recursive_gaussian", "Recursive Gaussian", "filter"),
     node(
         "filter.row_ring_mean_stddev_normalize",
@@ -379,12 +429,44 @@ const ENTRIES: &[Entry] = &[
     node("sampling.grid", "Sample grid", "sampling"),
     node("sampling.patch", "Sample patch", "sampling"),
     node("sampling.remap", "Sample remap", "sampling"),
+    // Machine learning.
+    node("ml.yolo_detect", "YOLO 2D object detector", "ml"),
+    node("ml.classify", "Image classifier", "ml"),
+    node("ml.depth", "Monocular depth", "ml"),
+    node("ml.infer", "ML Inference", "ml"),
+    node(
+        "export.detections_2d_json",
+        "Export 2D detections JSON",
+        "ml",
+    ),
 ];
 
-/// The palette entry of node `id` (with its `eidos:` prefix).
-fn entry(id: &str) -> Option<&'static Entry> {
-    let id = id.strip_prefix("eidos:")?;
-    ENTRIES.iter().find(|entry| entry.id == id)
+/// Look up a full node id. The hand-written records need this at compile
+/// time, where string equality and `strip_prefix` are unavailable.
+const fn entry(id: &str) -> Option<&'static Entry> {
+    let [b'e', b'i', b'd', b'o', b's', b':', name @ ..] = id.as_bytes() else {
+        return None;
+    };
+    let mut entries = ENTRIES;
+    while let Some((candidate, rest)) = entries.split_first() {
+        let key = candidate.id.as_bytes();
+        if key.len() == name.len() {
+            let mut i = 0;
+            while i < key.len() && key[i] == name[i] {
+                i += 1;
+            }
+            if i == key.len() {
+                return Some(candidate);
+            }
+        }
+        entries = rest;
+    }
+    None
+}
+
+/// Every public Eidos declaration has a palette entry.
+pub(crate) const fn node_label(id: &str) -> &'static str {
+    entry(id).expect("missing Eidos palette entry").title
 }
 
 /// The ids the palette lists, without the `eidos:` prefix.
@@ -402,80 +484,27 @@ pub fn category(id: &str) -> Option<&'static str> {
     entry(id).map(|entry| entry.category)
 }
 
+/// Whether node `id` is an internal stage of the tracked detector groups.
+pub fn is_tracked_stage(id: &str) -> bool {
+    entry(id).is_some_and(|entry| entry.tracked_stage)
+}
+
+/// The detector groups node `id` is a stage of, or empty if it is a
+/// standalone node.
+pub fn stage_of(id: &str) -> &'static [&'static str] {
+    if is_tracked_stage(id) {
+        TRACKED_GROUPS
+    } else {
+        &[]
+    }
+}
+
 /// A slider step for a float input spanning `min..=max`: the power of ten
 /// that cuts the span into 100 to 1000 steps.
-fn float_step(min: f64, max: f64) -> f64 {
+pub fn float_step(min: f64, max: f64) -> f64 {
     let span = max - min;
     if !(span.is_finite() && span > 0.0) {
         return 0.01;
     }
     10f64.powi((span / 1000.0).log10().ceil() as i32)
-}
-
-/// The number of a declaration's JSON value, `{"type":"Float","value":2.5}`
-/// or `{"type":"Int","value":3}`.
-fn number_value(json: &str) -> Option<f64> {
-    let rest = &json[json.find("\"value\":")? + "\"value\":".len()..];
-    let end = rest
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))
-        .unwrap_or(rest.len());
-    rest[..end].trim().parse().ok()
-}
-
-/// `decl` with its palette title as label and the palette metadata.
-pub(crate) fn apply_to(mut decl: NodeDecl) -> NodeDecl {
-    let id = decl.id.to_string();
-    let Some(entry) = entry(&id) else {
-        return decl;
-    };
-    decl.label = Some(entry.title.to_owned());
-    let mut steps = Vec::new();
-    for port in &decl.inputs {
-        let Some(constant) = &port.const_value_json else {
-            continue;
-        };
-        if !constant.contains("\"Float\"") {
-            continue;
-        }
-        let bound = |key: &str| {
-            decl.metadata_json
-                .get(&format!("inputs.{}.{key}", port.name))
-                .and_then(|json| number_value(json))
-        };
-        if let (Some(min), Some(max)) = (bound("min"), bound("max")) {
-            steps.push((format!("inputs.{}.step", port.name), float_step(min, max)));
-        }
-    }
-    let mut decl = decl.metadata("category", Value::String(Cow::Borrowed(entry.category)));
-    if entry.tracked_stage {
-        decl = decl.metadata(
-            "stage_of",
-            Value::List(
-                TRACKED_GROUPS
-                    .iter()
-                    .map(|group| Value::String(Cow::Borrowed(*group)))
-                    .collect(),
-            ),
-        );
-    }
-    for (key, step) in steps {
-        if !decl.metadata_json.contains_key(&key) {
-            decl = decl.metadata(key, Value::Float(step));
-        }
-    }
-    decl
-}
-
-/// Gives every Eidos node in `registry` its palette title and metadata.
-pub(crate) fn apply(registry: &mut PluginRegistry) {
-    let decls: Vec<NodeDecl> = registry
-        .transport_capabilities
-        .nodes()
-        .values()
-        .filter(|decl| decl.id.to_string().starts_with("eidos:"))
-        .cloned()
-        .collect();
-    for decl in decls {
-        registry.transport_capabilities.replace_node(apply_to(decl));
-    }
 }

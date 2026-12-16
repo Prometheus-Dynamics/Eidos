@@ -5,7 +5,11 @@ use crate::{
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, DecodeQuadsArgs, QuadDetectionDecoder, dictionary,
 };
-use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat};
+use eidos_core::prelude::*;
+use eidos_core::{
+    ColorRange, ColorSpace, EidosError, FourCc, FrameLease, FrameRef, MaskFrame, MediaFormat,
+    allocate_host_frame,
+};
 use eidos_frame::FrameRoi;
 
 pub use eidos_aruco::{
@@ -65,7 +69,7 @@ pub struct ArucoDetectorOutput {
 }
 
 pub struct ArucoDetectorRoiArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub roi: FrameRoi,
 }
 
@@ -81,10 +85,11 @@ pub use eidos_temporal::{
 };
 pub use tracked::{
     FINE_BAND_OVERLAP, FINE_BAND_ROWS, FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE,
-    FINE_WINDOW_MAX_AREA, LevelSlices, TrackWindowSearch, TrackedDetections, TrackedDetectionsMut,
-    TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput,
-    TrackedTagSlices, TrackedTagStages, coarse_fits, fine_band, fine_band_count, fine_band_fits,
-    mark_unreadable_tracks, merge_new_detections, repeats_quad, tracked_pairs, union_subpixel,
+    FINE_WINDOW_MAX_AREA, LEVEL_MIN_COMPONENT_SIDE, LevelSlices, TrackWindowRoute,
+    TrackWindowSearch, TrackedDetections, TrackedDetectionsMut, TrackedFrameReport, TrackedTagArgs,
+    TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagSlices, TrackedTagStages,
+    coarse_fits, fine_band, fine_band_count, fine_band_fits, mark_unreadable_tracks,
+    merge_new_detections, probation_windows_into, repeats_quad, tracked_pairs, union_subpixel,
 };
 
 #[cfg(test)]

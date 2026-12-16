@@ -9,6 +9,8 @@
 //! | --- | --- | --- |
 //! | AVX2 with FMA, then SSE2 (runtime detected) | `x86` feature | `__m256i` / `__m128i` |
 //! | NEON | `neon` feature on aarch64 | `uint8x16_t` |
+//! | NEON (runtime detected) | `neon` feature on 32-bit ARM Linux | two `d` registers (`f64` pairs), asm per primitive |
+//! | RVV 1.0 (runtime detected) | `rvv` feature on riscv64 | 32 bytes in memory, asm per primitive |
 //! | `wide` | `simd` feature | `wide::u8x16` |
 //! | portable arrays | always | `[u8; 16]`, auto-vectorized by the compiler |
 //!
@@ -21,27 +23,32 @@
 //! Where a backend has no native form it runs the trait's portable default,
 //! and each native form below was kept only where it measured faster:
 //!
-//! | Primitive | AVX2 | SSE2 | NEON | `wide` |
-//! | --- | --- | --- | --- | --- |
-//! | `unzip` / `zip`, `load2` / `store2` | pack + permute / unpack + permute | pack / unpack | `uzp` / `zip`, `ld2` / `st2` | pack / unpack |
-//! | `load3` / `store3` | `pshufb` | unpack cascade | `ld3` / `st3` | unpack cascade (store: x86 only) |
-//! | `load4` | `pshufb` + transpose | two `unzip` rounds | two `uzp` rounds | two `unzip` rounds |
-//! | `store4` | portable | portable | `st4` | two `zip` rounds |
-//! | `pair_sums` | `pmaddubsw` + permute | mask, shift, add | `uaddlp` | mask, shift, add |
-//! | `any` / `first_set_lane` | `vptest` / movemask | movemask | `umaxv` / `shrn` mask | movemask |
-//! | `lookup16` / `lookup256` | `pshufb` | portable | `tbl` | `swizzle` / portable |
-//! | `I16x::shr_logical` | `vpsrlw` | `psrlw` | `ushr` | `u16x8` shift |
-//! | `F32x::mul_add` | `vfmadd` (needs FMA) | exact scalar per lane | `fmla` | exact scalar per lane |
-//! | `F32x::round_half_away` | portable | portable | `fcvtas` | portable |
-//! | `I32x::gather_u32` / `gather_u16` | `vpgatherdd` | portable | portable | portable |
-//! | `I32x::gather_u8` | portable | portable | portable | portable |
-//! | `reverse_triples` | `pshufb` + half permutes | portable | `tbl` (three registers) | portable |
-//! | `zip_quads` / `unzip_quads` | `punpck*dq` / `shufps`, + permute | `punpck*dq` / `shufps` | `zip` / `uzp` `.4s` | portable |
-//! | `concat_shift` | `palignr` + half permute | byte shifts + `por` | `ext` | portable |
-//! | `transpose` | half permutes + in-half unpacks | `zip` rounds | `zip` rounds | `zip` rounds |
-//! | `transpose_tile` | half-row loads + in-half unpacks | `transpose` | `transpose` | `transpose` |
-//! | `transpose_quads` | `punpck*dq` / `punpck*qdq` + half permutes | `zip_quads` rounds | `zip_quads` rounds | `zip_quads` rounds |
-//! | `I32x::load_bytes` / `store_bytes` | unaligned load / store | unaligned load / store | `ld1` / `st1` | portable |
+//! | Primitive | AVX2 | SSE2 | NEON | `wide` | RVV |
+//! | --- | --- | --- | --- | --- | --- |
+//! | `unzip` / `zip`, `load2` / `store2` | pack + permute / unpack + permute | pack / unpack | `uzp` / `zip`, `ld2` / `st2` | pack / unpack | `vlseg2` + `vslideup` / widening add, `vlseg2` / `vsseg2` |
+//! | `load3` / `store3` | `pshufb` | unpack cascade | `ld3` / `st3` | unpack cascade (store: x86 only) | `vlseg3` / `vsseg3` |
+//! | `load4` | `pshufb` + transpose | two `unzip` rounds | two `uzp` rounds | two `unzip` rounds | `vlseg4` |
+//! | `store4` | portable | portable | `st4` | two `zip` rounds | `vsseg4` |
+//! | `pair_sums` | `pmaddubsw` + permute | mask, shift, add | `uaddlp` | mask, shift, add | `vlseg2` + `vwaddu` |
+//! | `any` / `first_set_lane` | `vptest` / movemask | movemask | `umaxv` / `shrn` mask | movemask | `vmsne` + `vfirst` |
+//! | `lookup16` / `lookup256` | `pshufb` | portable | `tbl` | `swizzle` / portable | `vrgather` / `vluxei8` |
+//! | `I16x::shr_logical` | `vpsrlw` | `psrlw` | `ushr` | `u16x8` shift | `vsrl` |
+//! | `F32x::mul_add` | `vfmadd` (needs FMA) | exact scalar per lane | `fmla` | exact scalar per lane | `vfmadd` |
+//! | `F32x::round_half_away` | portable | portable | `fcvtas` | portable | `vfcvt` with `frm` = RMM |
+//! | `I32x::gather_u32` / `gather_u16` | `vpgatherdd` | portable | portable | portable | `vluxei32` |
+//! | `I32x::gather_u8` | portable | portable | portable | portable | `vluxei32` |
+//! | `reverse_triples` | `pshufb` + half permutes | portable | `tbl` (three registers) | portable | `vlseg3` + `vrgather` + `vsseg3` |
+//! | `zip_quads` / `unzip_quads` | `punpck*dq` / `shufps`, + permute | `punpck*dq` / `shufps` | `zip` / `uzp` `.4s` | portable | widening add / `vlseg2e32` + `vslideup` |
+//! | `concat_shift` | `palignr` + half permute | byte shifts + `por` | `ext` | portable | `vslidedown` + `vslideup` |
+//! | `transpose` | half permutes + in-half unpacks | `zip` rounds | `zip` rounds | `zip` rounds | strided loads (`vlse8`) |
+//! | `transpose_tile` | half-row loads + in-half unpacks | `transpose` | `transpose` | `transpose` | strided loads (`vlse8`) |
+//! | `transpose_quads` | `punpck*dq` / `punpck*qdq` + half permutes | `zip_quads` rounds | `zip_quads` rounds | `zip_quads` rounds | strided loads (`vlse32`) |
+//! | `I32x::load_bytes` / `store_bytes` | unaligned load / store | unaligned load / store | `ld1` / `st1` | portable | `vle8` / `vse8` |
+//!
+//! [`F64x`] (double-precision lanes, reached by [`F32x::F64`]) is native
+//! with four lanes on AVX2 and RVV and two on SSE2 and NEON (`vcvtpd2ps`,
+//! `cvtpd2ps`, `fcvtn` and `vfncvt` narrow in `store_f32`); 32-bit ARM NEON
+//! has no `f64` lanes and runs the two-lane portable arrays, like `wide`.
 //!
 //! The portable `store4` merge compiles to unpacks that matched or beat
 //! both two rounds of `zip` and AVX2 `pshufb`, except under `wide` on
@@ -67,11 +74,15 @@
 
 use eidos_core::CvBackendKind;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 mod array;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "simd", not(all(feature = "neon", target_arch = "aarch64"))))]
 mod portable;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -523,6 +534,42 @@ pub trait U8x: Copy + sealed::Sealed {
             .map(|&lane| u32::from(lane))
             .sum()
     }
+    /// Number of set bits (`0..=8`) in each byte lane.
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        let mut lanes = [0u8; MAX_LANES];
+        self.store(&mut lanes);
+        for lane in &mut lanes[..Self::LANES] {
+            *lane = lane.count_ones() as u8;
+        }
+        Self::load(&lanes)
+    }
+    /// Packs eight lane masks (`0x00` or `0xFF`, as returned by `eq_mask` /
+    /// `gt_mask`) into one byte per lane: `masks[0]` becomes bit 7 down to
+    /// `masks[7]` in bit 0.
+    #[inline(always)]
+    fn pack_mask_bits(masks: [Self; 8]) -> Self {
+        let b0 = masks[0].and(Self::splat(0x80));
+        let b1 = masks[1].and(Self::splat(0x40));
+        let b2 = masks[2].and(Self::splat(0x20));
+        let b3 = masks[3].and(Self::splat(0x10));
+        let b4 = masks[4].and(Self::splat(0x08));
+        let b5 = masks[5].and(Self::splat(0x04));
+        let b6 = masks[6].and(Self::splat(0x02));
+        let b7 = masks[7].and(Self::splat(0x01));
+        b0.or(b1).or(b2.or(b3)).or(b4.or(b5).or(b6.or(b7)))
+    }
+    /// Zero-extends the lanes and stores them as `LANES` unsigned 16-bit
+    /// values in load order.
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= Self::LANES);
+        let mut lanes = [0u8; MAX_LANES];
+        self.store(&mut lanes);
+        for (d, &v) in dst[..Self::LANES].iter_mut().zip(&lanes[..Self::LANES]) {
+            *d = u16::from(v);
+        }
+    }
 }
 
 /// Portable [`U8x::reverse_triples`]: splits the channels, reverses each
@@ -716,16 +763,48 @@ pub trait I16x: Copy + sealed::Sealed {
 
     /// Loads the first `LANES` values of `src`, in register order.
     fn load(src: &[i16]) -> Self;
+    /// Loads the first `LANES` `u16` values of `src`, reinterpreted as `i16` bit patterns.
+    #[inline(always)]
+    fn load_u16(src: &[u16]) -> Self {
+        assert!(src.len() >= Self::LANES);
+        let mut lanes = [0i16; 32];
+        for (dst, &v) in lanes[..Self::LANES].iter_mut().zip(&src[..Self::LANES]) {
+            *dst = v as i16;
+        }
+        Self::load(&lanes)
+    }
     /// Stores to the first `LANES` values of `dst`, in register order.
     fn store(self, dst: &mut [i16]);
 
     fn splat(value: i16) -> Self;
     fn wrapping_add(self, other: Self) -> Self;
+    /// Saturating signed 16-bit addition per lane.
+    #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        i16_lanewise(self, other, i16::saturating_add)
+    }
     fn wrapping_sub(self, other: Self) -> Self;
     /// Low 16 bits of each lane product.
     fn wrapping_mul(self, other: Self) -> Self;
     fn min(self, other: Self) -> Self;
     fn max(self, other: Self) -> Self;
+    /// Smallest lane of `self`.
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        let mut lanes = [i16::MAX; 32];
+        self.store(&mut lanes);
+        lanes[..Self::LANES].iter().fold(i16::MAX, |m, &x| m.min(x))
+    }
+    /// Zero-extends the first `LANES` bytes of `src` into signed 16-bit lanes.
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= Self::LANES);
+        let mut lanes = [0i16; 32];
+        for (dst, &b) in lanes[..Self::LANES].iter_mut().zip(&src[..Self::LANES]) {
+            *dst = i16::from(b);
+        }
+        Self::load(&lanes)
+    }
     /// Arithmetic right shift by `N` (`1..=15`).
     fn shr<const N: i32>(self) -> Self;
     /// Logical right shift by `N` (`1..=15`): the lanes read as `u16`, and
@@ -816,6 +895,19 @@ pub trait I32x: Copy + sealed::Sealed {
             bytes.copy_from_slice(&lane.to_le_bytes());
         }
     }
+    /// Clamps each lane to `0..=255` and stores `LANES` bytes to `dst`.
+    ///
+    /// # Panics
+    /// If `dst.len() < LANES`.
+    #[inline(always)]
+    fn store_u8_clamped(self, dst: &mut [u8]) {
+        assert!(dst.len() >= Self::LANES);
+        let mut lanes = [0i32; 8];
+        self.store(&mut lanes);
+        for (out, &lane) in dst[..Self::LANES].iter_mut().zip(&lanes[..Self::LANES]) {
+            *out = lane.clamp(0, 255) as u8;
+        }
+    }
     /// Converts each lane to the nearest `f32`, exactly like `as f32`.
     fn to_f32(self) -> Self::F32;
     fn splat(value: i32) -> Self;
@@ -871,6 +963,27 @@ pub trait I32x: Copy + sealed::Sealed {
         [Self::load(&left), Self::load(&right)]
     }
 
+    /// One little-endian 4-byte word per lane from `data`: lane `i` reads
+    /// the 4 bytes at `start = min(offsets[i] as u32, data.len() - 4)` and
+    /// returns them as an `i32` bit pattern. Every read stays inside `data`,
+    /// whatever the offsets, so callers whose taps lie inside the buffer
+    /// need no per-lane bounds proof.
+    ///
+    /// # Panics
+    /// If `data` holds fewer than 4 or more than `2^32 + 3` bytes.
+    #[inline(always)]
+    fn gather_le32(data: &[u8], offsets: Self) -> Self {
+        let last = word_last(data.len());
+        let mut lanes = [0i32; 8];
+        offsets.store(&mut lanes);
+        for lane in &mut lanes[..Self::LANES] {
+            let start = (*lane as u32).min(last) as usize;
+            let bytes: [u8; 4] = data[start..start + 4].try_into().expect("four-byte window");
+            *lane = i32::from_le_bytes(bytes);
+        }
+        Self::load(&lanes)
+    }
+
     /// `table[idx[i]]` in every lane `i`, as its bit pattern.
     ///
     /// # Panics
@@ -910,6 +1023,14 @@ pub trait I32x: Copy + sealed::Sealed {
         }
         Self::load(&lanes)
     }
+}
+
+/// The last start of a 4-byte word in `len` bytes, as [`I32x::gather_le32`]
+/// checks it.
+#[inline(always)]
+pub(crate) fn word_last(len: usize) -> u32 {
+    assert!(len >= 4, "gather_le32 needs at least four bytes");
+    u32::try_from(len - 4).expect("gather_le32 data past 2^32 + 3 bytes")
 }
 
 /// The last start of an 8-byte window in `len` bytes, as [`I32x::gather_pairs`]
@@ -953,6 +1074,8 @@ fn table_index(index: i32) -> usize {
 pub trait F32x: Copy + sealed::Sealed {
     /// The 32-bit integer lanes in the same positions (and mask type).
     type I32: I32x<F32 = Self>;
+    /// Double-precision lanes of the same backend, at most `LANES` of them.
+    type F64: F64x;
     const LANES: usize;
 
     fn splat(value: f32) -> Self;
@@ -1005,8 +1128,42 @@ pub trait F32x: Copy + sealed::Sealed {
     }
 }
 
+/// Double-precision lanes, reached by [`F32x::F64`].
+///
+/// Arithmetic is IEEE-754 binary64 on every backend and never fused, so a
+/// kernel matches scalar `f64` code operation for operation as long as it
+/// keeps the scalar order. 32-bit ARM NEON has no `f64` lanes; it runs the
+/// portable arrays.
+#[allow(clippy::return_self_not_must_use)]
+pub trait F64x: Copy + sealed::Sealed {
+    const LANES: usize;
+
+    fn splat(value: f64) -> Self;
+    /// Loads the first `LANES` values of `src`, in register order.
+    fn load(src: &[f64]) -> Self;
+    /// Stores to the first `LANES` values of `dst`, in register order.
+    fn store(self, dst: &mut [f64]);
+    fn add(self, other: Self) -> Self;
+    fn sub(self, other: Self) -> Self;
+    fn mul(self, other: Self) -> Self;
+    fn div(self, other: Self) -> Self;
+    /// Stores each lane rounded to the nearest `f32` (ties to even), exactly
+    /// like `as f32`, to the first `LANES` values of `dst`.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        let mut lanes = [0f64; 4];
+        self.store(&mut lanes);
+        for (out, lane) in dst[..Self::LANES].iter_mut().zip(lanes) {
+            *out = lane as f32;
+        }
+    }
+}
+
 /// The single-precision lane type reached from `V` by widening twice.
 pub type F32Of<V> = <I32Of<V> as I32x>::F32;
+
+/// The double-precision lane type of `V`'s backend.
+pub type F64Of<V> = <F32Of<V> as F32x>::F64;
 
 /// The signed 32-bit lane type reached from `V` by widening twice.
 pub type I32Of<V> = <<V as U8x>::I16 as I16x>::I32;
@@ -1062,6 +1219,14 @@ pub fn dispatch<K: U8Kernel>(kernel: K) -> (K::Output, CvBackendKind) {
     };
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return (neon::run(kernel), CvBackendKind::Neon);
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if crate::armv7::available() {
+        return (armv7::run(kernel), CvBackendKind::NeonArmv7);
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::rvv::available() {
+        return (rvv::run(kernel), CvBackendKind::Rvv);
+    }
     #[cfg(all(feature = "simd", not(all(feature = "neon", target_arch = "aarch64"))))]
     return (
         kernel.run::<portable::WideU8>(),
@@ -1184,6 +1349,14 @@ pub(crate) fn for_each_backend<K: U8Kernel>(
     ));
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     results.push((CvBackendKind::Neon, neon::run(make())));
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if crate::armv7::available() {
+        results.push((CvBackendKind::NeonArmv7, armv7::run(make())));
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::rvv::available() {
+        results.push((CvBackendKind::Rvv, rvv::run(make())));
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     results.extend(x86::run_each(make));
     results

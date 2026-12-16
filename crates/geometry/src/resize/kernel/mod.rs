@@ -11,6 +11,10 @@ use crate::interp_weights::{MAX_TAPS, SeparableKernel};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+mod lanes;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 const COEF_SCALE: f32 = 2048.0;
 const ROUND_SHIFT: u32 = 22;
 
@@ -27,13 +31,16 @@ pub(crate) struct ResizeKernelAxis {
 pub(crate) struct ResizeKernelTables {
     x: ResizeKernelAxis,
     y: ResizeKernelAxis,
+    lanes: lanes::LaneTables,
 }
 
 impl ResizeKernelTables {
     pub(crate) fn scratch_bytes(&self) -> usize {
         let indices = self.x.index.capacity() + self.y.index.capacity();
         let coefs = self.x.coef.capacity() + self.y.coef.capacity();
-        indices * core::mem::size_of::<u32>() + coefs * core::mem::size_of::<i16>()
+        indices * core::mem::size_of::<u32>()
+            + coefs * core::mem::size_of::<i16>()
+            + self.lanes.scratch_bytes()
     }
 }
 
@@ -68,10 +75,34 @@ fn build_axis(
     }
 }
 
+/// The separable sum of one output channel, before its rounding shift.
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64", not(test)),
+    allow(dead_code)
+)]
+pub(crate) fn resize_channel_sum_scalar(
+    rows: &[&[u8]],
+    y_coef: &[i16],
+    x_index: &[u32],
+    x_coef: &[i16],
+    bpp: usize,
+    channel: usize,
+) -> i64 {
+    let mut sum = 0i64;
+    for (row, &beta) in rows.iter().zip(y_coef) {
+        let mut horizontal = 0i32;
+        for (&x, &alpha) in x_index.iter().zip(x_coef) {
+            horizontal += i32::from(row[x as usize * bpp + channel]) * i32::from(alpha);
+        }
+        sum += i64::from(horizontal) * i64::from(beta);
+    }
+    sum
+}
+
 /// Resizes the `roi` of the source into the whole destination.
 pub(crate) fn resize_kernel(
     tables: &mut ResizeKernelTables,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     roi: crate::RectI,
     dst_width: usize,
@@ -93,8 +124,9 @@ pub(crate) fn resize_kernel(
         roi.height as usize,
         dst_height,
     );
-    let tables = &*tables;
     let taps = kernel.taps();
+    tables.lanes.build(&tables.x, &tables.y, taps, bpp);
+    let tables = &*tables;
     crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
         let mut rows: [&[u8]; MAX_TAPS] = [&[]; MAX_TAPS];
         for (k, row) in rows.iter_mut().enumerate().take(taps) {
@@ -113,18 +145,42 @@ pub(crate) fn resize_kernel(
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "kernel resize destination row is shorter than its width",
                 })?;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if rvv::resize_row(
+            &rows[..taps],
+            y_coef,
+            &tables.x.index,
+            &tables.x.coef,
+            bpp,
+            dst_row,
+        ) {
+            return Ok(());
+        }
+        let lane_columns =
+            if lanes::resize_row_lanes(&tables.lanes, &rows[..taps], y_coef, bpp, dst_row) {
+                tables.lanes.columns()
+            } else {
+                0..0
+            };
         for (dx, dst_pixel) in dst_row.chunks_exact_mut(bpp).enumerate() {
+            if lane_columns.contains(&dx) {
+                continue;
+            }
             let x_index = &tables.x.index[dx * taps..dx * taps + taps];
             let x_coef = &tables.x.coef[dx * taps..dx * taps + taps];
             for (channel, out) in dst_pixel.iter_mut().enumerate() {
-                let mut sum = 0i64;
-                for (row, &beta) in rows.iter().zip(y_coef) {
-                    let mut horizontal = 0i32;
-                    for (&x, &alpha) in x_index.iter().zip(x_coef) {
-                        horizontal += i32::from(row[x as usize * bpp + channel]) * i32::from(alpha);
-                    }
-                    sum += i64::from(horizontal) * i64::from(beta);
-                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                let sum = crate::kernel_neon::resize_channel_sum(
+                    &rows[..taps],
+                    y_coef,
+                    x_index,
+                    x_coef,
+                    bpp,
+                    channel,
+                );
+                #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                let sum =
+                    resize_channel_sum_scalar(&rows[..taps], y_coef, x_index, x_coef, bpp, channel);
                 *out = ((sum + (1 << (ROUND_SHIFT - 1))) >> ROUND_SHIFT).clamp(0, 255) as u8;
             }
         }

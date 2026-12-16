@@ -51,7 +51,10 @@ use eidos_aruco::{
     parse_bit_grid_sample_mode, rescale_quads_subpixel, scale_coord_between_levels,
 };
 use eidos_benches::{HeapCallStats, heap_counter};
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution,
+    allocate_host_frame,
+};
 use eidos_detectors::aruco::{
     ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
     CandidateQuadFinderArgs, CandidateQuadFinderConfig,
@@ -296,9 +299,10 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         FourCc::R8,
         Resolution::new(half_w as u32, half_h as u32).ok_or("invalid half resolution")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     let mut mask =
-        MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(mask_format, 0)?);
+        MaskFrame::from_frame_unchecked(allocate_host_frame(mask_format, 0, None, None)?);
     let mut scaled = ArucoQuads::default();
     let mut detections = ArucoDetections::default();
     let mut refiner = CornerRefiner::default();
@@ -319,7 +323,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         for frame in &frames {
             let t0 = Instant::now();
             mask_prep.apply(ArucoMaskPrepArgs {
-                src: &frame.half,
+                src: (&frame.half).into(),
                 dst: &mut mask,
             })?;
             let t1 = Instant::now();
@@ -338,7 +342,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             if args.subpixel {
                 decoder.apply_subpixel_into(
                     DecodeSubpixelQuadsArgs {
-                        frame: &frame.full,
+                        frame: (&frame.full).into(),
                         quads: &subpixel,
                     },
                     &mut detections,
@@ -347,7 +351,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             } else {
                 decoder.apply_into(
                     DecodeQuadsArgs {
-                        frame: &frame.full,
+                        frame: (&frame.full).into(),
                         quads: &scaled,
                     },
                     &mut detections,
@@ -358,7 +362,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
                 if args.subpixel {
                     validator.apply_subpixel_into(
                         MarkerValidateSubpixelArgs {
-                            frame: &frame.full,
+                            frame: (&frame.full).into(),
                             detections: &detections,
                             corners: &detection_corners,
                         },
@@ -369,7 +373,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
                 } else {
                     validator.apply_into(
                         MarkerValidateArgs {
-                            frame: &frame.full,
+                            frame: (&frame.full).into(),
                             detections: &detections,
                         },
                         &mut validated,
@@ -382,7 +386,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
                 if args.subpixel {
                     refiner.apply_corners_into(
                         CornerRefineCornersArgs {
-                            frame: &frame.full,
+                            frame: (&frame.full).into(),
                             corners: &detection_corners,
                         },
                         &mut refined,
@@ -390,7 +394,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
                 } else {
                     refiner.apply_into(
                         CornerRefineArgs {
-                            frame: &frame.full,
+                            frame: (&frame.full).into(),
                             detections: &detections,
                         },
                         &mut refined,
@@ -488,7 +492,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         let frame = &frames[0];
         let (_, mask_heap) = counter.measure_call(|| {
             mask_prep.apply(ArucoMaskPrepArgs {
-                src: &frame.half,
+                src: (&frame.half).into(),
                 dst: &mut mask,
             })
         });
@@ -502,7 +506,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         let (_, decode_heap) = counter.measure_call(|| {
             decoder.apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame.full,
+                    frame: (&frame.full).into(),
                     quads: &scaled,
                 },
                 &mut detections,
@@ -515,7 +519,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             let (_, validate_heap) = counter.measure_call(|| {
                 validator.apply_into(
                     MarkerValidateArgs {
-                        frame: &frame.full,
+                        frame: (&frame.full).into(),
                         detections: &detections,
                     },
                     &mut validated,
@@ -527,7 +531,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
             let (_, refine_heap) = counter.measure_call(|| {
                 refiner.apply_into(
                     CornerRefineArgs {
-                        frame: &frame.full,
+                        frame: (&frame.full).into(),
                         detections: &detections,
                     },
                     &mut refined,

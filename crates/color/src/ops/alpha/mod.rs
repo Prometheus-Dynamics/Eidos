@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::alpha_rows;
+use eidos_core::FrameLeaseCompat as _;
 
 const ALPHA_PREMULTIPLY_PATHS: &[CvPathDeclaration] = &[
     alpha_path(CvOperationId::ColorAlphaPremultiply, FourCc::RGBA),

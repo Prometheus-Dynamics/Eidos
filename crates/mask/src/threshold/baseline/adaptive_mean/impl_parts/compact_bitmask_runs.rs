@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+#[inline(never)]
 pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,
@@ -49,9 +50,10 @@ pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         {
-            if STRIDE == 1
+            if eidos_frame::neon_ready()
+                && STRIDE == 1
                 && (radius == 6 || radius == 7)
                 && summed_y_min.saturating_add(1) == y_min
                 && summed_y_max.saturating_add(1) == y_max
@@ -618,7 +620,7 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
         summed_y_max = radius.min(height.saturating_sub(1));
         for yy in summed_y_min..=summed_y_max {
             let src_row = ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 yy,
                 bpp,
@@ -638,7 +640,7 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         while summed_y_min < y_min {
             let src_row = match ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 summed_y_min,
                 bpp,
@@ -658,7 +660,7 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
         while summed_y_max < y_max {
             summed_y_max += 1;
             let src_row = match ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 summed_y_max,
                 bpp,
@@ -676,7 +678,7 @@ pub(crate) fn adaptive_mean_threshold_packed_rows(
         }
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         let src_data = match ensure_adaptive_mean_packed_luma_row(
-            src,
+            &src,
             width,
             y,
             bpp,

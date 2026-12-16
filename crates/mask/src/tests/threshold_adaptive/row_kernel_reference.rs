@@ -156,7 +156,13 @@ fn mean_check(
     .build_mask()
     .expect("mask");
     AdaptiveMeanThreshold::new(AdaptiveThresholdConfig { radius, offset })
-        .apply_with_polarity(ThresholdArgs { src, dst: &mut dst }, polarity)
+        .apply_with_polarity(
+            ThresholdArgs {
+                src: src.into(),
+                dst: &mut dst,
+            },
+            polarity,
+        )
         .expect("mean threshold");
     assert_eq!(mask_rows(&dst, width, height), expected, "mean {label}");
 }
@@ -180,7 +186,10 @@ fn gaussian_check(src: &FrameLease, radius: usize, offset: i16, label: &str) {
     .build_mask()
     .expect("mask");
     AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig { radius, offset })
-        .apply(ThresholdArgs { src, dst: &mut dst })
+        .apply(ThresholdArgs {
+            src: src.into(),
+            dst: &mut dst,
+        })
         .expect("gaussian threshold");
     assert_eq!(mask_rows(&dst, width, height), expected, "gaussian {label}");
 }
@@ -220,35 +229,40 @@ fn public_adaptive_thresholds_match_the_reference_on_sampled_grid() {
 
 #[test]
 fn public_adaptive_thresholds_match_the_reference_on_full_small_grid() {
-    // Every format, polarity and offset for every radius and height, over
-    // the narrow widths where the vector blocks and scalar edges meet.
-    let mut seed = 500u32;
-    for radius in 1..=15usize {
-        for width in 1..=16usize {
-            for height in heights(radius) {
-                for format in [FixtureFormat::R8, FixtureFormat::Yuyv] {
-                    if format == FixtureFormat::Yuyv && width % 2 == 1 {
-                        continue;
-                    }
-                    for offset in [0i16, 3, 7, 9, 12] {
-                        for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+    crate::accel::conform_scalar(&["eidos.mask.threshold_adaptive_mean"], || {
+        // Every format, polarity and offset for every radius and height, over
+        // the narrow widths where the vector blocks and scalar edges meet.
+        let mut seed = 500u32;
+        for radius in 1..=15usize {
+            for width in 1..=16usize {
+                for height in heights(radius) {
+                    for format in [FixtureFormat::R8, FixtureFormat::Yuyv] {
+                        if format == FixtureFormat::Yuyv && width % 2 == 1 {
+                            continue;
+                        }
+                        for offset in [0i16, 3, 7, 9, 12] {
+                            for polarity in
+                                [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv]
+                            {
+                                seed += 1;
+                                let src = source(format, width, height, seed);
+                                let label = format!(
+                                    "{format:?} r{radius} {width}x{height} o{offset} {polarity:?} seed {seed}"
+                                );
+                                mean_check(&src, radius, offset, polarity, &label);
+                            }
                             seed += 1;
                             let src = source(format, width, height, seed);
                             let label = format!(
-                                "{format:?} r{radius} {width}x{height} o{offset} {polarity:?} seed {seed}"
+                                "{format:?} r{radius} {width}x{height} o{offset} seed {seed}"
                             );
-                            mean_check(&src, radius, offset, polarity, &label);
+                            gaussian_check(&src, radius, offset, &label);
                         }
-                        seed += 1;
-                        let src = source(format, width, height, seed);
-                        let label =
-                            format!("{format:?} r{radius} {width}x{height} o{offset} seed {seed}");
-                        gaussian_check(&src, radius, offset, &label);
                     }
                 }
             }
         }
-    }
+    });
 }
 
 #[test]
@@ -395,7 +409,10 @@ fn gaussian_check_big(src: &FrameLease, radius: usize, offset: i16, label: &str)
     .build_mask()
     .expect("mask");
     AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig { radius, offset })
-        .apply(ThresholdArgs { src, dst: &mut dst })
+        .apply(ThresholdArgs {
+            src: src.into(),
+            dst: &mut dst,
+        })
         .expect("gaussian threshold");
     assert_eq!(mask_rows(&dst, width, height), expected, "gaussian {label}");
 }

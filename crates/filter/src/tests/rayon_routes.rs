@@ -141,7 +141,11 @@ fn luma_out(
 ) -> Vec<u8> {
     let descriptor = src.descriptor();
     let mut dst = luma_dst(descriptor.width, descriptor.height, padding);
-    op_apply(FrameToFrameArgs { src, dst: &mut dst }).expect("apply");
+    op_apply(FrameToFrameArgs {
+        src: src.into(),
+        dst: &mut dst,
+    })
+    .expect("apply");
     dst.as_frame().to_visible_vec().expect("dst bytes")
 }
 
@@ -152,7 +156,11 @@ fn edge_out(
 ) -> Vec<u8> {
     let descriptor = src.descriptor();
     let mut dst = edge_dst(descriptor.width, descriptor.height, padding);
-    op_apply(EdgeArgs { src, dst: &mut dst }).expect("apply");
+    op_apply(EdgeArgs {
+        src: src.into(),
+        dst: &mut dst,
+    })
+    .expect("apply");
     dst.as_frame().to_visible_vec().expect("dst bytes")
 }
 
@@ -392,7 +400,7 @@ fn rayon_edge_routes_match_serial() {
             // A tight orientation plane takes the Rayon route.
             let mut orientation = luma_dst(width, height, 0);
             op.apply(GradientOutputArgs {
-                src,
+                src: src.into(),
                 magnitude: &mut magnitude,
                 orientation: Some(&mut orientation),
             })
@@ -627,7 +635,9 @@ fn rayon_pyramid_matches_serial() {
             || ImagePyramid::new(ImagePyramidConfig { levels: 5, border }),
             |_| Plan::Light(crate::pyramid::PYRAMID_WORK_HINT),
             |op, src, _| {
-                let output = op.apply(FrameToOwnedPyramidArgs { src }).expect("pyramid");
+                let output = op
+                    .apply(FrameToOwnedPyramidArgs { src: src.into() })
+                    .expect("pyramid");
                 output
                     .levels
                     .iter()

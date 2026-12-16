@@ -23,7 +23,7 @@ fn warp_affine_linear_translation_clamps_with_direct_luma_path() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::translation(0.5, 0.5),
             interpolation: Interpolation::Linear,
@@ -77,7 +77,7 @@ fn integral_linear_translation_reuses_exact_bulk_copy_path_for_all_pixel_widths(
 
         FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut nearest,
                 dst_to_src: transform,
                 interpolation: Interpolation::Nearest,
@@ -86,7 +86,7 @@ fn integral_linear_translation_reuses_exact_bulk_copy_path_for_all_pixel_widths(
             .expect("nearest integer translation");
         FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut linear,
                 dst_to_src: transform,
                 interpolation: Interpolation::Linear,
@@ -114,7 +114,7 @@ fn warp_affine_linear_translation_luma_fast_path_matches_clamp_oracle_for_odd_wi
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -168,7 +168,7 @@ fn warp_affine_linear_translation_clamps_with_direct_packed_path() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::translation(0.5, 0.5),
             interpolation: Interpolation::Linear,
@@ -215,7 +215,7 @@ fn warp_affine_linear_translation_packed4_fast_path_matches_clamp_oracle_for_odd
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::translation(0.5, 0.5),
             interpolation: Interpolation::Linear,
@@ -259,7 +259,7 @@ fn warp_affine_linear_translation_packed3_fast_path_matches_clamp_oracle_for_odd
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::translation(0.5, 0.5),
             interpolation: Interpolation::Linear,
@@ -291,7 +291,7 @@ fn warp_perspective_supports_constant_border_for_unmappable_points() {
 
     FrameWarper::new()
         .warp_perspective(WarpPerspectiveArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: PerspectiveTransform::new([
                 [1.0, 0.0, 0.0],
@@ -336,7 +336,7 @@ fn affine_and_perspective_warp_cover_packed_color_and_reject_multiplane_writes()
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut affine,
             dst_to_src: AffineTransform::IDENTITY,
             interpolation: Interpolation::Nearest,
@@ -345,7 +345,7 @@ fn affine_and_perspective_warp_cover_packed_color_and_reject_multiplane_writes()
         .expect("packed affine");
     FrameWarper::new()
         .warp_perspective(WarpPerspectiveArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut perspective,
             dst_to_src: PerspectiveTransform::IDENTITY,
             interpolation: Interpolation::Nearest,
@@ -383,7 +383,7 @@ fn affine_and_perspective_warp_cover_packed_color_and_reject_multiplane_writes()
     assert!(
         FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &nv12,
+                src: (&nv12).into(),
                 dst: &mut nv12_dst,
                 dst_to_src: AffineTransform::IDENTITY,
                 interpolation: Interpolation::Nearest,
@@ -481,7 +481,7 @@ fn clamp_affine_and_perspective_match_raw_maps_for_all_direct_linear_and_nearest
                 let mut warped = make_dst();
                 Remapper::new()
                     .apply(RemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut raw,
                         map,
                         interpolation,
@@ -491,7 +491,7 @@ fn clamp_affine_and_perspective_match_raw_maps_for_all_direct_linear_and_nearest
                 if transform_kind == 0 {
                     FrameWarper::new()
                         .warp_affine(WarpAffineArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut warped,
                             dst_to_src: affine,
                             interpolation,
@@ -501,7 +501,7 @@ fn clamp_affine_and_perspective_match_raw_maps_for_all_direct_linear_and_nearest
                 } else {
                     FrameWarper::new()
                         .warp_perspective(WarpPerspectiveArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut warped,
                             dst_to_src: perspective,
                             interpolation,
@@ -520,7 +520,7 @@ fn clamp_affine_and_perspective_match_raw_maps_for_all_direct_linear_and_nearest
                 let mut warped_window = make_dst();
                 Remapper::new()
                     .apply_window(RemapWindowArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut raw_window,
                         dst_window: window,
                         map: &window_map(map),
@@ -531,7 +531,7 @@ fn clamp_affine_and_perspective_match_raw_maps_for_all_direct_linear_and_nearest
                 if transform_kind == 0 {
                     FrameWarper::new()
                         .warp_affine_window(WarpAffineWindowArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut warped_window,
                             dst_window: window,
                             dst_to_src: affine,
@@ -542,7 +542,7 @@ fn clamp_affine_and_perspective_match_raw_maps_for_all_direct_linear_and_nearest
                 } else {
                     FrameWarper::new()
                         .warp_perspective_window(WarpPerspectiveWindowArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut warped_window,
                             dst_window: window,
                             dst_to_src: perspective,

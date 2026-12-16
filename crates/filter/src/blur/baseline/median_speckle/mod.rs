@@ -220,7 +220,7 @@ fn median_3x3_scalar_pixel(
 /// allocate per row.
 pub(crate) fn median_blur_independent_row(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -256,7 +256,7 @@ pub(crate) fn median_blur_independent_row(
 }
 
 pub(crate) fn median_blur_cached_derived_3x3_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
     scratch: &mut DerivedLuma3x3Scratch,
@@ -280,7 +280,7 @@ pub(crate) fn median_blur_cached_derived_3x3_row(
 
 pub(crate) fn speckle_independent_row(
     config: SpeckleDenoiseConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -326,7 +326,7 @@ pub(crate) fn speckle_independent_row(
 /// safe under both serial and Rayon row-pair execution.
 pub(crate) fn speckle_adjacent_rows_3x3(
     config: SpeckleDenoiseConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     first_dst: &mut [u8],
     second_dst: Option<&mut [u8]>,
@@ -462,7 +462,7 @@ fn validate_contiguous_luma_row_pair(rows: [&[u8]; 4], width: usize) -> EidosRes
 
 fn median_histogram_row(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
     speckle_threshold: Option<u8>,
@@ -551,7 +551,7 @@ fn median_histogram_row(
 
 pub(crate) fn median_blur_rows(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     window: &mut Vec<u8>,
     luma_ring: &mut Vec<u8>,
@@ -847,7 +847,7 @@ pub(crate) fn median_blur_rows_5x5_clamp_scalar_columns_native_contiguous(
 
 #[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
 fn median_blur_rows_5x5_clamp_scalar_columns_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -914,7 +914,7 @@ fn median_blur_rows_5x5_clamp_scalar_columns_native(
 
 #[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
 fn median_blur_rows_5x5_clamp_scalar_columns_derived(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
     luma_ring: &mut Vec<u8>,
@@ -967,7 +967,7 @@ fn median_blur_rows_5x5_clamp_scalar_columns_derived(
 }
 
 pub(crate) fn median_blur_rows_5x5_clamp_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let mut result = Ok(());
@@ -983,7 +983,7 @@ pub(crate) fn median_blur_rows_5x5_clamp_native(
 }
 
 pub(crate) fn median_blur_rows_7x7_clamp_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let mut result = Ok(());
@@ -999,7 +999,7 @@ pub(crate) fn median_blur_rows_7x7_clamp_native(
 }
 
 fn median_blur_5x5_clamp_native_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -1041,7 +1041,7 @@ fn median_blur_5x5_clamp_native_row(
 }
 
 fn median_blur_7x7_clamp_native_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -1089,7 +1089,7 @@ fn median_blur_7x7_clamp_native_row(
 }
 
 fn median_blur_rows_fixed_clamp_derived<const RING_ROWS: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
@@ -1137,7 +1137,7 @@ fn median_blur_rows_fixed_clamp_derived<const RING_ROWS: usize>(
 
 pub(crate) fn median_blur_rows_sliding_histogram_clamp(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let radius = config.radius as i32;
@@ -1198,7 +1198,7 @@ pub(crate) fn median_blur_rows_sliding_histogram_clamp(
 
 pub(crate) fn median_blur_rows_histogram(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     touched_bins: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -1332,7 +1332,7 @@ fn median_from_touched_histogram(
 
 pub(crate) fn local_filter_rows_3x3_clamp(
     mode: LocalFilterMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -1388,7 +1388,7 @@ pub(crate) fn local_filter_rows_3x3_clamp(
 }
 
 pub(crate) fn median_filter_rows_3x3_clamp(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -1451,7 +1451,7 @@ pub(crate) fn median_filter_rows_3x3_clamp(
 
 #[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
 fn median_filter_rows_3x3_clamp_scalar_columns(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -1617,7 +1617,7 @@ fn median_sorted_column_row(low: &[u8], middle: &[u8], high: &[u8], dst: &mut [u
 }
 
 pub(crate) fn median_filter_packed_rows_3x3_cached(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -1648,7 +1648,7 @@ pub(crate) fn median_filter_packed_rows_3x3_cached(
 }
 
 pub(crate) fn ensure_packed_luma_cache_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     scratch: &mut [u8],
@@ -1719,7 +1719,7 @@ pub(crate) fn median_filter_packed_rows_3x3(
 
 pub(crate) fn speckle_rows_3x3_clamp(
     config: SpeckleDenoiseConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -1769,7 +1769,7 @@ pub(crate) fn speckle_rows_3x3_clamp(
 
 pub(crate) fn speckle_packed_rows_3x3_cached(
     config: SpeckleDenoiseConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
 ) -> EidosResult<()> {

@@ -66,7 +66,7 @@ fn assert_runs_match_mask(
     threshold
         .apply_with_polarity(
             ThresholdArgs {
-                src,
+                src: src.into(),
                 dst: &mut mask,
             },
             polarity,
@@ -108,6 +108,48 @@ fn compact_runs_match_mask_runs_for_every_width_and_stride() {
     }
 }
 
+/// Rows of several 64-pixel words, where the vector kernels emit a word's
+/// runs at a time: words with no flip, with more flips than the NEON
+/// emitter writes without a branch (pixel noise, one-pixel checkers), runs
+/// open across words and into the scalar tail, at the ArUco radius and
+/// offsets beside it, into one reused run buffer (shrinking and growing
+/// between frames).
+#[test]
+fn compact_runs_match_mask_runs_on_rows_of_many_words() {
+    let mut runs = CompactRunImage::default();
+    let mut expected = CompactRunImage::default();
+    for (width, height) in [
+        (640u32, 9u32),
+        (200, 13),
+        (131, 7),
+        (962, 5),
+        (70, 8),
+        (71, 8),
+    ] {
+        for seed in 0..8u32 {
+            for offset in [2i16, 7, 10] {
+                for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                    let src = textured_source(
+                        FixtureFormat::R8,
+                        width,
+                        height,
+                        (seed % 3) as usize,
+                        seed,
+                    );
+                    assert_runs_match_mask(
+                        &src,
+                        AdaptiveThresholdConfig { radius: 3, offset },
+                        polarity,
+                        &mut runs,
+                        &mut expected,
+                        &format!("{width}x{height} o{offset} {polarity:?} seed {seed}"),
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn compact_runs_match_mask_runs_across_radii_offsets_and_layouts() {
     let mut runs = CompactRunImage::default();
@@ -134,6 +176,50 @@ fn compact_runs_match_mask_runs_across_radii_offsets_and_layouts() {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// The inverted fixed-offset rows (radius 5 at offsets 8 and 9, radius 7 at
+/// offset 3) emit the mask route's runs at every width, 1280 and 1920
+/// included: no backend merges runs the scalar rule keeps apart.
+#[test]
+fn fixed_offset_inverted_runs_match_mask_runs_at_every_width() {
+    let mut runs = CompactRunImage::default();
+    let mut expected = CompactRunImage::default();
+    let mut seed = 9000u32;
+    for (radius, offset) in [(5usize, 8i16), (5, 9), (6, 3), (7, 3)] {
+        let widths = (28u32..=300)
+            .step_by(7)
+            .chain([639, 640, 641, 1279, 1280, 1281, 1920]);
+        for width in widths {
+            seed += 1;
+            let src = textured_source(FixtureFormat::R8, width, 2 * radius as u32 + 4, 0, seed);
+            for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                // The range entry is the one that runs the hand-written
+                // radius 5 and 7 rows; the whole-frame entry takes the window
+                // route on x86 and NEON.
+                let config = AdaptiveThresholdConfig { radius, offset };
+                let label = format!("r{radius} o{offset} width {width} {polarity:?} seed {seed}");
+                let height = src.descriptor().height as usize;
+                let mut mask = mask_for(width, height as u32, 3);
+                let mut threshold = AdaptiveMeanThreshold::new(config);
+                threshold
+                    .apply_with_polarity(
+                        ThresholdArgs {
+                            src: (&src).into(),
+                            dst: &mut mask,
+                        },
+                        polarity,
+                    )
+                    .expect("mask threshold");
+                expected.rebuild_from_mask(&mask).expect("mask runs");
+                threshold
+                    .apply_compact_runs_range_with_polarity(&src, &mut runs, polarity, 0, height)
+                    .expect("range threshold");
+                assert_eq!(runs.row_offsets(), expected.row_offsets(), "{label}");
+                assert_eq!(runs.runs(), expected.runs(), "{label}");
             }
         }
     }

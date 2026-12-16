@@ -8,6 +8,7 @@ use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 mod basic;
 mod ccomp;
+mod edge_rules;
 mod external;
 mod shapes;
 mod workspace;

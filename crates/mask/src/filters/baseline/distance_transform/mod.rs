@@ -7,7 +7,9 @@ use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::vector::{TileRows, U8Kernel, U8x, dispatch};
 use eidos_frame::worker_scratch::WorkerScratchPool;
 mod helpers;
+mod lanes;
 pub(crate) use helpers::*;
+use lanes::{LaneStacks, l2_lane_columns, lane_pass_available};
 
 pub(crate) fn distance_transform_l1(
     src: &MaskFrame,
@@ -23,35 +25,39 @@ pub(crate) fn distance_transform_l1(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+    if fill_constant_distance_output_if_trivial(&rows, dst, width)? {
         return Ok(());
     }
-    if distance_transform_l1_contiguous_u8(rows, dst, width, height)? {
+    if distance_transform_l1_contiguous_u8(&rows, dst, width, height)? {
         return Ok(());
     }
     let distances = scratch.named_bytes("distance-transform-l1-u8", width.saturating_mul(height));
-    initialize_distance_buffer_u8(rows, width, height, distances)?;
+    initialize_distance_buffer_u8(&rows, width, height, distances)?;
     l1_forward_pass_u8(distances, width, height);
     l1_backward_pass_u8(distances, width, height);
     write_distance_buffer_u8(dst, width, distances)
 }
 
 pub(crate) fn distance_transform_l1_contiguous_u8(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     height: usize,
 ) -> EidosResult<bool> {
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "distance transform destination has no mask plane",
         });
     };
-    if dst_plane.stride() != width {
+    if dst_plane.stride != width {
         return Ok(false);
     }
-    let distances = dst_plane.data();
+    let distances = dst_plane.data;
     initialize_distance_buffer_u8(rows, width, height, distances)?;
     l1_forward_pass_u8(distances, width, height);
     l1_backward_pass_u8(distances, width, height);
@@ -73,17 +79,17 @@ pub(crate) fn distance_transform_chessboard(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+    if fill_constant_distance_output_if_trivial(&rows, dst, width)? {
         return Ok(());
     }
-    if distance_transform_chessboard_contiguous_u8(rows, dst, width, height)? {
+    if distance_transform_chessboard_contiguous_u8(&rows, dst, width, height)? {
         return Ok(());
     }
     let distances = scratch.named_u32s(
         "distance-transform-chessboard",
         width.saturating_mul(height),
     );
-    initialize_distance_buffer(rows, width, height, distances, INF)?;
+    initialize_distance_buffer(&rows, width, height, distances, INF)?;
 
     chessboard_forward_pass(distances, width, height);
     chessboard_backward_pass(distances, width, height);
@@ -91,21 +97,25 @@ pub(crate) fn distance_transform_chessboard(
 }
 
 pub(crate) fn distance_transform_chessboard_contiguous_u8(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     height: usize,
 ) -> EidosResult<bool> {
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "distance transform destination has no mask plane",
         });
     };
-    if dst_plane.stride() != width {
+    if dst_plane.stride != width {
         return Ok(false);
     }
-    let distances = dst_plane.data();
+    let distances = dst_plane.data;
     initialize_distance_buffer_u8(rows, width, height, distances)?;
     chessboard_forward_pass_u8(distances, width, height);
     chessboard_backward_pass_u8(distances, width, height);
@@ -128,7 +138,7 @@ pub(crate) fn distance_transform_l2(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+    if fill_constant_distance_output_if_trivial(&rows, dst, width)? {
         return Ok(ExecutionSummary::serial());
     }
     if let Some(executor) = distance_transform_l2_parallel(src, dst, columns)? {
@@ -138,14 +148,18 @@ pub(crate) fn distance_transform_l2(
     // The column buffers come from the op-owned pool the Rayon route uses,
     // so steady-state serial calls allocate nothing either.
     let mut buffers = columns.work.take();
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "distance transform destination has no mask plane",
         });
     };
-    let dst_stride = dst_plane.stride();
-    let dst_data = dst_plane.data();
+    let dst_stride = dst_plane.stride;
+    let dst_data = dst_plane.data;
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -159,22 +173,46 @@ pub(crate) fn distance_transform_l2(
         return Ok(ExecutionSummary::serial());
     }
 
-    for x in 0..width {
-        squared_distance_transform_strided_u8_to_u8(
-            dst_data,
-            dst_stride,
-            x,
-            height,
-            buffers.work(height),
-            OUTPUT_CAP,
-        );
-    }
+    let lanes = lane_pass_available();
+    let stacks = &mut columns.lane_stacks;
+    l2_serial_strips(
+        &mut columns.strip,
+        dst_data,
+        dst_stride,
+        width,
+        height,
+        |strip, count, strip_stride| {
+            let done = if lanes {
+                l2_lane_columns(strip, strip_stride, count, height, stacks, OUTPUT_CAP)
+            } else {
+                0
+            };
+            for first in done..count {
+                squared_distance_transform_strided_u8_to_u8(
+                    strip,
+                    strip_stride,
+                    first,
+                    height,
+                    buffers.work(height),
+                    OUTPUT_CAP,
+                );
+            }
+        },
+    );
     Ok(ExecutionSummary::serial())
 }
 
 // The first EDT dimension sees only binary costs, so nearest-seed distance is
 // equivalent to the capped 1D lower-envelope result without building envelopes.
 pub(crate) fn horizontal_binary_distance_row_u8(src: &[u8], width: usize, out: &mut [u8]) -> bool {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(background) = crate::filters::neon::binary_distance_row(src, width, out) {
+        return background;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(background) = crate::filters::rvv::binary_distance_row(src, width, out) {
+        return background;
+    }
     let src = &src[..width];
     if src.iter().all(|&pixel| pixel != 0) {
         out.fill(255);
@@ -274,6 +312,14 @@ pub(crate) fn chessboard_backward_pass(distances: &mut [u32], width: usize, heig
 // the vertical step saturates exactly like the original combined pass.
 
 pub(crate) fn l1_forward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::filters::neon::l1_pass(distances, width, height, true) {
+        return;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::l1_pass(distances, width, height, true) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }
@@ -290,6 +336,14 @@ pub(crate) fn l1_forward_pass_u8(distances: &mut [u8], width: usize, height: usi
 }
 
 pub(crate) fn l1_backward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::filters::neon::l1_pass(distances, width, height, false) {
+        return;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::l1_pass(distances, width, height, false) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }
@@ -306,6 +360,14 @@ pub(crate) fn l1_backward_pass_u8(distances: &mut [u8], width: usize, height: us
 }
 
 pub(crate) fn chessboard_forward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::filters::neon::chessboard_pass(distances, width, height, true) {
+        return;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::chessboard_pass(distances, width, height, true) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }
@@ -320,6 +382,14 @@ pub(crate) fn chessboard_forward_pass_u8(distances: &mut [u8], width: usize, hei
 }
 
 pub(crate) fn chessboard_backward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::filters::neon::chessboard_pass(distances, width, height, false) {
+        return;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::chessboard_pass(distances, width, height, false) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }
@@ -410,7 +480,7 @@ pub(crate) fn l2_distance_threshold_seeds(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_l2_seed_output_if_trivial(rows, dst, width, min_seed_distance)? {
+    if fill_constant_l2_seed_output_if_trivial(&rows, dst, width, min_seed_distance)? {
         return Ok(ExecutionSummary::serial());
     }
     if let Some(executor) =
@@ -428,14 +498,18 @@ pub(crate) fn l2_distance_threshold_seeds(
         .saturating_sub(min_distance)
         .saturating_add(1)
         .min(u16::MAX as u32) as u16;
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "watershed seed destination has no mask plane",
         });
     };
-    let dst_stride = dst_plane.stride();
-    let dst_data = dst_plane.data();
+    let dst_stride = dst_plane.stride;
+    let dst_data = dst_plane.data;
 
     if squared_cutoff <= u8::MAX as u16 {
         let capped_cutoff = squared_cutoff as u8;
@@ -487,20 +561,29 @@ pub(crate) fn l2_distance_threshold_seeds(
         return Ok(ExecutionSummary::serial());
     }
 
-    for x in 0..width {
-        squared_distance_transform_strided_u8_to_threshold_mask(
-            dst_data,
-            dst_stride,
-            x,
-            height,
-            SquaredDistanceColumnWork {
-                envelope: &mut envelope[..height],
-                starts: &mut starts[..height.saturating_add(1)],
-                costs: &mut row_input[..height],
-            },
-            squared_cutoff,
-        );
-    }
+    l2_serial_strips(
+        &mut columns.strip,
+        dst_data,
+        dst_stride,
+        width,
+        height,
+        |strip, count, strip_stride| {
+            for first in 0..count {
+                squared_distance_transform_strided_u8_to_threshold_mask(
+                    strip,
+                    strip_stride,
+                    first,
+                    height,
+                    SquaredDistanceColumnWork {
+                        envelope: &mut envelope[..height],
+                        starts: &mut starts[..height.saturating_add(1)],
+                        costs: &mut row_input[..height],
+                    },
+                    squared_cutoff,
+                );
+            }
+        },
+    );
 
     Ok(ExecutionSummary::serial())
 }
@@ -571,6 +654,23 @@ pub(crate) struct SquaredDistanceColumnWork<'a> {
     costs: &'a mut [u32],
 }
 
+/// The squared distance down column `x` of `data` (rows `stride` apart):
+/// the lower envelope of the column's parabolas, then its rounded L2
+/// distance capped at `cap`.
+///
+/// The envelope reads and the column reads and writes are unchecked, on
+/// invariants the function establishes itself: the column's last index and
+/// the work buffers' lengths are checked once up front; the envelope count
+/// `k` grows by at most one per row after the first candidate, so at row
+/// `q` it is at most `q` (below `height`) and `starts[k + 1]` at most
+/// `starts[height]`; every change of `k` writes `starts[k + 1] = i64::MAX`,
+/// so the output pass, whose rows stay below `i64::MAX`, never steps past
+/// the final `k`.
+// Unchecked for speed: L2 distance transforms -25% aarch64 instructions
+// (op-metrics head-to-head, Cortex-A76 qemu, 1280x800). Out of line: inlined
+// into the strip pass, the envelope loop spilled (+6% instructions).
+#[inline(never)]
+#[allow(unsafe_code)]
 pub(crate) fn squared_distance_transform_strided_u8_to_u8(
     data: &mut [u8],
     stride: usize,
@@ -582,42 +682,70 @@ pub(crate) fn squared_distance_transform_strided_u8_to_u8(
     if height == 0 {
         return;
     }
+    assert!(
+        (height - 1)
+            .checked_mul(stride)
+            .and_then(|offset| offset.checked_add(x))
+            .is_some_and(|last| last < data.len()),
+        "distance column runs past its plane"
+    );
+    let envelope = &mut work.envelope[..height];
+    let costs = &mut work.costs[..height];
+    let starts = &mut work.starts[..height + 1];
     let cap_u32 = cap as u32;
     let mut k = 0usize;
     let mut has_candidate = false;
 
     let mut index = x;
     for q in 0..height {
-        let cost = SQUARED_U8[data[index] as usize];
+        debug_assert!(index < data.len());
+        // SAFETY: `index = x + q * stride` with `q < height`, at most the
+        // last index, which the assert above put inside `data`.
+        let cost = SQUARED_U8[unsafe { *data.get_unchecked(index) } as usize];
         index += stride;
         if cost >= cap_u32 {
             continue;
         }
         if !has_candidate {
-            work.envelope[0] = q;
-            work.costs[0] = cost;
-            work.starts[0] = i64::MIN;
-            work.starts[1] = i64::MAX;
+            envelope[0] = q;
+            costs[0] = cost;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
             has_candidate = true;
             continue;
         }
-        let mut s = distance_start_values(cost, q, work.costs[k], work.envelope[k]);
-        while k > 0 && s <= work.starts[k] {
-            k -= 1;
-            s = distance_start_values(cost, q, work.costs[k], work.envelope[k]);
-        }
-        if s <= work.starts[k] {
-            work.envelope[0] = q;
-            work.costs[0] = cost;
-            work.starts[0] = i64::MIN;
-            work.starts[1] = i64::MAX;
-            k = 0;
-        } else {
-            k += 1;
-            work.envelope[k] = q;
-            work.costs[k] = cost;
-            work.starts[k] = s;
-            work.starts[k + 1] = i64::MAX;
+        // `k` counts this row's earlier candidates less one, so `k < q`.
+        debug_assert!(k < q);
+        // SAFETY: `k < q < height`, the length of `envelope` and `costs`,
+        // and `starts` holds `height + 1`.
+        unsafe {
+            let mut s =
+                distance_start_values(cost, q, *costs.get_unchecked(k), *envelope.get_unchecked(k));
+            while k > 0 && s <= *starts.get_unchecked(k) {
+                k -= 1;
+                s = distance_start_values(
+                    cost,
+                    q,
+                    *costs.get_unchecked(k),
+                    *envelope.get_unchecked(k),
+                );
+            }
+            if s <= *starts.get_unchecked(k) {
+                envelope[0] = q;
+                costs[0] = cost;
+                starts[0] = i64::MIN;
+                starts[1] = i64::MAX;
+                k = 0;
+            } else {
+                // `k < q` before the step, so `k <= q < height` after it and
+                // `k + 1 <= height`.
+                k += 1;
+                debug_assert!(k < height);
+                *envelope.get_unchecked_mut(k) = q;
+                *costs.get_unchecked_mut(k) = cost;
+                *starts.get_unchecked_mut(k) = s;
+                *starts.get_unchecked_mut(k + 1) = i64::MAX;
+            }
         }
     }
 
@@ -628,23 +756,33 @@ pub(crate) fn squared_distance_transform_strided_u8_to_u8(
         return;
     }
 
+    let last = k;
     k = 0;
     let distance_table = rounded_l2_distance_table();
     let mut index = x;
     for q in 0..height {
-        while work.starts[k + 1] <= q as i64 {
-            k += 1;
+        // SAFETY: `starts[last + 1]` is `i64::MAX`, above every row, so `k`
+        // stops at `last` at most, and `last + 1 <= height`.
+        unsafe {
+            while *starts.get_unchecked(k + 1) <= q as i64 {
+                k += 1;
+            }
         }
-        let source = work.envelope[k];
+        debug_assert!(k <= last && index < data.len());
+        // SAFETY: `k <= last < height`.
+        let (source, cost) = unsafe { (*envelope.get_unchecked(k), *costs.get_unchecked(k)) };
         let delta = q.abs_diff(source) as u32;
-        let distance = work.costs[k]
+        let distance = cost
             .saturating_add(delta.saturating_mul(delta))
             .min(cap_u32);
-        data[index] = if distance >= MAX_U8_DISTANCE_SQUARED {
+        let value = if distance >= MAX_U8_DISTANCE_SQUARED {
             255
         } else {
             distance_table[distance as usize]
         };
+        // SAFETY: as in the first pass, `index` is at most the column's
+        // last index, checked against `data` up front.
+        unsafe { *data.get_unchecked_mut(index) = value };
         index += stride;
     }
 }
@@ -728,7 +866,16 @@ pub(crate) fn squared_distance_transform_strided_u8_to_threshold_mask(
 pub(crate) struct L2Columns {
     transposed: Option<FrameLease>,
     work: WorkerScratchPool<ColumnBuffers>,
+    /// The serial pass's strip of [`L2_STRIP_COLUMNS`] copied columns.
+    strip: Vec<u8>,
+    /// The lane column pass's envelope stacks.
+    lane_stacks: LaneStacks,
 }
+
+/// Columns the serial column pass copies out at once: one register-wide
+/// load per row, and a strip of a few hundred rows stays in the L1 data
+/// cache of in-order and wide cores alike.
+const L2_STRIP_COLUMNS: usize = 16;
 
 /// One task's lower-envelope buffers for columns of `height` rows.
 #[derive(Default)]
@@ -759,6 +906,8 @@ impl L2Columns {
             frame.planes().iter().map(|plane| plane.data().len()).sum()
         });
         plane
+            + self.strip.capacity()
+            + self.lane_stacks.capacity_bytes()
             + self.work.retained_bytes(|buffers| {
                 buffers.envelope.capacity() * core::mem::size_of::<usize>()
                     + buffers.starts.capacity() * core::mem::size_of::<i64>()
@@ -877,6 +1026,93 @@ impl L2Columns {
             },
         )?);
         Ok(executor)
+    }
+}
+
+/// Runs `column` over every column of the `width x height` plane `data`
+/// (rows `stride` apart) on this thread. Strips of [`L2_STRIP_COLUMNS`]
+/// columns are copied row by row into `strip` (rows `L2_STRIP_COLUMNS`
+/// apart, small enough to stay in the data cache), and `column(strip,
+/// count, strip_stride)` transforms its `count` columns there before the
+/// strip is copied back. The column pass walking the
+/// plane `stride` apart missed the data cache on nearly every row; a strip
+/// reads each cache line of its columns once. Each column's transform only
+/// reads its own column, so the result is the strided pass's.
+fn l2_serial_strips(
+    strip: &mut Vec<u8>,
+    data: &mut [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    mut column: impl FnMut(&mut [u8], usize, usize),
+) {
+    strip.resize(L2_STRIP_COLUMNS * height, 0);
+    let strip = &mut strip[..];
+    for x0 in (0..width).step_by(L2_STRIP_COLUMNS) {
+        let count = (width - x0).min(L2_STRIP_COLUMNS);
+        // A whole strip copies a constant length (one register move per
+        // row, not a `memcpy` call); only the last strip may be narrower.
+        if count == L2_STRIP_COLUMNS {
+            copy_strip(data, stride, x0, height, strip, true);
+        } else {
+            copy_strip_tail(data, stride, x0, count, height, strip, true);
+        }
+        column(strip, count, L2_STRIP_COLUMNS);
+        if count == L2_STRIP_COLUMNS {
+            copy_strip(data, stride, x0, height, strip, false);
+        } else {
+            copy_strip_tail(data, stride, x0, count, height, strip, false);
+        }
+    }
+}
+
+/// Copies the [`L2_STRIP_COLUMNS`] columns from `x0` of `height` rows of
+/// `data` (rows `stride` apart) into `strip` (rows `L2_STRIP_COLUMNS`
+/// apart) when `into_strip`, else back.
+#[inline(always)]
+fn copy_strip(
+    data: &mut [u8],
+    stride: usize,
+    x0: usize,
+    height: usize,
+    strip: &mut [u8],
+    into_strip: bool,
+) {
+    let strip = &mut strip[..height * L2_STRIP_COLUMNS];
+    let rows = data[x0..].chunks_mut(stride);
+    for (row, strip_row) in rows.zip(strip.chunks_exact_mut(L2_STRIP_COLUMNS)) {
+        let row: &mut [u8; L2_STRIP_COLUMNS] = (&mut row[..L2_STRIP_COLUMNS])
+            .try_into()
+            .expect("a slice of L2_STRIP_COLUMNS bytes");
+        let strip_row: &mut [u8; L2_STRIP_COLUMNS] = strip_row
+            .try_into()
+            .expect("chunks_exact yields L2_STRIP_COLUMNS bytes");
+        if into_strip {
+            *strip_row = *row;
+        } else {
+            *row = *strip_row;
+        }
+    }
+}
+
+/// [`copy_strip`] for the last, narrower strip of `count` columns.
+fn copy_strip_tail(
+    data: &mut [u8],
+    stride: usize,
+    x0: usize,
+    count: usize,
+    height: usize,
+    strip: &mut [u8],
+    into_strip: bool,
+) {
+    let strip = &mut strip[..height * L2_STRIP_COLUMNS];
+    for (y, strip_row) in strip.chunks_exact_mut(L2_STRIP_COLUMNS).enumerate() {
+        let row = &mut data[y * stride + x0..][..count];
+        if into_strip {
+            strip_row[..count].copy_from_slice(row);
+        } else {
+            row.copy_from_slice(&strip_row[..count]);
+        }
     }
 }
 

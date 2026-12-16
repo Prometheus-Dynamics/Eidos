@@ -248,12 +248,28 @@ pub(in crate::components) fn find_label_u16_from_parent(
     root
 }
 
+/// The root of `label`, with every label on the way to it linked to it.
+#[inline]
 pub(in crate::components) fn find_label(parents: &mut [u32], label: u32) -> u32 {
-    let index = label as usize;
-    if parents[index] != label {
-        parents[index] = find_label(parents, parents[index]);
+    // Nearly every label is a root or links straight to one.
+    let parent = parents[label as usize];
+    if parents[parent as usize] == parent {
+        return parent;
     }
-    parents[index]
+    find_label_far(parents, label)
+}
+
+#[inline(never)]
+fn find_label_far(parents: &mut [u32], label: u32) -> u32 {
+    let mut root = label;
+    while parents[root as usize] != root {
+        root = parents[root as usize];
+    }
+    let mut current = label;
+    while parents[current as usize] != current {
+        current = core::mem::replace(&mut parents[current as usize], root);
+    }
+    root
 }
 
 pub(in crate::components) fn union_labels(parents: &mut [u32], left: u32, right: u32) {

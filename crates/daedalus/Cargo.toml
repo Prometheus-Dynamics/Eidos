@@ -4,62 +4,91 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Every Eidos operation as a Daedalus graph node, from the op catalogs; ArUco/AprilTag stages, detector groups, templates."
 
 [dependencies]
-daedalus = { workspace = true, features = ["plugins"] }
+daedalus = { workspace = true, features = ["std"] }
+daedalus-abi.workspace = true
+daedalus-backend = { workspace = true, optional = true }
+daedalus-cpu = { workspace = true, features = ["std"] }
+daedalus-cpu-author = { workspace = true, features = ["std"] }
+daedalus-cpu-plugin = { workspace = true, optional = true }
+daedalus-dmabuf.workspace = true
+daedalus-loader = { workspace = true, optional = true }
+daedalus-made = { workspace = true, optional = true }
+daedalus-registry.workspace = true
+daedalus-runner.workspace = true
+daedalus-types.workspace = true
 eidos-aruco.workspace = true
 eidos-calibration = { workspace = true, features = ["std"] }
 eidos-color = { workspace = true, features = ["std"] }
 eidos-contour = { workspace = true, features = ["std"] }
 eidos-core = { workspace = true, features = ["std"] }
+eidos-depth = { workspace = true, features = ["std"] }
 eidos-detectors.workspace = true
 eidos-draw = { workspace = true, features = ["std", "aruco"] }
+eidos-estimation = { workspace = true, features = ["std"] }
 eidos-features = { workspace = true, features = ["std"] }
 eidos-filter = { workspace = true, features = ["std"] }
 eidos-frame = { workspace = true, features = ["std"] }
 eidos-geometry = { workspace = true, features = ["std"] }
-eidos-io.workspace = true
+eidos-io = { workspace = true, features = ["jpeg"] }
+eidos-mapping.workspace = true
 eidos-mask = { workspace = true, features = ["std"] }
+eidos-ml = { workspace = true, features = ["std", "frame"] }
 eidos-motion = { workspace = true, features = ["std"] }
+eidos-reconstruction = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true
+lemnos-client = { workspace = true, optional = true }
+lemnos-contract-npu = { workspace = true, optional = true }
+lemnos-coral-edgetpu-frame = { workspace = true, optional = true }
+lemnos-core = { workspace = true, optional = true }
+lemnos-linux-stream = { workspace = true, optional = true }
 serde.workspace = true
-styx-core = { workspace = true, features = ["std", "neon", "x86", "daedalus"] }
+# The host-facing JSON outputs (`calibration.camera`'s `frame_json` and
+# `result_json`): non-finite floats are written as null.
+serde_json.workspace = true
+styx-daedalus = { workspace = true, features = ["daedalus"] }
+styx-format = { workspace = true, features = ["std"] }
+styx-frame = { workspace = true, features = ["std"] }
 thiserror.workspace = true
-# `stage-timing` only: the nodes' `eidos.stage` Json metric. `alloc`, as
-# Daedalus has it (see the dev-dependency below).
-serde_json = { version = "1.0.149", default-features = false, features = ["alloc"], optional = true }
-
 [dev-dependencies]
-# `alloc` only, like Daedalus: `std` would change the features of a crate
-# `FrameLease` depends on, so the test host's frame type would differ from
-# the one in the separately built plugin library (`tests/dylib_load.rs`).
-serde_json = { version = "1.0.151", default-features = false, features = ["alloc"] }
-daedalus = { workspace = true, features = ["engine", "plugins"] }
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+daedalus = { workspace = true, features = ["std", "runner", "alloc-probe"] }
+# The service's wire form of a typed value, to feed a port as daedalusd does (dylib_load.rs).
+daedalus-wire.workspace = true
 eidos-test-fixtures = { workspace = true, features = ["std"] }
+# Styx's plugin of frame nodes: a second plugin whose node feeds a frame into Eidos's, as
+# styx.source does on a board. Linking it has cargo build its cdylib, which dylib_load.rs loads.
+styx-daedalus-fixture = { workspace = true, features = ["daedalus"] }
 
 [features]
 default = []
-# Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): the
-# host side of Daedalus's native plugin loader.
-dylib = ["daedalus/dylib-plugins"]
-# Stage records of the ArUco nodes as custom node metrics (sub-step times,
-# bytes, scratch, copies; see `docs/stage-timing.md`).
-stage-timing = ["eidos-aruco/stage-timing", "eidos-detectors/stage-timing", "dep:serde_json"]
+# Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): Daedalus `next` loader.
+dylib = [
+    "dep:daedalus-backend",
+    "dep:daedalus-cpu-plugin",
+    "dep:daedalus-loader",
+    "dep:daedalus-made",
+    "styx-daedalus/plugin",
+]
 rayon = [
     "eidos-aruco/rayon",
     "eidos-color/rayon",
     "eidos-contour/rayon",
+    "eidos-depth/rayon",
     "eidos-detectors/rayon",
     "eidos-draw/rayon",
+    "eidos-features/rayon",
     "eidos-filter/rayon",
     "eidos-frame/rayon",
     "eidos-geometry/rayon",
     "eidos-mask/rayon",
     "eidos-motion/rayon",
+    "eidos-reconstruction/rayon",
     "eidos-sampling/rayon",
 ]
 simd = [
@@ -72,12 +101,16 @@ simd = [
     "eidos-filter/simd",
     "eidos-frame/simd",
     "eidos-geometry/simd",
+    "eidos-mapping/simd",
     "eidos-mask/simd",
+    "eidos-depth/simd",
     "eidos-motion/simd",
+    "eidos-reconstruction/simd",
     "eidos-sampling/simd",
 ]
 neon = [
     "eidos-aruco/neon",
+    "eidos-calibration/neon",
     "eidos-color/neon",
     "eidos-contour/neon",
     "eidos-detectors/neon",
@@ -86,12 +119,38 @@ neon = [
     "eidos-filter/neon",
     "eidos-frame/neon",
     "eidos-geometry/neon",
+    "eidos-mapping/neon",
     "eidos-mask/neon",
+    "eidos-ml/neon",
+    "eidos-depth/neon",
     "eidos-motion/neon",
+    "eidos-reconstruction/neon",
     "eidos-sampling/neon",
+    "eidos-estimation/neon",
+]
+rvv = [
+    "eidos-estimation/rvv",
+    "simd",
+    "eidos-aruco/rvv",
+    "eidos-calibration/rvv",
+    "eidos-color/rvv",
+    "eidos-contour/rvv",
+    "eidos-detectors/rvv",
+    "eidos-draw/rvv",
+    "eidos-features/rvv",
+    "eidos-filter/rvv",
+    "eidos-frame/rvv",
+    "eidos-geometry/rvv",
+    "eidos-mapping/rvv",
+    "eidos-mask/rvv",
+    "eidos-depth/rvv",
+    "eidos-motion/rvv",
+    "eidos-reconstruction/rvv",
+    "eidos-sampling/rvv",
 ]
 x86 = [
     "eidos-aruco/x86",
+    "eidos-calibration/x86",
     "eidos-color/x86",
     "eidos-contour/x86",
     "eidos-detectors/x86",
@@ -100,13 +159,26 @@ x86 = [
     "eidos-filter/x86",
     "eidos-frame/x86",
     "eidos-geometry/x86",
+    "eidos-mapping/x86",
     "eidos-mask/x86",
+    "eidos-depth/x86",
     "eidos-motion/x86",
+    "eidos-reconstruction/x86",
     "eidos-sampling/x86",
 ]
 
 # The workspace lints, with `unsafe_code` denied rather than forbidden so the
 # allocation test can install a counting global allocator.
+backend-test-override = ["eidos-frame/backend-test-override"]
+# Runs the ML nodes' Edge TPU models on a Lemnos `npu/1` device (the Coral USB through
+# `coral-edgetpu`), over `lemnosd`. Off by default: without it an Edge TPU model is refused at load.
+lemnos-npu = [
+    "dep:lemnos-client",
+    "dep:lemnos-contract-npu",
+    "dep:lemnos-coral-edgetpu-frame",
+    "dep:lemnos-core",
+    "dep:lemnos-linux-stream",
+]
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

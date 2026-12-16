@@ -28,10 +28,10 @@ const FRAME_OUT: &[OpPort] = &[OpPort::new("frame", IoKind::Frame)];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ResizeParams {
     /// Output width in pixels.
-    #[param(default = 640, range(1, 16384))]
+    #[param(default = 640, range(1, 16384), unit = "px")]
     pub width: u32,
     /// Output height in pixels.
-    #[param(default = 480, range(1, 16384))]
+    #[param(default = 480, range(1, 16384), unit = "px")]
     pub height: u32,
     /// Interpolation.
     #[param(default = Interpolation::Linear)]
@@ -58,16 +58,16 @@ pub struct FlipParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct CropParams {
     /// Left edge in pixels.
-    #[param(default = 0, range(-16384, 16384))]
+    #[param(default = 0, range(-16384, 16384), unit = "px")]
     pub x: i32,
     /// Top edge in pixels.
-    #[param(default = 0, range(-16384, 16384))]
+    #[param(default = 0, range(-16384, 16384), unit = "px")]
     pub y: i32,
     /// Width in pixels.
-    #[param(default = 320, range(1, 16384))]
+    #[param(default = 320, range(1, 16384), unit = "px")]
     pub width: u32,
     /// Height in pixels.
-    #[param(default = 240, range(1, 16384))]
+    #[param(default = 240, range(1, 16384), unit = "px")]
     pub height: u32,
 }
 
@@ -86,10 +86,10 @@ pub struct RemapParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct WarpParams {
     /// Output width in pixels.
-    #[param(default = 640, range(1, 16384))]
+    #[param(default = 640, range(1, 16384), unit = "px")]
     pub width: u32,
     /// Output height in pixels.
-    #[param(default = 480, range(1, 16384))]
+    #[param(default = 480, range(1, 16384), unit = "px")]
     pub height: u32,
     /// Interpolation of the source samples.
     #[param(default = Interpolation::Linear)]
@@ -106,7 +106,7 @@ struct ResizeOp {
 
 impl CatalogOp for ResizeOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_resized_like(dst, src, self.params.width, self.params.height)?;
         stamp(dst, src);
@@ -125,9 +125,9 @@ struct RotateOp {
 
 impl CatalogOp for RotateOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         let (width, height) = self.rotation.output_size(width, height);
         ensure_resized_like(dst, src, width, height)?;
         stamp(dst, src);
@@ -146,9 +146,9 @@ struct FlipOp {
 
 impl CatalogOp for FlipOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_resized_like(dst, src, width, height)?;
         stamp(dst, src);
         self.op.apply(FlipArgs {
@@ -166,14 +166,14 @@ struct CropOp {
 
 impl CatalogOp for CropOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let CropParams {
             x,
             y,
             width,
             height,
         } = self.params;
-        let (frame_width, frame_height) = frame_size(src);
+        let (frame_width, frame_height) = frame_size(&src);
         let left = i64::from(x).clamp(0, i64::from(frame_width));
         let top = i64::from(y).clamp(0, i64::from(frame_height));
         let right = (i64::from(x) + i64::from(width)).clamp(0, i64::from(frame_width));
@@ -208,7 +208,7 @@ struct RemapOp {
 
 impl CatalogOp for RemapOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let grid = inputs.get::<DenseRemapMap>(1)?;
         self.points.clear();
         self.points.extend(grid.points.iter().map(|point| PointF {
@@ -235,7 +235,7 @@ struct WarpOp {
 
 impl CatalogOp for WarpOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let transform = inputs.get::<PerspectiveTransform>(1)?;
         let dst = outputs.get::<FrameLease>(0)?;
         let WarpParams {

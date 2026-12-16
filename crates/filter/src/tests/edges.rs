@@ -23,7 +23,7 @@ fn box_blur_rejects_non_luma_destination() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect_err("non-luma destination should fail");
@@ -47,7 +47,7 @@ fn box_blur_returns_typed_errors_for_unsupported_sources() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &compressed,
+        src: (&compressed).into(),
         dst: &mut dst,
     })
     .expect_err("compressed source should fail");
@@ -72,7 +72,7 @@ fn sobel_edges_writes_edge_frame_without_touching_padding() {
     let mut sobel = SobelEdges::new();
     sobel
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("sobel");
@@ -101,7 +101,7 @@ fn sobel_edges_reads_packed_bgr_luma() {
 
     SobelEdges::new()
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("sobel");
@@ -119,7 +119,7 @@ fn sobel_metrics_report_path_backend_executor_io_and_public_operation_id() {
 
     sobel
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("instrumented Sobel");
@@ -165,7 +165,7 @@ fn sobel_backend_metrics_respect_vector_width_crossovers() {
         let mut sobel = SobelEdges::new().with_metrics_level(CvMetricsLevel::Summary);
         sobel
             .apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("instrumented Sobel");
@@ -195,7 +195,7 @@ fn edge_luma_rejects_derived_luma_when_native_path_is_required() {
 
     assert!(matches!(
         edge.apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         }),
         Err(EidosError::OperationFailed { .. })
@@ -241,7 +241,7 @@ fn sobel_parallel_native_rows_match_serial_for_tail_stride_and_formats() {
         serial_pool
             .install(|| {
                 serial.apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                 })
             })
@@ -249,7 +249,7 @@ fn sobel_parallel_native_rows_match_serial_for_tail_stride_and_formats() {
         parallel_pool
             .install(|| {
                 parallel.apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                 })
             })
@@ -298,10 +298,13 @@ fn expected_edge_vector_backend(width: usize) -> CvBackendKind {
     expected_lane_rows_backend(width, 1, width.saturating_sub(1))
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn expected_sobel_backend(width: usize) -> CvBackendKind {
     if width >= 18 {
-        CvBackendKind::Neon
+        eidos_frame::NEON_BACKEND
     } else {
         CvBackendKind::ScalarSpecialized
     }
@@ -322,7 +325,10 @@ fn expected_sobel_backend(width: usize) -> CvBackendKind {
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -332,7 +338,10 @@ fn expected_sobel_backend(width: usize) -> CvBackendKind {
 
 #[cfg(not(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn expected_sobel_backend(_width: usize) -> CvBackendKind {
@@ -379,13 +388,13 @@ fn yuyv_directional_clamp_matches_tiny_odd_and_tail_oracles_with_stable_ring() {
                     let mut op = EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
 
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("tiny YUYV gradient");
                     let retained_after_first = op.retained_capacity_bytes();
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("reused tiny YUYV gradient");
@@ -452,7 +461,7 @@ fn yuyv_directional_backend_metrics_follow_contiguous_kernel_crossovers() {
             let mut op = EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
 
             op.apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("instrumented YUYV gradient");
@@ -496,7 +505,7 @@ fn yuyv_directional_materialization_route_is_narrowly_gated() {
         })
         .with_metrics_level(CvMetricsLevel::Summary);
         op.apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("YUYV non-directional edge");
@@ -535,7 +544,7 @@ fn yuyv_directional_materialization_route_is_narrowly_gated() {
     })
     .with_metrics_level(CvMetricsLevel::Summary);
     op.apply(EdgeArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("non-clamp YUYV gradient");
@@ -568,7 +577,7 @@ fn yuyv_directional_materialization_route_is_narrowly_gated() {
             let mut dst = edge_dst(WIDTH as u32, HEIGHT as u32, 9);
             let mut op = EdgeLuma::new(config);
             op.apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("route isolation edge");
@@ -657,7 +666,7 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
             serial_pool
                 .install(|| {
                     serial.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -666,7 +675,7 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
             serial_pool
                 .install(|| {
                     serial.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -674,7 +683,7 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
             parallel_pool
                 .install(|| {
                     parallel.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -683,7 +692,7 @@ fn yuyv_directional_clamp_uses_ring_at_one_thread_and_full_plane_at_two() {
             parallel_pool
                 .install(|| {
                     parallel.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -760,10 +769,13 @@ fn expected_yuyv_gradient_backend(kernel: EdgeKernel, width: usize) -> CvBackend
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
     if width >= 18 {
-        CvBackendKind::Neon
+        eidos_frame::NEON_BACKEND
     } else {
         CvBackendKind::ScalarSpecialized
     }
@@ -781,7 +793,10 @@ fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -795,7 +810,10 @@ fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
 
 #[cfg(not(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn expected_yuyv_gradient_backend_retained(_width: usize) -> CvBackendKind {
@@ -824,7 +842,7 @@ fn convolution_applies_static_kernel_to_luma_rows() {
         normalization: KernelNormalization::None,
     });
     op.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("convolve");
@@ -860,7 +878,7 @@ fn f32_convolution_plan_applies_owned_kernel_anchor_and_border() {
 
     let mut op = ConvolveLumaF32::new(plan);
     op.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("f32 convolve");
@@ -884,7 +902,7 @@ fn laplacian_edge_config_writes_edges() {
 
     EdgeLuma::new(EdgeConfig::laplacian())
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("laplacian");
@@ -942,13 +960,13 @@ fn laplacian_clamp_matches_luma_oracle_for_every_declared_source_layout() {
             );
 
             op.apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("Laplacian edge");
             let retained_after_first = op.retained_capacity_bytes();
             op.apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("reused Laplacian edge");
@@ -999,7 +1017,7 @@ fn laplacian_clamp_handles_tiny_shapes_and_tail_widths_without_touching_padding(
             let mut dst = edge_dst(width as u32, height as u32, 13);
 
             op.apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("tiny Laplacian edge");
@@ -1035,7 +1053,7 @@ fn roberts_edge_config_writes_diagonal_gradient() {
 
     EdgeLuma::new(EdgeConfig::roberts())
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("roberts");
@@ -1093,7 +1111,7 @@ fn roberts_clamp_matches_luma_oracle_for_every_declared_source_layout() {
             let mut op = EdgeLuma::new(EdgeConfig::roberts());
 
             op.apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("Roberts edge");
@@ -1136,7 +1154,7 @@ fn named_edge_kernels_match_full_frame_oracles() {
         let mut dst = edge_dst(5, 4, 3);
         EdgeLuma::new(config)
             .apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("edge luma");
@@ -1165,7 +1183,7 @@ fn named_edge_kernels_match_one_column_oracles_without_touching_padding() {
         let mut dst = edge_dst(1, 5, 3);
         EdgeLuma::new(config)
             .apply(EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("one-column edge luma");
@@ -1210,7 +1228,7 @@ fn dog_log_and_non_max_suppression_write_edge_primitives() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dog,
     })
     .expect("dog");
@@ -1219,7 +1237,7 @@ fn dog_log_and_non_max_suppression_write_edge_primitives() {
         border: BorderMode::Clamp,
     })
     .apply(EdgeArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut log,
     })
     .expect("log");
@@ -1288,7 +1306,7 @@ fn dog_metrics_report_path_io_scratch_and_stage_breakdown() {
     .with_metrics_level(CvMetricsLevel::Detailed);
 
     dog.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("dog");
@@ -1342,7 +1360,7 @@ fn dog_rejects_derived_luma_when_native_path_required() {
 
     assert!(matches!(
         dog.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         }),
         Err(EidosError::OperationFailed { .. })
@@ -1366,7 +1384,7 @@ fn log_metrics_report_path_io_scratch_and_stage_breakdown() {
     .with_metrics_level(CvMetricsLevel::Detailed);
 
     log.apply(EdgeArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("log");
@@ -1419,7 +1437,7 @@ fn log_rejects_derived_luma_when_native_path_required() {
 
     assert!(matches!(
         log.apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         }),
         Err(EidosError::OperationFailed { .. })
@@ -1488,7 +1506,7 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
         serial_pool
             .install(|| {
                 serial.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                 })
             })
@@ -1496,7 +1514,7 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
         parallel_pool
             .install(|| {
                 parallel.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                 })
             })
@@ -1539,7 +1557,7 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
         serial_pool
             .install(|| {
                 serial.apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                 })
             })
@@ -1547,7 +1565,7 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
         parallel_pool
             .install(|| {
                 parallel.apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                 })
             })
@@ -1600,197 +1618,307 @@ fn assert_gaussian_edge_parallel_metrics(
 
 #[test]
 fn edge_vector_route_matches_oracle_across_widths_and_workers() {
-    let formats = [
-        FixtureFormat::R8,
-        FixtureFormat::Nv12,
-        FixtureFormat::Yuyv,
-        FixtureFormat::Rgb3,
-        FixtureFormat::Bgra,
-    ];
-    let sizes = (1..=70u32)
-        .map(|width| (width, 1 + width % 4))
-        .chain([(130, 5), (1036, 3)]);
-    for (width, height) in sizes {
-        for (format_index, format) in formats.into_iter().enumerate() {
-            let even = width % 2 == 0 && height % 2 == 0;
-            if (format == FixtureFormat::Nv12 && !even)
-                || (format == FixtureFormat::Yuyv && width % 2 == 1)
-            {
-                continue;
+    crate::accel::conform_all(
+        &[
+            ("eidos.filter.edge_luma", daedalus_accel::Backend::Neon32),
+            ("eidos.filter.edge_luma", daedalus_accel::Backend::Rvv),
+            ("eidos.filter.edge_luma", daedalus_accel::Backend::Neon64),
+            ("eidos.filter.edge_luma", daedalus_accel::Backend::X86Avx2),
+            ("eidos.filter.edge_luma", daedalus_accel::Backend::X86Sse2),
+            ("eidos.filter.sobel_edges", daedalus_accel::Backend::Neon32),
+            ("eidos.filter.sobel_edges", daedalus_accel::Backend::Rvv),
+            ("eidos.filter.sobel_edges", daedalus_accel::Backend::Neon64),
+            ("eidos.filter.sobel_edges", daedalus_accel::Backend::X86Avx2),
+            ("eidos.filter.sobel_edges", daedalus_accel::Backend::X86Sse2),
+            (
+                "eidos.filter.prewitt_edges",
+                daedalus_accel::Backend::Neon32,
+            ),
+            ("eidos.filter.prewitt_edges", daedalus_accel::Backend::Rvv),
+            (
+                "eidos.filter.prewitt_edges",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.prewitt_edges",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.prewitt_edges",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            ("eidos.filter.scharr_edges", daedalus_accel::Backend::Neon32),
+            ("eidos.filter.scharr_edges", daedalus_accel::Backend::Rvv),
+            ("eidos.filter.scharr_edges", daedalus_accel::Backend::Neon64),
+            (
+                "eidos.filter.scharr_edges",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.scharr_edges",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            ("eidos.filter.canny", daedalus_accel::Backend::Neon32),
+            ("eidos.filter.canny", daedalus_accel::Backend::Rvv),
+            ("eidos.filter.canny", daedalus_accel::Backend::Neon64),
+            ("eidos.filter.canny", daedalus_accel::Backend::X86Avx2),
+            ("eidos.filter.canny", daedalus_accel::Backend::X86Sse2),
+        ],
+        || {
+            let formats = [
+                FixtureFormat::R8,
+                FixtureFormat::Nv12,
+                FixtureFormat::Yuyv,
+                FixtureFormat::Rgb3,
+                FixtureFormat::Bgra,
+            ];
+            let sizes = (1..=70u32)
+                .map(|width| (width, 1 + width % 4))
+                .chain([(130, 5), (1036, 3)]);
+            for (width, height) in sizes {
+                for (format_index, format) in formats.into_iter().enumerate() {
+                    let even = width % 2 == 0 && height % 2 == 0;
+                    if (format == FixtureFormat::Nv12 && !even)
+                        || (format == FixtureFormat::Yuyv && width % 2 == 1)
+                    {
+                        continue;
+                    }
+                    for pattern in [
+                        FixturePattern::DeterministicNoise {
+                            seed: 0xED6E_0000 ^ width << 3 ^ height ^ format_index as u32,
+                            low: 0,
+                            high: 255,
+                        },
+                        FixturePattern::Solid(255),
+                    ] {
+                        let src = FrameFixture::new(FixtureSize { width, height })
+                            .format(format)
+                            .stride_padding(3)
+                            .pattern(pattern)
+                            .build()
+                            .expect("edge source");
+                        let luma = materialized_luma_bytes(&src);
+                        for config in [
+                            EdgeConfig::sobel(),
+                            EdgeConfig::prewitt(),
+                            EdgeConfig::scharr(),
+                            EdgeConfig::laplacian(),
+                        ] {
+                            let mut dst = edge_dst(width, height, 5);
+                            let mut op =
+                                EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
+                            op.apply(EdgeArgs {
+                                src: (&src).into(),
+                                dst: &mut dst,
+                            })
+                            .expect("edge");
+                            assert_eq!(
+                                visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
+                                edge_kernel_oracle(
+                                    &luma,
+                                    width as usize,
+                                    height as usize,
+                                    config.kernel
+                                ),
+                                "{:?} {format:?} {width}x{height}",
+                                config.kernel
+                            );
+                            assert_luma_padding(
+                                dst.as_frame(),
+                                width as usize,
+                                height as usize,
+                                0xA5,
+                            );
+                            if edge_vector_route(config.kernel) {
+                                assert_eq!(
+                                    op.metrics().selected_backend,
+                                    expected_edge_vector_backend(width as usize),
+                                    "{:?} {format:?} {width}x{height} backend",
+                                    config.kernel
+                                );
+                            }
+                        }
+                    }
+                }
             }
-            for pattern in [
-                FixturePattern::DeterministicNoise {
-                    seed: 0xED6E_0000 ^ width << 3 ^ height ^ format_index as u32,
-                    low: 0,
-                    high: 255,
-                },
-                FixturePattern::Solid(255),
-            ] {
-                let src = FrameFixture::new(FixtureSize { width, height })
-                    .format(format)
-                    .stride_padding(3)
-                    .pattern(pattern)
+
+            #[cfg(feature = "rayon")]
+            {
+                const WIDTH: usize = 258;
+                const HEIGHT: usize = 520;
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(2)
                     .build()
-                    .expect("edge source");
-                let luma = materialized_luma_bytes(&src);
-                for config in [
-                    EdgeConfig::sobel(),
-                    EdgeConfig::prewitt(),
-                    EdgeConfig::scharr(),
-                    EdgeConfig::laplacian(),
-                ] {
-                    let mut dst = edge_dst(width, height, 5);
-                    let mut op = EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
-                    op.apply(EdgeArgs {
-                        src: &src,
-                        dst: &mut dst,
+                    .expect("parallel pool");
+                for format in [FixtureFormat::R8, FixtureFormat::Yuyv, FixtureFormat::Rgb3] {
+                    let src = FrameFixture::new(FixtureSize {
+                        width: WIDTH as u32,
+                        height: HEIGHT as u32,
                     })
-                    .expect("edge");
-                    assert_eq!(
-                        visible_luma_bytes(dst.as_frame(), width as usize, height as usize),
-                        edge_kernel_oracle(&luma, width as usize, height as usize, config.kernel),
-                        "{:?} {format:?} {width}x{height}",
-                        config.kernel
-                    );
-                    assert_luma_padding(dst.as_frame(), width as usize, height as usize, 0xA5);
-                    if edge_vector_route(config.kernel) {
+                    .format(format)
+                    .pattern(FixturePattern::DeterministicNoise {
+                        seed: 0xED6E_2000 + format as u32,
+                        low: 0,
+                        high: 255,
+                    })
+                    .build()
+                    .expect("parallel edge source");
+                    let luma = materialized_luma_bytes(&src);
+                    for config in [EdgeConfig::sobel(), EdgeConfig::laplacian()] {
+                        if !edge_vector_route(config.kernel) {
+                            continue;
+                        }
+                        let mut dst = edge_dst(WIDTH as u32, HEIGHT as u32, 5);
+                        let mut op =
+                            EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
+                        pool.install(|| {
+                            op.apply(EdgeArgs {
+                                src: (&src).into(),
+                                dst: &mut dst,
+                            })
+                        })
+                        .expect("parallel edge");
                         assert_eq!(
-                            op.metrics().selected_backend,
-                            expected_edge_vector_backend(width as usize),
-                            "{:?} {format:?} {width}x{height} backend",
-                            config.kernel
+                            visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
+                            edge_kernel_oracle(&luma, WIDTH, HEIGHT, config.kernel)
+                        );
+                        let metrics = op.metrics();
+                        assert_eq!(metrics.selected_parallelism, CvParallelismKind::Rayon);
+                        assert_eq!(metrics.worker_threads, 2);
+                        assert_eq!(
+                            metrics.selected_backend,
+                            expected_edge_vector_backend(WIDTH)
                         );
                     }
                 }
             }
-        }
-    }
-
-    #[cfg(feature = "rayon")]
-    {
-        const WIDTH: usize = 258;
-        const HEIGHT: usize = 520;
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .expect("parallel pool");
-        for format in [FixtureFormat::R8, FixtureFormat::Yuyv, FixtureFormat::Rgb3] {
-            let src = FrameFixture::new(FixtureSize {
-                width: WIDTH as u32,
-                height: HEIGHT as u32,
-            })
-            .format(format)
-            .pattern(FixturePattern::DeterministicNoise {
-                seed: 0xED6E_2000 + format as u32,
-                low: 0,
-                high: 255,
-            })
-            .build()
-            .expect("parallel edge source");
-            let luma = materialized_luma_bytes(&src);
-            for config in [EdgeConfig::sobel(), EdgeConfig::laplacian()] {
-                if !edge_vector_route(config.kernel) {
-                    continue;
-                }
-                let mut dst = edge_dst(WIDTH as u32, HEIGHT as u32, 5);
-                let mut op = EdgeLuma::new(config).with_metrics_level(CvMetricsLevel::Summary);
-                pool.install(|| {
-                    op.apply(EdgeArgs {
-                        src: &src,
-                        dst: &mut dst,
-                    })
-                })
-                .expect("parallel edge");
-                assert_eq!(
-                    visible_luma_bytes(dst.as_frame(), WIDTH, HEIGHT),
-                    edge_kernel_oracle(&luma, WIDTH, HEIGHT, config.kernel)
-                );
-                let metrics = op.metrics();
-                assert_eq!(metrics.selected_parallelism, CvParallelismKind::Rayon);
-                assert_eq!(metrics.worker_threads, 2);
-                assert_eq!(
-                    metrics.selected_backend,
-                    expected_edge_vector_backend(WIDTH)
-                );
-            }
-        }
-    }
+        },
+    );
 }
 
 /// The serial radius-1 clamp LoG against a blur-then-Laplacian oracle over
 /// every format family, the register tails and edge values.
 #[test]
 fn log_radius1_rows_match_oracle_across_formats_and_widths() {
-    let formats = [
-        FixtureFormat::R8,
-        FixtureFormat::Nv12,
-        FixtureFormat::Yuyv,
-        FixtureFormat::Rgb3,
-        FixtureFormat::Bgr3,
-        FixtureFormat::Rgba,
-        FixtureFormat::Bgra,
-    ];
-    let sizes =
-        (0..=70u32)
-            .map(|width| (width, 1 + width % 5))
-            .chain([(130, 5), (1036, 3), (1920, 2)]);
-    for (width, height) in sizes {
-        for (format_index, format) in formats.into_iter().enumerate() {
-            if (format == FixtureFormat::Nv12 && (width % 2 == 1 || height % 2 == 1))
-                || (format == FixtureFormat::Yuyv && width % 2 == 1)
-                || width == 0
-            {
-                continue;
-            }
-            for pattern in [
-                FixturePattern::DeterministicNoise {
-                    seed: 0x1060_0000 ^ width << 3 ^ height ^ format_index as u32,
-                    low: 0,
-                    high: 255,
-                },
-                FixturePattern::Solid(255),
-                FixturePattern::Zero,
-            ] {
-                let src = FrameFixture::new(FixtureSize { width, height })
-                    .format(format)
-                    .stride_padding(3)
-                    .pattern(pattern)
-                    .build()
-                    .expect("LoG source");
-                let (w, h) = (width as usize, height as usize);
-                let luma = materialized_luma_bytes(&src);
-                let mut blurred = vec![0u8; w * h];
-                for y in 0..h {
-                    for x in 0..w {
-                        let mut sum = 8u32;
-                        for (dy, wy) in [(-1isize, 1u32), (0, 2), (1, 1)] {
-                            for (dx, wx) in [(-1isize, 1u32), (0, 2), (1, 1)] {
-                                let yy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
-                                let xx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
-                                sum += wy * wx * u32::from(luma[yy * w + xx]);
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.filter.laplacian_of_gaussian",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.laplacian_of_gaussian",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.filter.laplacian_of_gaussian",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.laplacian_of_gaussian",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.laplacian_of_gaussian",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            let formats = [
+                FixtureFormat::R8,
+                FixtureFormat::Nv12,
+                FixtureFormat::Yuyv,
+                FixtureFormat::Rgb3,
+                FixtureFormat::Bgr3,
+                FixtureFormat::Rgba,
+                FixtureFormat::Bgra,
+            ];
+            let sizes = (0..=70u32).map(|width| (width, 1 + width % 5)).chain([
+                (130, 5),
+                (1036, 3),
+                (1920, 2),
+            ]);
+            for (width, height) in sizes {
+                for (format_index, format) in formats.into_iter().enumerate() {
+                    if (format == FixtureFormat::Nv12 && (width % 2 == 1 || height % 2 == 1))
+                        || (format == FixtureFormat::Yuyv && width % 2 == 1)
+                        || width == 0
+                    {
+                        continue;
+                    }
+                    for pattern in [
+                        FixturePattern::DeterministicNoise {
+                            seed: 0x1060_0000 ^ width << 3 ^ height ^ format_index as u32,
+                            low: 0,
+                            high: 255,
+                        },
+                        FixturePattern::Solid(255),
+                        FixturePattern::Zero,
+                    ] {
+                        let src = FrameFixture::new(FixtureSize { width, height })
+                            .format(format)
+                            .stride_padding(3)
+                            .pattern(pattern)
+                            .build()
+                            .expect("LoG source");
+                        let (w, h) = (width as usize, height as usize);
+                        let luma = materialized_luma_bytes(&src);
+                        let mut blurred = vec![0u8; w * h];
+                        for y in 0..h {
+                            for x in 0..w {
+                                let mut sum = 8u32;
+                                for (dy, wy) in [(-1isize, 1u32), (0, 2), (1, 1)] {
+                                    for (dx, wx) in [(-1isize, 1u32), (0, 2), (1, 1)] {
+                                        let yy =
+                                            (y as isize + dy).clamp(0, h as isize - 1) as usize;
+                                        let xx =
+                                            (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                                        sum += wy * wx * u32::from(luma[yy * w + xx]);
+                                    }
+                                }
+                                blurred[y * w + x] = (sum / 16).min(255) as u8;
                             }
                         }
-                        blurred[y * w + x] = (sum / 16).min(255) as u8;
+                        let expected = edge_kernel_oracle(&blurred, w, h, EdgeKernel::Laplacian);
+                        let mut dst = edge_dst(width, height, 5);
+                        LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
+                            radius: 1,
+                            border: BorderMode::Clamp,
+                        })
+                        .apply(EdgeArgs {
+                            src: (&src).into(),
+                            dst: &mut dst,
+                        })
+                        .expect("LoG");
+                        assert_eq!(
+                            visible_luma_bytes(dst.as_frame(), w, h),
+                            expected,
+                            "{format:?} {width}x{height} {pattern:?}"
+                        );
+                        assert_luma_padding(dst.as_frame(), w, h, 0xA5);
                     }
                 }
-                let expected = edge_kernel_oracle(&blurred, w, h, EdgeKernel::Laplacian);
-                let mut dst = edge_dst(width, height, 5);
-                LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
-                    radius: 1,
-                    border: BorderMode::Clamp,
-                })
-                .apply(EdgeArgs {
-                    src: &src,
-                    dst: &mut dst,
-                })
-                .expect("LoG");
-                assert_eq!(
-                    visible_luma_bytes(dst.as_frame(), w, h),
-                    expected,
-                    "{format:?} {width}x{height} {pattern:?}"
-                );
-                assert_luma_padding(dst.as_frame(), w, h, 0xA5);
             }
-        }
-    }
+        },
+    );
 }

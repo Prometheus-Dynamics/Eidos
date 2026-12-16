@@ -96,9 +96,9 @@ fn row_ring_normalize(
     parallel: &mut ParallelWindowStats,
     args: FrameToFrameArgs<'_>,
 ) -> EidosResult<(CvPathKind, ExecutionSummary)> {
-    validate_same_dimensions(args.src, args.dst.as_frame())?;
+    validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
     validate_luma_dst(args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+    validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
     validate_writable(args.dst.as_frame_mut())?;
     if config.target_stddev == 0 || config.min_stddev == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -106,11 +106,11 @@ fn row_ring_normalize(
         });
     }
 
-    let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+    let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
     let src_rows = src.rows()?;
     let path = luma_source_path(src_rows.kind());
     let rule = NormalizeRule::new(config.target_mean, config.target_stddev, config.min_stddev);
-    if let Some(executor) = parallel.run(rule, config.radius, src_rows, args.dst.as_frame_mut())? {
+    if let Some(executor) = parallel.run(rule, config.radius, &src_rows, args.dst.as_frame_mut())? {
         return Ok((path, executor));
     }
     let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
@@ -128,7 +128,7 @@ fn row_ring_normalize(
 
     let radius = config.radius;
     if window_fits(radius, width, height) {
-        box_window_rows(rule, radius, src_rows, &mut dst_rows, window)?;
+        box_window_rows(rule, radius, &src_rows, &mut dst_rows, window)?;
         return Ok((path, ExecutionSummary::serial()));
     }
     column_sums.clear();
@@ -210,7 +210,7 @@ fn row_ring_normalize(
                     }
                 }
             };
-            dst_data[x] = rule.value(value, window_sum, window_squared_sum, count);
+            dst_data[x] = rule.value(value, u64::from(window_sum), window_squared_sum, count);
         }
     });
     result.map(|()| (path, ExecutionSummary::serial()))

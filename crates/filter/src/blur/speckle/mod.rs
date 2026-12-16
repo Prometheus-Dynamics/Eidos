@@ -22,7 +22,8 @@ fn speckle_backend_kind(
     match plan.backend() {
         Speckle3x3RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
         Speckle3x3RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
-        Speckle3x3RowPairBackend::Neon => CvBackendKind::Neon,
+        Speckle3x3RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
+        Speckle3x3RowPairBackend::Rvv => CvBackendKind::Rvv,
         Speckle3x3RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
     }
 }
@@ -56,9 +57,9 @@ impl SpeckleDenoise {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
@@ -74,7 +75,7 @@ impl SpeckleDenoise {
         self.metrics.select_path(kernel.path_kind);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());
@@ -118,7 +119,7 @@ impl SpeckleDenoise {
                 |scratch, y, first_dst, second_dst| {
                     speckle_adjacent_rows_3x3(
                         self.config,
-                        src_rows,
+                        &src_rows,
                         y,
                         first_dst,
                         second_dst,
@@ -134,13 +135,13 @@ impl SpeckleDenoise {
         } else if packed {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             (
-                speckle_rows(self.config, src_rows, &mut dst_rows, &mut self.window),
+                speckle_rows(self.config, &src_rows, &mut dst_rows, &mut self.window),
                 None,
                 0,
             )
         } else {
             match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
-                speckle_independent_row(self.config, src_rows, y, dst)
+                speckle_independent_row(self.config, &src_rows, y, dst)
             }) {
                 Ok(report) => (Ok(()), Some(report), 0),
                 Err(err) => (Err(err), None, 0),

@@ -24,17 +24,23 @@
 //! timestamp ([`FrameKey`]).
 
 use crate::time::Instant;
-use crate::{FrameLease, FrameMeta};
+use crate::{FrameEntry, FrameLease};
+
+#[cfg(feature = "std")]
+static MONOTONIC_EPOCH: crate::sync::OnceLock<Instant> = crate::sync::OnceLock::new();
 
 /// Raw `CLOCK_MONOTONIC` nanoseconds of `instant`.
 ///
-/// On std the `Instant` timeline mapped to the OS clock's nanoseconds
-/// (Styx's `CaptureInstant` mapping; on Linux these are `CLOCK_MONOTONIC`'s).
-/// Without std the platform clock's nanoseconds, zero without one.
+/// On std, nanoseconds since this process's first monotonic reading.
+/// Without std, the platform clock's nanoseconds, zero without one.
 pub fn instant_ns(instant: Instant) -> u64 {
     #[cfg(feature = "std")]
     {
-        styx_core::buffer::CaptureInstant::from(instant).as_nanos()
+        let origin = *MONOTONIC_EPOCH.get_or_init(Instant::now);
+        instant
+            .saturating_duration_since(origin)
+            .as_nanos()
+            .min(u128::from(u64::MAX)) as u64
     }
     #[cfg(not(feature = "std"))]
     {
@@ -124,20 +130,14 @@ impl NoLapClock {
     pub fn skip(&mut self) {}
 }
 
-/// Clock a frame's sensor timestamp is on, as recorded.
-pub fn timestamp_clock_name(meta: &FrameMeta) -> Option<&'static str> {
-    use styx_core::buffer::TimestampClock;
-    meta.clock.map(|clock| match clock {
-        TimestampClock::Monotonic => "monotonic",
-        TimestampClock::Boottime => "boottime",
-        TimestampClock::Realtime => "realtime",
-        TimestampClock::StreamRelative => "stream",
-    })
+/// Clock a frame's sensor timestamp is on: Styx `next` timestamps are always monotonic.
+pub fn timestamp_clock_name(_entry: &FrameEntry) -> Option<&'static str> {
+    Some("monotonic")
 }
 
-/// The join key of a frame's records: its driver sequence number and its
-/// sensor timestamp (with the clock it is on), from the `FrameLease`
-/// metadata. Styx's hop records and Daedalus telemetry use the same key.
+/// The join key of a frame's records: its producer id and its
+/// sensor timestamp (monotonic nanoseconds), from the `FrameLease`
+/// entry. Styx's hop records and Daedalus telemetry use the same key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FrameKey {
     pub sequence: Option<u32>,
@@ -147,14 +147,14 @@ pub struct FrameKey {
 
 impl FrameKey {
     pub fn of(frame: &FrameLease) -> Self {
-        Self::of_meta(frame.meta())
+        Self::of_entry(frame.entry())
     }
 
-    pub fn of_meta(meta: &FrameMeta) -> Self {
+    pub fn of_entry(entry: &FrameEntry) -> Self {
         Self {
-            sequence: meta.sequence(),
-            timestamp_ns: meta.timestamp,
-            clock: timestamp_clock_name(meta),
+            sequence: u32::try_from(entry.id).ok(),
+            timestamp_ns: entry.timestamp_ns,
+            clock: Some("monotonic"),
         }
     }
 }
@@ -230,15 +230,9 @@ mod tests {
 
     #[cfg(feature = "std")]
     #[test]
-    fn monotonic_ns_is_on_the_os_monotonic_clock() {
-        let before = styx_core::buffer::TimestampClock::Monotonic
-            .now_ns()
-            .expect("monotonic clock");
-        let ns = monotonic_ns();
-        let after = styx_core::buffer::TimestampClock::Monotonic
-            .now_ns()
-            .expect("monotonic clock");
-        // The Instant mapping is sampled once; allow a little skew.
-        assert!(ns + 1_000_000 >= before && ns <= after + 1_000_000);
+    fn monotonic_ns_is_non_decreasing() {
+        let before = monotonic_ns();
+        let after = monotonic_ns();
+        assert!(after >= before);
     }
 }

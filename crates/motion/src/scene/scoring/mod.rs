@@ -9,19 +9,23 @@ use eidos_frame::{LumaRowPairDeltaHistogramStats, LumaSourceKind};
 /// statistic here is an integer sum, count or maximum, so the fold order
 /// never changes the result.
 fn fold_row_pairs<State: Send>(
-    prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev_frame: FrameRef<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     init: impl Fn() -> State + Sync,
     fold: impl Fn(&mut State, eidos_frame::LumaRow<'_>, eidos_frame::LumaRow<'_>) -> EidosResult<()>
     + Sync,
     reduce: impl Fn(&mut State, State) + Sync,
 ) -> EidosResult<(State, ExecutionSummary)> {
+    let planes = prev.plane_rows().zip(current.plane_rows());
     let (state, report) = fold_visible_rows(
         prev_frame,
         0,
         init,
-        |state, y, _| fold(state, prev.row(y)?, current.row(y)?),
+        |state, y, _| match planes.and_then(|(p, c)| p.row(y).zip(c.row(y))) {
+            Some((prev, current)) => fold(state, prev, current),
+            None => fold(state, prev.row(y)?, current.row(y)?),
+        },
         |state, other| {
             reduce(state, other);
             Ok(())
@@ -33,9 +37,9 @@ fn fold_row_pairs<State: Send>(
 /// Sums the absolute luma deltas and returns the score with the backend
 /// that summed them; a frame without rows reports `ScalarSpecialized`.
 pub(crate) fn sum_scene_rows(
-    prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev_frame: FrameRef<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
 ) -> EidosResult<(SceneChangeScore, CvBackendKind, ExecutionSummary)> {
     let width = prev.width();
     let height = prev.len();
@@ -119,9 +123,9 @@ fn lanes_sum_faster(prev: LumaSourceKind, current: LumaSourceKind) -> bool {
 }
 
 pub(crate) fn score_scene_rows(
-    prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev_frame: FrameRef<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     config: SceneChangeConfig,
 ) -> EidosResult<(SceneChangeScore, ExecutionSummary)> {
     let (stats, executor) = fold_row_pairs(
@@ -147,9 +151,9 @@ pub(crate) fn score_scene_rows(
 }
 
 pub(crate) fn report_scene_rows(
-    prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev_frame: FrameRef<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     config: SceneChangeConfig,
 ) -> EidosResult<(SceneChangeReport, ExecutionSummary)> {
     let (stats, executor) = fold_row_pairs(
@@ -185,7 +189,7 @@ fn add_stats(total: &mut LumaRowPairDeltaHistogramStats, other: LumaRowPairDelta
     }
 }
 
-fn scene_score(prev: LumaRows<'_>, stats: LumaRowPairDeltaHistogramStats) -> SceneChangeScore {
+fn scene_score(prev: &LumaRows<'_>, stats: LumaRowPairDeltaHistogramStats) -> SceneChangeScore {
     let width = prev.width();
     let height = prev.len();
     let total_pixels = width.saturating_mul(height);

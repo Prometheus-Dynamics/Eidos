@@ -42,6 +42,8 @@
 
 extern crate alloc;
 
+#[cfg(test)]
+mod accel;
 mod blocks;
 mod cleanup;
 mod depth;
@@ -49,25 +51,36 @@ mod export;
 mod hash;
 mod integrate;
 mod mc_table;
+#[doc(hidden)]
+pub use mc_table::marching_cubes_table;
 mod mesh;
 mod paged;
+mod post;
 mod raycast;
 mod rays;
 mod volume;
 
+pub use blocks::ExtractionSync;
 pub use cleanup::remove_small_components;
 pub use depth::{DepthImage, ReconstructionError, ReconstructionResult};
 pub use export::{
     PlyFormat, WEB_FLAG_GREY, WEB_FLAG_NORMALS, WEB_HEADER_BYTES, WEB_MESH_MAGIC, WEB_POINTS_MAGIC,
     WEB_VERSION, write_cloud_ply, write_cloud_web, write_mesh_ply, write_mesh_web,
 };
-pub use integrate::{IntegrationConfig, IntegrationReport, TsdfIntegrator};
+pub use integrate::{IntegrationConfig, IntegrationReport, TsdfIntegrator, UpdatePlan};
 pub use mesh::{
-    CloudConfig, CloudExtractor, ExtractionConfig, MeshExtractor, PointCloud, TriangleMesh,
-    extract_surface_points,
+    CloudConfig, CloudExtractor, ExtractionConfig, MeshExtractor, MeshReads, PointCloud,
+    TriangleMesh, extract_surface_points,
+};
+pub use post::{
+    FillReport, PlanarConfig, PlanarReport, PostConfig, PostReport, SmoothConfig, fill_small_holes,
+    flatten_planar_regions, post_process, remove_duplicate_surfaces, taubin_smooth,
 };
 pub use raycast::{RaycastConfig, Raycaster, RenderedView};
-pub use volume::{BLOCK_COORD_LIMIT, BLOCK_SIDE, BLOCK_VOXELS, TsdfConfig, TsdfVolume, Voxel};
+pub use volume::{
+    BLOCK_COORD_LIMIT, BLOCK_SIDE, BLOCK_VOXELS, TsdfConfig, TsdfVolume, Voxel, VoxelCodec,
+    VoxelStorage,
+};
 
 #[cfg(test)]
 mod tests;

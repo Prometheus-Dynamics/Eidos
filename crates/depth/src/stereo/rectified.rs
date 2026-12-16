@@ -2,6 +2,7 @@
 //! rectification, and disparities back to depth.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use eidos_calibration::{
     StereoCameraModel, StereoRectification, StereoRectifyConfig, UndistortRemap, stereo_rectify,
@@ -10,7 +11,7 @@ use eidos_calibration::{
 use eidos_core::EidosError;
 
 use crate::stereo::DISP_SCALE;
-use crate::{DepthMap, EidosResult, GreyImage, remap_bilinear};
+use crate::{DepthMap, EidosResult, remap_bilinear};
 
 /// The rectification of one calibrated pair ([`stereo_rectify`]) with its
 /// two maps, and the rectified frames of the last [`Self::rectify`] call.
@@ -59,21 +60,21 @@ impl RectifiedStereo {
 
     /// Rectifies one pair of frames (bilinear, black outside the source);
     /// the results are [`Self::left`] and [`Self::right`].
-    pub fn rectify(&mut self, left: GreyImage<'_>, right: GreyImage<'_>) {
+    pub fn rectify(&mut self, left: BorrowedLuma<'_>, right: BorrowedLuma<'_>) {
         remap_bilinear(left, &self.maps.0, 0, &mut self.left);
         remap_bilinear(right, &self.maps.1, 0, &mut self.right);
     }
 
     /// The rectified left frame of the last [`Self::rectify`].
-    pub fn left(&self) -> EidosResult<GreyImage<'_>> {
+    pub fn left(&self) -> EidosResult<BorrowedLuma<'_>> {
         let (w, h) = self.size();
-        GreyImage::tight(&self.left, w, h)
+        BorrowedLuma::tight_grey(&self.left, w, h)
     }
 
     /// The rectified right frame of the last [`Self::rectify`].
-    pub fn right(&self) -> EidosResult<GreyImage<'_>> {
+    pub fn right(&self) -> EidosResult<BorrowedLuma<'_>> {
         let (w, h) = self.size();
-        GreyImage::tight(&self.right, w, h)
+        BorrowedLuma::tight_grey(&self.right, w, h)
     }
 }
 

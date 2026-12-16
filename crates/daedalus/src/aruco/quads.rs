@@ -4,22 +4,23 @@
 
 use std::sync::Arc;
 
-use daedalus::macros::node;
-use daedalus::runtime::{ExecutionContext, NodeError};
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::prelude::{NodeConfig, node};
+use daedalus_cpu_author::Fault;
 use eidos_aruco::{
     ArucoQuads, CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig,
     RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel, scale_coord_between_levels,
 };
 
-use super::telemetry::{NodeTelemetry, StageReport};
-use crate::support::{CachedStage, OutputPool, node_error};
+use crate::frames::StyxFrame;
+use crate::support::{
+    CachedStage, OutputPool, SizedFramePool, draw_rgb24_cross, draw_rgb24_line, node_error,
+};
 use crate::types::{Mask, PyramidPlacement, Quads, Runs};
-use eidos_aruco::{ArucoQuad, RefinedQuad, StageBytes, StageSub};
+use eidos_core::FourCc;
 
 /// Candidate quad search (`CandidateQuadFinder`). Sizes are in pixels of
 /// the plane the mask or runs were computed on.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct QuadConfig {
     #[port(
         default = 4,
@@ -64,18 +65,29 @@ pub struct QuadConfig {
     )]
     pub solid_max_side: u32,
     #[port(
-        default = 16,
+        default = 12,
         min = 0,
         max = 65535,
-        description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices; 0 turns it off."
+        description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices (below 16 px only when the contour encloses at least 88% of that quad); 0 turns it off."
     )]
     pub hull_fallback_min_side: u32,
     #[port(
-        default = true,
-        description = "Also output sub-pixel corners (pixel-edge outline, centre-correct rescale), which decode samples at."
+        default = 0,
+        min = 0,
+        max = 65535,
+        description = "Runs route: skip components whose larger bounding-box side is under this; 0 keeps every component. The tracked groups fix it on their level searches, as the tracked detector does."
     )]
-    pub subpixel: bool,
+    pub min_side: u32,
+    #[port(
+        default = false,
+        description = "Emit an annotated RGB24 preview frame with detected candidate quad polygons drawn (disabled by default for zero overhead)."
+    )]
+    pub preview: bool,
 }
+
+/// Sub-pixel corners are always output (pixel-edge outline, centre-correct
+/// rescale): decode samples at them (not a port).
+const SUBPIXEL: bool = true;
 
 impl Default for QuadConfig {
     fn default() -> Self {
@@ -86,8 +98,9 @@ impl Default for QuadConfig {
             dp_fraction_x1000: 50,
             dp_min_x100: 100,
             solid_max_side: 12,
-            hull_fallback_min_side: 16,
-            subpixel: true,
+            hull_fallback_min_side: 12,
+            min_side: 0,
+            preview: false,
         }
     }
 }
@@ -103,6 +116,7 @@ impl QuadConfig {
             douglas_peucker_min_x100: self.dp_min_x100,
             solid_max_side: self.solid_max_side,
             dp_hull_fallback_min_side: self.hull_fallback_min_side,
+            min_side: self.min_side,
             ..CandidateQuadFinderConfig::default()
         }
     }
@@ -156,40 +170,20 @@ pub fn rescale_quads_to_frame(quads: &mut ArucoQuads, placement: &PyramidPlaceme
 pub struct QuadsState {
     stage: CachedStage<QuadConfig, CandidateQuadFinder>,
     outputs: OutputPool<Quads>,
-    telemetry: NodeTelemetry,
-}
-
-/// Output bytes and capacity of `quads`.
-#[cfg_attr(not(feature = "stage-timing"), allow(dead_code))]
-fn quads_bytes(quads: &Quads) -> (u64, usize) {
-    let written = quads.quads.items.len() * size_of::<ArucoQuad>()
-        + quads.subpixel.items.len() * size_of::<RefinedQuad>();
-    let capacity = quads.quads.items.capacity() * size_of::<ArucoQuad>()
-        + quads.subpixel.items.capacity() * size_of::<RefinedQuad>();
-    (written as u64, capacity)
 }
 
 /// Candidate quads of a byte mask (`eidos:mask` to `eidos:quads`).
 #[node(
-    id = "aruco.quads",
+    id = "eidos:aruco.quads",
     summary = "ArUco candidate quads from a byte mask",
     inputs("mask", config = QuadConfig),
     outputs("quads"),
     state(QuadsState),
     shareable
 )]
-pub fn quads(
-    mask: &Mask,
-    config: QuadConfig,
-    state: &mut QuadsState,
-    ctx: &ExecutionContext,
-) -> Result<Arc<Quads>, NodeError> {
-    let QuadsState {
-        stage,
-        outputs,
-        telemetry,
-    } = state;
-    let start = telemetry.start();
+pub fn quads(mask: &Mask, config: QuadConfig, state: &mut QuadsState) -> Result<Arc<Quads>, Fault> {
+    let stamp = mask.placement.stamp;
+    let QuadsState { stage, outputs } = state;
     let finder = stage.get(config, |config| {
         CandidateQuadFinder::new(config.stage_config())
     });
@@ -197,48 +191,37 @@ pub fn quads(
         .apply(CandidateQuadFinderArgs { mask: &mask.mask })
         .map_err(node_error)?;
     let placement = mask.placement;
-    let out = outputs.fill::<NodeError>(
+    let out = outputs.fill::<Fault>(
         || Ok(Quads::default()),
         |out| {
+            out.stamp = stamp;
             out.quads.items.clear();
             out.quads.items.extend_from_slice(&found.items);
-            subpixel_quads_to_frame(&out.quads, &placement, config.subpixel, &mut out.subpixel);
+            subpixel_quads_to_frame(&out.quads, &placement, SUBPIXEL, &mut out.subpixel);
             rescale_quads_to_frame(&mut out.quads, &placement);
             out.frame_width = placement.frame_width;
             out.frame_height = placement.frame_height;
             Ok(())
         },
     )?;
-    telemetry.record(ctx, start, "quads", None, || {
-        let (written, capacity) = quads_bytes(&out);
-        StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: u64::from(placement.width) * u64::from(placement.height),
-                written,
-                scratch_in_use: 0,
-            },
-            capacity,
-        )
-    });
     Ok(out)
 }
 
 #[derive(Default)]
 pub struct QuadsFromRunsState {
-    stage: CachedStage<QuadConfig, CandidateQuadFinder>,
+    stage: CachedStage<CandidateQuadFinderConfig, CandidateQuadFinder>,
     outputs: OutputPool<Quads>,
-    telemetry: NodeTelemetry,
+    preview_pool: SizedFramePool,
 }
 
 /// Candidate quads of foreground runs (`eidos:runs` to `eidos:quads`): the
 /// same quads, in the same order, as `aruco.quads` on the mask holding the
-/// same foreground.
+/// same foreground, plus an optional RGB24 candidate-quad preview frame.
 #[node(
-    id = "aruco.quads_from_runs",
-    summary = "ArUco candidate quads from foreground runs",
+    id = "eidos:aruco.quads_from_runs",
+    summary = "ArUco candidate quads from foreground runs with optional candidate-quad preview",
     inputs("runs", config = QuadConfig),
-    outputs("quads"),
+    outputs("quads", "preview"),
     state(QuadsFromRunsState),
     shareable
 )]
@@ -246,27 +229,26 @@ pub fn quads_from_runs(
     runs: &Runs,
     config: QuadConfig,
     state: &mut QuadsFromRunsState,
-    ctx: &ExecutionContext,
-) -> Result<Arc<Quads>, NodeError> {
+) -> Result<(Arc<Quads>, Option<StyxFrame>), Fault> {
+    let stamp = runs.placement.stamp;
     let QuadsFromRunsState {
         stage,
         outputs,
-        telemetry,
+        preview_pool,
     } = state;
-    let start = telemetry.start();
-    let finder = stage.get(config, |config| {
-        CandidateQuadFinder::new(config.stage_config())
-    });
+    let finder = stage.get(config.stage_config(), |cfg| CandidateQuadFinder::new(*cfg));
     let placement = runs.placement;
+    let exec = super::stage_band_executor();
     let mut phases = eidos_contour::RunQuadsSubstageNs::default();
     let out = outputs
         .fill(
             || Ok(Quads::default()),
             |out| {
+                out.stamp = stamp;
                 phases = finder
-                    .apply_runs_into(&runs.runs, &mut out.quads)?
+                    .apply_runs_into_with_executor(&runs.runs, &mut out.quads, &exec)?
                     .substage_ns;
-                subpixel_quads_to_frame(&out.quads, &placement, config.subpixel, &mut out.subpixel);
+                subpixel_quads_to_frame(&out.quads, &placement, SUBPIXEL, &mut out.subpixel);
                 rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
                 out.frame_height = placement.frame_height;
@@ -274,17 +256,69 @@ pub fn quads_from_runs(
             },
         )
         .map_err(node_error)?;
-    telemetry.record(ctx, start, "quads", None, || {
-        let (written, capacity) = quads_bytes(&out);
-        StageReport::new(
-            StageSub::Quads(phases),
-            StageBytes {
-                read: runs.runs.used_bytes() as u64,
-                written,
-                scratch_in_use: 0,
-            },
-            capacity + finder.runs_scratch_capacity_bytes(),
-        )
-    });
-    Ok(out)
+
+    let preview = if config.preview && placement.frame_width > 0 && placement.frame_height > 0 {
+        let mut lease = preview_pool
+            .acquire(
+                FourCc::RG24,
+                placement.frame_width,
+                placement.frame_height,
+                stamp,
+            )
+            .map_err(node_error)?;
+        {
+            let mut planes = lease.write().ok_or(Fault {
+                code: 1,
+                reason: "aruco.quads_from_runs preview frame is not writable",
+            })?;
+            let plane = planes.plane(0).ok_or(Fault {
+                code: 1,
+                reason: "aruco.quads_from_runs preview missing plane 0",
+            })?;
+            let stride = plane.stride;
+            let (w, h) = (
+                placement.frame_width as usize,
+                placement.frame_height as usize,
+            );
+            for y in 0..h {
+                let row = &mut plane.data[y * stride..y * stride + w * 3];
+                for px in row.as_chunks_mut::<3>().0 {
+                    px[0] = 16;
+                    px[1] = 20;
+                    px[2] = 28;
+                }
+            }
+            for quad in &out.quads.items {
+                let c = quad.corners;
+                for i in 0..4 {
+                    let next = (i + 1) % 4;
+                    let color = if i == 0 {
+                        [40, 235, 90]
+                    } else {
+                        [40, 220, 255]
+                    };
+                    draw_rgb24_line(
+                        plane.data, stride, w, h, c[i].x, c[i].y, c[next].x, c[next].y, color,
+                    );
+                }
+                for corner in &c {
+                    draw_rgb24_cross(
+                        plane.data,
+                        stride,
+                        w,
+                        h,
+                        corner.x,
+                        corner.y,
+                        2,
+                        [255, 70, 70],
+                    );
+                }
+            }
+        }
+        Some(SizedFramePool::wrap_styx(lease)?)
+    } else {
+        None
+    };
+
+    Ok((out, preview))
 }

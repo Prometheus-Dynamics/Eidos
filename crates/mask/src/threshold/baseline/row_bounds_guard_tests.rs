@@ -490,7 +490,10 @@ fn dump_sweep(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon_sweep {
     use super::super::neon::*;
     use super::*;
@@ -768,6 +771,7 @@ mod neon_sweep {
                     c.polarity,
                     &mut rs,
                     &mut img,
+                    3,
                 );
                 (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
             },
@@ -1222,9 +1226,15 @@ mod x86_sweep {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn small_width_add_sub_kernels_do_not_panic() {
+    if !eidos_frame::neon_ready() {
+        return;
+    }
     use super::neon::*;
     for width in 1..=32usize {
         for stride in [1usize, 2] {
@@ -1259,7 +1269,10 @@ fn small_width_add_sub_kernels_do_not_panic() {
 
 fn run_all(mode: Mode) -> Vec<String> {
     let mut lines = Vec::new();
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     neon_sweep::run(mode, &mut lines);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     x86_sweep::run(mode, &mut lines);

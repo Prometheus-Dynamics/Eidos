@@ -1,0 +1,10 @@
+# Every queue submit goes through the Daedalus context's submit lock
+# (`GpuDevice::submit` / `submit_ticket`), so the engine, a plugin and these
+# nodes on one device never submit at once. `on_submitted_work_done` and
+# `map_async` may flush pending writes, so they need the lock as well
+# (Daedalus's `GpuContextHandle::submit_lock`); Eidos uses neither.
+disallowed-methods = [
+    { path = "wgpu::Queue::submit", reason = "submit through the context's lock: GpuDevice::submit or submit_ticket" },
+    { path = "wgpu::Queue::on_submitted_work_done", reason = "may submit: hold GpuContextHandle::submit_lock around it" },
+    { path = "wgpu::BufferSlice::map_async", reason = "may submit: hold GpuContextHandle::submit_lock around it" },
+]

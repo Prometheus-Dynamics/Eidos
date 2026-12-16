@@ -140,10 +140,8 @@ unsafe fn adaptive_mean_radius3_offset_threshold_16_bits<const INVERT: bool>(
         )
     };
     let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
-    let nibbles = vget_lane_u64(
-        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-        0,
-    );
+    let nibbles = vget_lane_u64::<0>(
+        vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
     nibble_mask_to_bits(nibbles)
 }
 
@@ -186,10 +184,8 @@ unsafe fn adaptive_mean_box_offset_threshold_16_bits<const RADIUS: usize, const 
         )
     };
     let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
-    let nibbles = vget_lane_u64(
-        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-        0,
-    );
+    let nibbles = vget_lane_u64::<0>(
+        vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
     nibble_mask_to_bits(nibbles)
 }
 
@@ -211,10 +207,8 @@ unsafe fn adaptive_mean_radius3_offset_threshold_16_bits_stride1_inv(
         vqmovn_u16(vcgeq_u16(lo_threshold, src_lo)),
         vqmovn_u16(vcgeq_u16(hi_threshold, src_hi)),
     );
-    let nibbles = vget_lane_u64(
-        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-        0,
-    );
+    let nibbles = vget_lane_u64::<0>(
+        vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
     nibble_mask_to_bits(nibbles)
 }
 
@@ -337,69 +331,77 @@ unsafe fn neon_mask_bit_weights_u16() -> uint16x8_t {
     vld1q_u16(BIT_WEIGHTS.as_ptr())
 }
 
-#[inline(always)]
-fn append_bits64_compact_runs_gap1(
-    mut bits: u64,
-    x_start: usize,
-    run_start: &mut usize,
-    runs: &mut CompactRunImage,
-) {
-    const NO_RUN: usize = usize::MAX;
-    if bits == 0 {
-        if *run_start != NO_RUN {
-            push_compact_run_reserved_gap1(
-                runs,
-                RowRun {
-                    start_x: *run_start as u16,
-                    end_x: x_start as u16,
-                },
-            );
-            *run_start = NO_RUN;
-        }
-        return;
-    }
-    if bits == u64::MAX {
-        if *run_start == NO_RUN {
-            *run_start = x_start;
-        }
-        return;
-    }
-    bits = close_small_bit_gaps_2(bits);
-    let mut local_run_start = *run_start;
-    let mut in_run = local_run_start != NO_RUN;
-    let mut transitions = bits ^ ((bits << 1) | if in_run { 1 } else { 0 });
-    while transitions != 0 {
-        let offset = transitions.trailing_zeros() as usize;
-        let x = x_start + offset;
-        if in_run {
-            push_compact_run_reserved_gap1(
-                runs,
-                RowRun {
-                    start_x: local_run_start as u16,
-                    end_x: x as u16,
-                },
-            );
-            local_run_start = NO_RUN;
-        } else {
-            local_run_start = x;
-        }
-        in_run = !in_run;
-        transitions &= transitions - 1;
-    }
-    *run_start = local_run_start;
+
+
+/// Runs cut from 64-pixel words straight into the run buffer, which holds
+/// a row's runs as alternating starts and ends ([`RowRun`] is `repr(C)`):
+/// each flip of a word writes its x, and a word's first eight flips are
+/// written without a branch per flip (the slots past its flips are
+/// scratch the next word overwrites), so a word costs no mispredicted loop
+/// exit unless it holds more than eight flips. An open run is its start
+/// written last, with an odd count. The runs are those
+/// [`append_bits64_compact_runs`] pushes.
+struct FlatRuns {
+    base: *mut u16,
+    /// Starts and ends written.
+    count: usize,
 }
 
-#[inline(always)]
-fn append_two_bits16_compact_runs_gap1(
-    bits0: u64,
-    bits1: u64,
-    x_start: usize,
-    run_start: &mut usize,
-    runs: &mut CompactRunImage,
-) {
-    let bits0 = close_small_bit_gaps_2(bits0) & 0xffff;
-    let bits1 = close_small_bit_gaps_2(bits1) & 0xffff;
-    append_bits_compact_runs_gap1_len(bits0 | (bits1 << 16), 32, x_start, run_start, runs);
+impl FlatRuns {
+    const NO_RUN: usize = usize::MAX;
+
+    /// Room for `pixels` more pixels of flips (at most one per pixel) and
+    /// eight slots of scratch, the open run of `run_start` carried in.
+    #[inline(always)]
+    unsafe fn begin(runs: &mut CompactRunImage, run_start: usize, pixels: usize) -> Self {
+        let need = (pixels + 1 + 8).div_ceil(2) + 1;
+        if runs.runs.capacity() - runs.runs.len() < need {
+            runs.runs.reserve(need);
+        }
+        let base = runs.runs.as_mut_ptr().cast::<u16>();
+        let mut count = runs.runs.len() * 2;
+        if run_start != Self::NO_RUN {
+            *base.add(count) = run_start as u16;
+            count += 1;
+        }
+        Self { base, count }
+    }
+
+    /// The flips of `bits` (bit `k` is pixel `x + k`).
+    #[inline(always)]
+    unsafe fn word(&mut self, bits: u64, x: usize) {
+        let mut flips = bits ^ ((bits << 1) | (self.count & 1) as u64);
+        if flips == 0 {
+            return;
+        }
+        let total = flips.count_ones() as usize;
+        let out = self.base.add(self.count);
+        for k in 0..8 {
+            *out.add(k) = (x as u32 + flips.trailing_zeros()) as u16;
+            flips &= flips.wrapping_sub(1);
+        }
+        let mut k = 8;
+        while flips != 0 {
+            *out.add(k) = (x as u32 + flips.trailing_zeros()) as u16;
+            flips &= flips - 1;
+            k += 1;
+        }
+        self.count += total;
+    }
+
+    /// Closes the buffer: whole runs become the buffer's length, and an open
+    /// run goes back to `run_start`.
+    #[inline(always)]
+    unsafe fn end(self, runs: &mut CompactRunImage, run_start: &mut usize) {
+        let mut count = self.count;
+        if count & 1 == 1 {
+            count -= 1;
+            *run_start = usize::from(*self.base.add(count));
+        } else {
+            *run_start = Self::NO_RUN;
+        }
+        runs.runs.set_len(count / 2);
+    }
 }
 
 #[inline(always)]
@@ -453,60 +455,6 @@ fn append_bits64_compact_runs(
     *run_start = local_run_start;
 }
 
-#[inline(always)]
-fn append_bits_compact_runs_gap1_len(
-    bits: u64,
-    len: usize,
-    x_start: usize,
-    run_start: &mut usize,
-    runs: &mut CompactRunImage,
-) {
-    const NO_RUN: usize = usize::MAX;
-    debug_assert!(len > 0 && len < 64);
-    let valid_mask = (1u64 << len) - 1;
-    let bits = bits & valid_mask;
-    if bits == 0 {
-        if *run_start != NO_RUN {
-            push_compact_run_reserved_gap1(
-                runs,
-                RowRun {
-                    start_x: *run_start as u16,
-                    end_x: x_start as u16,
-                },
-            );
-            *run_start = NO_RUN;
-        }
-        return;
-    }
-    if bits == valid_mask {
-        if *run_start == NO_RUN {
-            *run_start = x_start;
-        }
-        return;
-    }
-    let mut local_run_start = *run_start;
-    let mut in_run = local_run_start != NO_RUN;
-    let mut transitions = (bits ^ ((bits << 1) | if in_run { 1 } else { 0 })) & valid_mask;
-    while transitions != 0 {
-        let offset = transitions.trailing_zeros() as usize;
-        let x = x_start + offset;
-        if in_run {
-            push_compact_run_reserved_gap1(
-                runs,
-                RowRun {
-                    start_x: local_run_start as u16,
-                    end_x: x as u16,
-                },
-            );
-            local_run_start = NO_RUN;
-        } else {
-            local_run_start = x;
-        }
-        in_run = !in_run;
-        transitions &= transitions - 1;
-    }
-    *run_start = local_run_start;
-}
 
 #[inline(always)]
 fn append_bits_compact_runs_len(
@@ -563,13 +511,6 @@ fn append_bits_compact_runs_len(
     *run_start = local_run_start;
 }
 
-#[inline(always)]
-fn close_small_bit_gaps_2(bits: u64) -> u64 {
-    let one_gap = (bits << 1) & (bits >> 1);
-    let two_gap_left = (bits << 1) & (bits >> 2);
-    let two_gap_right = (bits << 2) & (bits >> 1);
-    bits | one_gap | two_gap_left | two_gap_right
-}
 
 fn nibble_mask_to_bits(nibbles: u64) -> u64 {
     let mut packed = (nibbles & 0x0101_0101_0101_0101) | ((nibbles >> 3) & 0x0202_0202_0202_0202);
@@ -618,32 +559,6 @@ fn push_compact_run_reserved(runs: &mut CompactRunImage, run: RowRun) {
     }
 }
 
-#[inline(always)]
-fn push_compact_run_reserved_gap1(runs: &mut CompactRunImage, run: RowRun) {
-    const MAX_HORIZONTAL_GAP: u32 = 2;
-    debug_assert!(!run.is_empty());
-    debug_assert!(u32::from(run.end_x) <= runs.width);
-    let len = runs.runs.len();
-    if len > runs.current_row_start {
-        unsafe {
-            let last = runs.runs.get_unchecked_mut(len - 1);
-            if u32::from(run.start_x) <= u32::from(last.end_x) + MAX_HORIZONTAL_GAP {
-                if run.end_x > last.end_x {
-                    last.end_x = run.end_x;
-                }
-                return;
-            }
-        }
-    }
-    if len < runs.runs.capacity() {
-        unsafe {
-            runs.runs.as_mut_ptr().add(len).write(run);
-            runs.runs.set_len(len + 1);
-        }
-    } else {
-        runs.runs.push(run);
-    }
-}
 
 unsafe fn adaptive_mean_radius3_offset5_threshold_row_u16_core(
     mut load_src: impl FnMut(usize) -> uint8x16_t,

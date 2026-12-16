@@ -1,8 +1,16 @@
 //! AArch64 NEON row kernels.
 
 #![allow(unsafe_code)]
+// The `#[target_feature]` leaves call intrinsics without `unsafe` blocks; on
+// 32-bit ARM those leaves have no target feature and the intrinsics are the
+// `unsafe` armv7 shim.
+#![cfg_attr(target_arch = "arm", allow(unsafe_op_in_unsafe_fn))]
 
-use core::arch::aarch64::{
+#[cfg(target_arch = "arm")]
+use crate::armv7::neon as neon_arch;
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+use neon_arch::{
     uint8x16_t, vabdq_u8, vbslq_u8, vcgeq_u8, vdupq_n_u8, vextq_u8, vld1q_u8, vmaxq_u8, vminq_u8,
     vst1q_u8,
 };
@@ -94,7 +102,7 @@ fn select_speckle_u8x16(
 /// # Safety
 ///
 /// The caller must select this leaf only for an AArch64 target with NEON.
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 #[inline(never)]
 pub unsafe fn speckle_3x3_row_pair_interior(
     rows: [&[u8]; 4],
@@ -166,7 +174,7 @@ impl super::median5_backend::Median5Lanes for uint8x16_t {
 /// # Safety
 ///
 /// The caller must select this leaf only for an AArch64 target with NEON.
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 #[inline(never)]
 pub unsafe fn median_5x5_row_pair(
     rows: [&[u8]; 6],

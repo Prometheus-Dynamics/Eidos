@@ -2,6 +2,8 @@ use crate::{
     StabilizedTrack, StructuredObservation, TrackLifecycle, TrackStabilizationConfig,
     TrackStabilizer,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl TrackStabilizer {
     pub fn new(config: TrackStabilizationConfig) -> Self {
@@ -22,7 +24,7 @@ impl TrackStabilizer {
     }
 
     pub fn track(&self, id: u64) -> Option<&StabilizedTrack> {
-        self.tracks.get(&id)
+        self.tracks.get(id)
     }
 
     pub fn update(&mut self, observations: &[StructuredObservation]) -> Vec<StabilizedTrack> {
@@ -65,12 +67,11 @@ impl TrackStabilizer {
         output: &mut Vec<StabilizedTrack>,
     ) {
         self.seen_ids.clear();
-        self.seen_ids.reserve(observations.len());
         for observation in observations.iter().rev() {
             if !self.seen_ids.insert(observation.id) {
                 continue;
             }
-            match self.tracks.get_mut(&observation.id) {
+            match self.tracks.get_mut(observation.id) {
                 Some(track) => update_seen_track(self.config, track, observation, frame_index),
                 None => {
                     self.tracks.insert(
